@@ -1,8 +1,9 @@
-//! Finds new versions on GitHub and installs them. It does neither by itself.
+//! Finds new versions on GitHub and installs them. It looks by itself when
+//! the app starts, but only installs when asked to.
 use crate::windows::{download, sha256};
 use crate::App;
 use serde_json::{json, Value};
-use std::{env, fs, path::{Path, PathBuf}, process::Command, sync::Arc};
+use std::{env, fs, path::{Path, PathBuf}, process::Command, sync::Arc, thread::sleep, time::Duration};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SETUP: &str = "Desktop.Companion.Setup.exe";
@@ -54,9 +55,14 @@ impl Update {
     }
 }
 
-/// Clears away the installer of the last update.
-pub fn tidy(app: &App) {
-    let _ = fs::remove_file(app.folder().join("update").join(SETUP));
+/// Looks once when the app starts. Wi-Fi is often late when the PC has just started,
+/// so without an answer it tries a few more times.
+pub fn at_start(app: &App) {
+    let _ = fs::remove_file(app.folder().join("update").join(SETUP)); // from the last update
+    for wait in [0, 60, 300, 1800] {
+        sleep(Duration::from_secs(wait));
+        if app.update.lock().unwrap().latest.is_some() || check(app, true) { return }
+    }
 }
 
 /// Only one thing at a time.
@@ -71,14 +77,17 @@ fn end(app: &App, error: Option<&str>) {
     (u.step, u.error) = ("", error.map(String::from));
 }
 
-/// Asks GitHub what the newest version is.
-pub fn check(app: &App) {
-    if !begin(app, "checking") { return }
+/// Asks GitHub what the newest version is. Tells whether it answered. A quiet check
+/// does not mention it when it did not.
+pub fn check(app: &App, quiet: bool) -> bool {
+    if !begin(app, "checking") { return false }
     let answer = download("api.github.com", "/repos/groadydev/desktop-companion/releases/latest", 1_000_000);
     let latest = answer.and_then(|a| read(&String::from_utf8_lossy(&a)));
-    let error = latest.is_none().then_some("Can't reach GitHub right now");
+    let answered = latest.is_some();
+    let error = (!answered && !quiet).then_some("Can't reach GitHub right now");
     if latest.is_some() { app.update.lock().unwrap().latest = latest }
     end(app, error);
+    answered
 }
 
 /// Downloads the new version, checks it, and lets its installer take over.

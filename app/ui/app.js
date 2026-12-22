@@ -45,7 +45,8 @@ addEventListener('focus', () => document.body.classList.remove('idle'));
 // ---------------------------------------------------------------- settings
 let S = null, login = false, mods = [], live = null, away = false;
 let updates = [];                                          // each control on the page keeps itself current
-const refresh = () => updates.forEach(u => u());
+const fresh = () => $('menu').querySelector('[data-id=general]')?.classList.toggle('fresh', !!live?.update?.new);
+const refresh = () => { updates.forEach(u => u()); fresh(); };
 let waiting = null, sendTimer;
 function merge(into, from) {
   for (const [k, v] of Object.entries(from)) into[k] = v && typeof v === 'object' && !Array.isArray(v) && !v.lat ? merge(into[k] && typeof into[k] === 'object' ? into[k] : {}, v) : v;
@@ -439,9 +440,9 @@ function show(id, keep) {
 }
 function iconOf(p) { const i = h('span', { class: 'icon', style: `--c:${p.color}` }); i.innerHTML = `<svg viewBox="0 0 16 16">${p.icon}</svg>`; return i; }
 function list() {
-  const q = $('search').value.trim().toLowerCase(), item = (id, sub) => h('button', { type: 'button', 'aria-current': id === current && !sub ? 'page' : 'false', onclick: () => open(id, sub) }, iconOf(PAGES[id].icon ? PAGES[id] : { ...PAGES.general, color: '#5e5ce6' }), h('span', {}, sub || PAGES[id].name, sub && h('small', {}, PAGES[id].name)));
+  const q = $('search').value.trim().toLowerCase(), item = (id, sub) => h('button', { type: 'button', 'data-id': sub ? '' : id, 'aria-current': id === current && !sub ? 'page' : 'false', onclick: () => open(id, sub) }, iconOf(PAGES[id].icon ? PAGES[id] : { ...PAGES.general, color: '#5e5ce6' }), h('span', {}, sub || PAGES[id].name, sub && h('small', {}, PAGES[id].name)));
   $('card').setAttribute('aria-current', current === 'companion' && !q ? 'page' : 'false');
-  if (!q) return $('menu').replaceChildren(...ORDER.flatMap((g, i) => [...(i ? [h('hr')] : []), ...g.map(id => item(id))]));
+  if (!q) { $('menu').replaceChildren(...ORDER.flatMap((g, i) => [...(i ? [h('hr')] : []), ...g.map(id => item(id))])); return fresh(); }
   const hits = index.filter(([, name, words]) => words.includes(q)).slice(0, 12);
   $('menu').replaceChildren(...hits.length ? hits.map(([id, name]) => item(id, name)) : [h('div', { class: 'none' }, 'No settings found')]);
 }

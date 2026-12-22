@@ -172,7 +172,7 @@ impl App {
             }
             "check" => {
                 let app = self.clone();
-                thread::spawn(move || update::check(&app));
+                thread::spawn(move || update::check(&app, false));
             }
             "update" => {
                 let app = self.clone();
@@ -242,7 +242,8 @@ fn main() {
     });
     let a = app.clone();
     thread::spawn(move || pico::run(a));
-    update::tidy(&app);
+    let a = app.clone();
+    thread::spawn(move || update::at_start(&a));
 
     let hidden = env::args().any(|a| a == "--background");
     window::run(app, bell, stop, folder.join("window"), !hidden);
