@@ -168,8 +168,8 @@ game update, update it too.
 
 - 128x64, 1 bit per pixel. No greys: the blush is a checkerboard.
 - Rows 0-15 hold the sprout, labels and accents. Rows 16-63 hold the face or
-  content. Only the Minecraft helmet crosses the line, so two-tone yellow/blue panels
-  work too.
+  content. Only the Minecraft helmet and some faces for music cross the line, so
+  two-tone yellow/blue panels work too.
 - At most 30% of the pixels are lit, to go easy on an OLED. Several faces at once,
   for songs by more than one artist, can reach about half.
 - Moods change through a blink: shut on the old face, open on the new one.

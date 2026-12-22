@@ -657,11 +657,11 @@
       if (y > 17 && u < 13 && y < end && (d + 60) % 3.4 < 3) return +((d + 60) % 3.4 > 0.8 && (d + 60) % 3.4 < 2 && Math.floor(y + k * 2) % 5 > 0);
     }, cap(3, 18, 16.4, (u, y) => DARK(u + (18 - y) * 0.5, y)), drop(18, 64, 12.4, 20.6, DARK)) },
     von:    { shape: SHORT, up: 1, eye: 'heavy', brow: 'flat', nose: 'wide', mouth: 'full', beard: 'wisp', hair: layers((d, y) => {   // a fitted cap, backwards, low on the forehead
-      const u = Math.abs(d), e = 14.6 * arch(25 - y, 19.5, 2.7), edge = 21.4 + (u / 14) ** 2 * 2.6;
+      const u = Math.abs(d), dome = y => 14.6 * arch(25 - y, 19.5, 2.7), e = dome(y), edge = 21.4 + (u / 14) ** 2 * 2.6;
       if (y >= edge && y < edge + 1.2 && u < 14.6) return 0;                     // its shadow
       if (y >= edge || u >= e) return;
       if (u < 4 && y >= 13 && y < 17) return +!(y >= 14 && y < 16 && Math.floor(d) === 15 - Math.floor(y));   // the league's badge on the back
-      return +(u > e - 1.2 || y < 6.9 || y >= edge - 1.2);
+      return +(u > e - 1.2 || u >= dome(y - 1) || y >= edge - 1.2);
     }, (d, y) => {                                                               // long twisted dreads, dark and blond
       const u = Math.abs(d) - 11 - Math.max(0, 27 - y) * 0.3, k = Math.floor(u / 3.6), v = u - k * 3.6;
       if (y < 22 || u < 0 || k > 2 || y > [49, 58, 53][k]) return;
@@ -677,11 +677,18 @@
       const u = Math.abs(d), e = 19 * arch(32 - y, 30, 2.8);
       if (y < 32 ? u < e && (y < 25 || u > 13) : u > 13 && u < 19 - (y > 42 ? (y - 42) * 0.8 : 0) && y < 47) return +!((y > 23.6 && u < 13) || (u > 13 && u < 14 && y > 24) || (y > 6 && Math.floor(u + Math.max(0, 24 - y) * 0.15) % 4 === 3));
     } },
+    thriller:{ eye: 'kind', brow: 'thick', nose: 'wide', mouth: 'laugh', beard: 'none', shape: [[16, 12], [22, 13.2], [36, 13.6], [43, 12.6], [48, 10.4], [52, 6.6], [54, 3.4]],
+      hair: (d, y, x) => {                                                       // the same singer earlier on, with a big round afro
+        const u = Math.abs(d), r = Math.hypot(d / 20.4, (y - 21.5) / 18.6), wave = 0.035 * Math.sin(Math.atan2(y - 21.5, d) * 17);
+        if (r > 1 + wave || y > 39 || (y > 19 + (u / 12) ** 4 * 3 && u < 12.8)) return;
+        return +(r > 0.945 + wave || rough(x, y) > 0.8);
+      },
+      extra: (d, y) => { const u = Math.abs(d); if (y > 54.6 && u < 9) return +(u < 7 && Math.abs(y - 57.6) < 0.8 + u * 0.3 && !(u > 1 && u < 2)); } },   // and a bow tie
     michael:{ eye: 'big', brow: 'arch', nose: 'slim', mouth: 'lips', beard: 'none', shape: [[16, 11], [22, 12], [34, 12], [41, 11], [47, 9], [52, 6.2], [55.5, 3]], hair: layers((d, y) => {      // a white hat, tilted
       const u = Math.abs(d), h = y + d * 0.1, brim = 19.4 - (u / 21) ** 2;
       if (h >= brim && h < brim + 2.6 && u < 20.6) return 1;
       if (h >= brim && h < brim + 3.6 && u < 20.6) return 0;
-      if (h < brim && u < 12.4 + (h - 8) * 0.14 && h > 3 + Math.max(0, 3 - u) * 0.8 + Math.max(0, u - 8) ** 2 * 0.12) return +(h < 13.6);
+      if (h < brim && u < 12.4 + (h - 8) * 0.14 && h > 3 + Math.max(0, 3 - u) * 0.8 + Math.max(0, u - 8) ** 2 * 0.12) return +(h < 13.6 || u > 11 + (h - 8) * 0.14);
       if (h < brim) return 0;
       if (y > 21 && y < 31 && Math.abs(d + 3.4 - 1.8 * Math.sin((y - 21) / 1.9)) < 0.8) return 0;
     }, (d, y, x) => { const u = Math.abs(d); if (y > 19 && y < 54 && u > 11 && u < 18 + 1.6 * Math.sin(y / 2.2)) return +((Math.sin(u * 1.3 + Math.sin(y / 1.6) * 1.6) > 0.55)); }) },
@@ -755,7 +762,6 @@
       if (look.mini.px[i] || (look.miniGlass.px[i] && s > 0 && s < 5)) f.set(x, y);
     }
     shut(f, look, 21, 0, blink(t)); twig(f, look, 21, 0);
-    if (look.cap) f.rect(0, 15, 42, 1, 0);
   }
   // Draws a look n lower, with the same glint as on the aviators.
   function dress(f, look, n, t) {
@@ -765,7 +771,6 @@
       if (look.still.px[y * W + x]) f.set(x, y);
       if (y + n < H && (look.lit.px[y * W + x] || (look.glass.px[y * W + x] && d > 0 && d < 5))) f.set(x, y + n);
     }
-    if (look.cap) f.rect(0, 15, W, 1, 0);                    // the two colours of the panel meet here
   }
   // How far the head is down: all the way on the beat, up in between. Without a
   // known beat it only sways a little.
@@ -792,7 +797,6 @@
         if (look.mini.px[k] || (look.miniGlass.px[k] && s > 0 && s < 5)) f.set(x + at - 21, y + n);
       }
       shut(f, look, at, n, open); twig(f, look, at, n, n > 1);
-      if (look.cap) f.rect(at - half, 15, half * 2, 1, 0);
       if (many === 2) for (const x of [at - 26, at + 19]) { f.round(x - 1, 28 + n, 9, 17, 3, 0); f.round(x, 29 + n, 7, 15, 3); }
       if (many === 3) for (const x of [at - 21, at + 17]) { f.rect(x === at + 17 ? x - 1 : x, 29 + n, 5, 14, 0); f.round(x, 29 + n, 4, 14, 1); f.rect(x + 1, 30 + n, 2, 12, 0); }
     });
@@ -809,7 +813,7 @@
       if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 14, look: { x: 0, y: 0 }, mouth: !look, wear: { w: 20, h: 22, cheek: look?.lids ? 0 : 0.55, top: look?.lids ? 0.3 : 0, blush: false, mouth: 'smile' } });
       if (look) dress(f, look, n, t);
       if (look?.human) {
-        shut(f, look, 64, n, open); twig(f, look, 64, n, n > 2); f.rect(0, 15, W, 1, 0);
+        shut(f, look, 64, n, open); twig(f, look, 64, n, n > 2);
         for (const x of [37, 82]) { f.round(x - 1, 27 + n, 11, 20, 4, 0); f.round(x, 28 + n, 9, 18, 3); f.rect(x === 37 ? 43 : 84, 31 + n, 1, 12, 0); }
       } else for (const x of [25, 92]) { f.round(x, 27 + n, 11, 23, 4); f.rect(x === 25 ? 33 : 94, 30 + n, 1, 17, 0); }
       for (const [i, x, o] of [[0, 8, 0], [1, 112, 0.5]]) {  // notes drift up in the corners

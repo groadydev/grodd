@@ -156,17 +156,25 @@ struct Now { key: String, title: String, dress: String, /** When it would have s
 /// Who to look like for this music: everyone on the song who has a face, as in
 /// "kanye+jay". The names are those in design/companion.js.
 fn dress(artist: &str, title: &str, album: &str) -> String {
-    const FACES: [(&str, &str); 35] = [
+    const FACES: [(&str, &str); 38] = [
         ("kanye west", "kanye"), ("kanye", "kanye"), ("ye", "ye"), ("jay-z", "jay"), ("jay z", "jay"), ("jaÿ-z", "jay"), ("ty dolla $ign", "ty"), ("ty dolla sign", "ty"),
         ("drake", "drake"), ("kid cudi", "cudi"), ("childish gambino", "gambino"), ("donald glover", "gambino"), ("frank ocean", "ocean"), ("big sean", "sean"),
         ("2 chainz", "chainz"), ("2chainz", "chainz"), ("pusha t", "pusha"), ("pusha-t", "pusha"), ("clipse", "pusha"), ("rick ross", "ross"), ("future", "future"), ("chief keef", "keef"),
-        ("king von", "von"), ("eminem", "eminem"), ("slim shady", "eminem"), ("travis scott", "travis"), ("travi$ scott", "travis"), ("lil wayne", "wayne"), ("tyler the creator", "tyler"), ("michael jackson", "michael"),
+        ("king von", "von"), ("eminem", "eminem"), ("slim shady", "eminem"), ("travis scott", "travis"), ("travi$ scott", "travis"), ("lil wayne", "wayne"), ("tyler the creator", "tyler"), ("michael jackson", "michael"), ("the jackson 5", "thriller"), ("jackson 5", "thriller"), ("the jacksons", "thriller"),
         ("håkan hellström", "hakan"), ("hakan hellstrom", "hakan"), ("veronica maggio", "veronica"), ("kendrick lamar", "kendrick"), ("kendrick", "kendrick"),
     ];
     const ALBUMS: [(&str, &str); 12] = [
         ("college dropout", "dropout"), ("late registration", "late"), ("graduation", "graduation"), ("808s", "heartbreak"),
         ("dark twisted fantasy", "fantasy"), ("watch the throne", "kanye"), ("yeezus", "yeezus"), ("life of pablo", "pablo"),
         ("kids see ghosts", "kanye"), ("donda", "donda"), ("vultures", "vultures"), ("bully", "ye"),
+    ];
+    // Michael Jackson looked different up to Thriller. Collections and web players do not
+    // name the album a song was on, so the songs themselves count too.
+    const EARLY_ALBUMS: [&str; 7] = ["off the wall", "thriller", "got to be there", "music & me", "music and me", "forever, michael", "farewell my summer love"];
+    const EARLY_SONGS: [&str; 28] = [
+        "don't stop 'til you get enough", "don't stop til you get enough", "rock with you", "off the wall", "she's out of my life", "girlfriend", "working day and night", "workin' day and night",
+        "get on the floor", "i can't help it", "it's the falling in love", "burn this disco out", "startin' somethin'", "starting something", "baby be mine", "the girl is mine", "thriller", "beat it",
+        "billie jean", "human nature", "p.y.t.", "pretty young thing", "the lady in my life", "rockin' robin", "got to be there", "ain't no sunshine", "one day in your life", "say say say",
     ];
     // The faces in "One, Two & Three (feat. Four)". Groups are the people in them.
     let faces = |text: &str| {
@@ -180,12 +188,16 @@ fn dress(artist: &str, title: &str, album: &str) -> String {
         .filter_map(|word| title.match_indices(word).map(|(at, _)| at).find(|&at| at > 0 && (word.starts_with(['(', '[']) || title[..at].ends_with([' ', '(', '['])))
             .map(|at| (at, at + word.len()))).min();
     let mut all = faces(&artist);
+    let song = title.replace(['’', '‘'], "'").replace("say, say, say", "say say say");
+    let is_ben = |text: &str| text.split(['(', '[', '-']).next().unwrap_or("").trim() == "ben";
+    let early = is_ben(&album) || is_ben(&song) || EARLY_ALBUMS.iter().any(|a| album.contains(a)) || EARLY_SONGS.iter().any(|s| song.contains(s));
     let his = |all: &[&'static str]| all.iter().copied().find(|n| ["kanye", "ye"].contains(n));
     let (own, group) = (his(&all), artist.contains("¥$"));
     // On his own albums he looks as he did then, and the people he made them with are there too.
     let era = own.and_then(|_| ALBUMS.iter().find(|a| album.contains(a.0)));
     match era.map_or("", |a| a.0) { "watch the throne" => all.push("jay"), "kids see ghosts" => all.push("cudi"), "vultures" => all.push("ty"), _ => {} }
     if let Some((_, end)) = guests { all.extend(faces(&title[end..])) }
+    if early { for name in &mut all { if *name == "michael" { *name = "thriller" } } }
     // Kanye always comes first, then everyone in the order they are named.
     let first = era.map(|a| a.1).or(group.then_some("vultures")).or((own.is_some() && album.split(['(', '[']).next().unwrap_or("").trim() == "ye").then_some("kanye")).or(own).or(his(&all));
     let mut out: Vec<&str> = first.into_iter().collect();
@@ -313,7 +325,10 @@ fn what_to_wear() {
         ("Drake", "Song (feat. Kanye West)", "", "kanye+drake"), ("Drake", "Song (feat. Ye)", "", "ye+drake"), ("Drake & Ye", "x", "", "ye+drake"), ("Drake, Future", "Song (feat. Future)", "", "drake+future"),
         ("Someone", "Song (with Drake & Another)", "", "drake"), ("Someone", "Song [ft. Frank Ocean]", "", "ocean"), ("Someone", "Song ft. Frank Ocean", "", "ocean"), ("Someone", "Song featuring Big Sean and 2 Chainz", "", "sean+chainz"),
         ("Tyler, The Creator", "Song (feat. Frank Ocean)", "", "tyler+ocean"), ("A, Tyler, The Creator, B", "x", "", "tyler"), ("Donald Glover", "x", "", "gambino"), ("Pusha T", "x", "", "pusha"),
-        ("Chief Keef", "x", "", "keef"), ("King Von", "x", "", "von"), ("Travis Scott; Kendrick Lamar", "x", "", "travis+kendrick"), ("Michael Jackson", "x", "", "michael"), ("Håkan Hellström", "x", "", "hakan"),
+        ("Chief Keef", "x", "", "keef"), ("King Von", "x", "", "von"), ("Travis Scott; Kendrick Lamar", "x", "", "travis+kendrick"), ("Michael Jackson", "x", "", "michael"),
+        ("Michael Jackson", "Smooth Criminal", "Bad (Remastered)", "michael"), ("Michael Jackson", "Black or White", "Dangerous", "michael"), ("Michael Jackson", "They Don't Care About Us", "HIStory", "michael"), ("Michael Jackson", "Beautiful Ben", "", "michael"),
+        ("Michael Jackson", "Billie Jean", "Thriller", "thriller"), ("Michael Jackson", "Billie Jean (Official Video)", "", "thriller"), ("Michael Jackson", "Don’t Stop ’Til You Get Enough", "Number Ones", "thriller"), ("Michael Jackson", "x", "Off the Wall", "thriller"),
+        ("Michael Jackson", "Ben - Single Version", "", "thriller"), ("Paul McCartney, Michael Jackson", "Say, Say, Say", "", "thriller"), ("The Jackson 5", "ABC", "", "thriller"), ("Someone", "Thriller", "Thriller", ""), ("Håkan Hellström", "x", "", "hakan"),
         ("HÅKAN HELLSTRÖM", "Song (feat. Veronica Maggio)", "", "hakan+veronica"), ("Rick Ross", "Song (feat. Drake, Chief Keef)", "", "ross+drake+keef"),
         ("Someone", "Past, Present, Future", "", ""), ("Someone", "Drake", "", ""), ("Someone", "Left (Future)", "", ""), ("Someone", "Dancing with Drake", "", ""), ("Someone", "Gift Future", "", ""), ("Billy Ocean", "x", "", ""), ("Nick Drake", "Pink Moon", "", ""), ("Drake Bell", "x", "", "")] {
         assert_eq!(dress(artist, title, album), look, "{artist}: {title}");

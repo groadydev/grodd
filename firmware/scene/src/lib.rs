@@ -419,7 +419,6 @@ fn small_face(f: &mut Frame, name: Scene, t: i64, look: Option<(i32, i32)>, dres
     shine(f, l.mini_glass, 0, t);
     l.shut(f, 21, 0, blink(t));
     l.twig(f, 21, 0, false);
-    if l.cap { f.rect(0, 15, 42, 1, false) }
 }
 
 impl Dress {
@@ -441,7 +440,6 @@ impl Dress {
         f.picture(self.still, 0);
         f.picture(self.lit, n);
         shine(f, self.glass, n, t);
-        if self.cap { f.rows[15] = 0 } // the two colours of the panel meet here
     }
 }
 
@@ -560,7 +558,6 @@ fn group(f: &mut Frame, t: i64, open: f64, all: &[Option<&'static Dress>], n: i3
         for (glass, j) in look.mini_glass.iter().zip(0..H - n) { f.rows[(j + n) as usize] |= place(glass & glint(t, -3.0, j)) }
         look.shut(f, at, n, open);
         look.twig(f, at, n, n > 1);
-        if look.cap { f.rect(at - half, 15, half * 2, 1, false) }
         if now.len() == 2 {
             for x in [at - 26, at + 19] {
                 f.round(x - 1, 28 + n, 9, 17, 3, false);
@@ -598,7 +595,6 @@ fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
     if let Some(look) = dress.filter(|l| l.human) {
         look.shut(f, 64, n, open);
         look.twig(f, 64, n, n > 2);
-        f.rows[15] = 0;
         for (x, seam) in [(37, 43), (82, 84)] {
             f.round(x - 1, 27 + n, 11, 20, 4, false);
             f.round(x, 28 + n, 9, 18, 3, true);

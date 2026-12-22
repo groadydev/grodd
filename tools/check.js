@@ -35,10 +35,12 @@ for (const name of C.DEATHS) {
 for (const [label, name, opt] of cases) {
   let crowded = 0, clipped = 0, lit = 0, peak = 0, split = 0, frames = 0;
   for (let t = 0; t < 10000; t += 40, frames++) {
-    const f = C.render(name, t, typeof opt === 'function' ? opt(t) : opt), n = f.px.reduce((a, b) => a + b, 0);
+    const o = typeof opt === 'function' ? opt(t) : opt, f = C.render(name, t, o), n = f.px.reduce((a, b) => a + b, 0);
     clipped += f.clipped; lit += n; peak = Math.max(peak, n);
     if (label.includes('on mission') && f.px.subarray(55 * 128, 56 * 128).some(Boolean)) crowded++;
-    // Nothing may cross rows 15/16, where two-tone panels change colour.
+    // Nothing may cross rows 15/16, where two-tone panels change colour. Portraits may:
+    // a dark row through a face looks like a broken display.
+    if (String(o?.data?.look ?? '').split('+').some(l => C.ART.LOOK[l]?.cap)) continue;
     // A sleeping mood's drifting z's leave upwards, so they are clean too.
     for (let x = 0; x < 128; x++) if (f.px[15 * 128 + x] && f.px[16 * 128 + x]) { split++; break; }
   }
