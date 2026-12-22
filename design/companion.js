@@ -536,7 +536,7 @@
       each(f, 13, 24, (u, y) => u < 30 && y >= 15 + peak(u), 0);                 // a shadow around the peak
       each(f, 16, 24, (u, y) => u < 29 && y >= 16.5 + peak(u) && y < 20 + peak(u) * 0.8);
     } },
-    donda:  { draw(f) {
+    donda:  { bare: 1, draw(f) {
       each(f, 21, 59, (u, y, x) => {
         if (!head(u, y)) return false;
         if (!head(u + 1.5, y) || !head(u, y - 1.5)) return true;
@@ -545,7 +545,7 @@
         return tone(x, y, k);
       });
     } },
-    vultures: { draw(f, g) {
+    vultures: { bare: 1, draw(f, g) {
       const holes = [[4, 27, 1.3, 1.3], [12, 28, 1.3, 1.3], [12.5, 36, 7.5, 4.6], [2.5, 44.5, 1, 1.6], [4, 49, 1.2, 1.2], [4, 52.5, 1.2, 1.2], [4, 56, 1.2, 1.2], [10, 48, 1.2, 1.2], [10, 51.5, 1.2, 1.2], [10, 55, 1.2, 1.2], [19, 46, 1.2, 1.2]];
       each(f, 21, 59, (u, y) => head(u, y, 27) && !holes.some(([a, b, rx, ry]) => ((u - a) / rx) ** 2 + ((y + 0.5 - b) / ry) ** 2 < 1));
       each(f, 34, 38, u => u > 26 && u < 40);
