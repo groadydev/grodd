@@ -18,7 +18,7 @@ for (const period of [375, 500, 857]) for (const look of ['', ...Object.keys(C.A
 const names = Object.keys(C.ART.LOOK);
 for (const n of [2, 3, 4]) names.forEach((_, i) => { const look = Array.from({ length: n }, (_, j) => names[(i + j * 5) % names.length]).join('+'); cases.push([`music ${look}`, 'music', t => ({ data: { beat: t, period: 500, look } })]); });
 // The heaviest ones together.
-for (const look of ['eminem+veronica', 'eminem+hakan+veronica', 'hakan+eminem+veronica+tyler']) cases.push([`music ${look}`, 'music', t => ({ data: { beat: t, period: 500, look } })]);
+for (const look of ['wayne+veronica', 'wayne+veronica+eminem', 'hakan+veronica+dropout+michael', 'hakan+veronica+michael+tyler']) cases.push([`music ${look}`, 'music', t => ({ data: { beat: t, period: 500, look } })]);
 for (const look in C.ART.LOOK) for (const s of ['clock', 'weather', 'focus', 'message']) cases.push([`${s} ${look}`, s, { data: { look } }]);
 const TITLES = ['X', 'The Rescue', 'Playing for Time', 'WWWWWWWWWWWWWWWWWWWWWWWW', 'A long mission name that keeps going and going and going and going'];
 for (const name of C.DEATHS) {

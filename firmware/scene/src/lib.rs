@@ -431,6 +431,22 @@ impl Dress {
         }
     }
 
+    /// The headband on a portrait: over the hair or the hat, with a dark edge, down to the
+    /// cups. Nothing sticks up above it.
+    fn hoop(&self, f: &mut Frame, at: i32, n: i32, a: i32) {
+        if !self.human { return }
+        let (foot, b) = (30, 31 - self.top);
+        let within = |x: i32, y: i32, k: i32| (x * (b - k)).pow(3) + (y * (a - k)).pow(3) < ((a - k) * (b - k)).pow(3);
+        for y in 0..=b + 3 {
+            for x in 0..=a {
+                if (!within(x, y, -1) && y < b - 4) || within(x, y, 3) { continue }
+                let lit = within(x, y, 0) && !within(x, y, 2);
+                f.set(at + x, foot - y + n, lit);
+                f.set(at - 1 - x, foot - y + n, lit);
+            }
+        }
+    }
+
     /// What is left of Grodd on a portrait: a small sprout.
     fn twig(&self, f: &mut Frame, at: i32, n: i32, perky: bool) {
         if self.human { f.art(if perky { TWIG_PERKY } else { TWIG_CALM }, at - 4, self.top - 5 + n) }
@@ -556,12 +572,14 @@ fn group(f: &mut Frame, t: i64, open: f64, all: &[Option<&'static Dress>], n: i3
         let place = |row: u128| (row >> (21 - half) & ((1 << (2 * half)) - 1)) << (at - half);
         for (row, j) in look.mini.iter().zip(0..H - n) { f.rows[(j + n) as usize] |= place(*row) }
         for (glass, j) in look.mini_glass.iter().zip(0..H - n) { f.rows[(j + n) as usize] |= place(glass & glint(t, -3.0, j)) }
+        if now.len() < 4 { look.hoop(f, at, n, if now.len() == 2 { 23 } else { 20 }) }
         look.shut(f, at, n, open);
         look.twig(f, at, n, n > 1);
         if now.len() == 2 {
-            for x in [at - 26, at + 19] {
+            for (x, joint) in [(at - 26, at - 23), (at + 19, at + 21)] {
                 f.round(x - 1, 28 + n, 9, 17, 3, false);
                 f.round(x, 29 + n, 7, 15, 3, true);
+                if look.human { f.rect(joint, 28 + n, 2, 1, true) }
             }
         } else if now.len() == 3 {
             for (x, gap) in [(at - 21, 0), (at + 17, 1)] {
@@ -593,12 +611,14 @@ fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
     }
     if let Some(dress) = dress { dress.draw(f, n, t) }
     if let Some(look) = dress.filter(|l| l.human) {
+        look.hoop(f, 64, n, 24);
         look.shut(f, 64, n, open);
         look.twig(f, 64, n, n > 2);
-        for (x, seam) in [(37, 43), (82, 84)] {
+        for (x, seam, joint) in [(37, 43, 40), (82, 84, 86)] {
             f.round(x - 1, 27 + n, 11, 20, 4, false);
             f.round(x, 28 + n, 9, 18, 3, true);
             f.rect(seam, 31 + n, 1, 12, false);
+            f.rect(joint, 27 + n, 2, 1, true);
         }
     } else {
         for (x, seam) in [(25, 33), (92, 94)] {
