@@ -1,0 +1,206 @@
+//! The companion's helper app. It lives next to the clock on the taskbar, and
+//! its window is only there while you use it.
+//!
+//!     --background   start without opening the window
+#![windows_subsystem = "windows"]
+
+mod engine;
+mod mods;
+mod pico;
+mod settings;
+mod weather;
+mod windows;
+mod window;
+mod watch;
+
+use engine::{Engine, State};
+use serde_json::{json, Value};
+use settings::{plain, Settings};
+use std::{env, path::PathBuf, sync::{Arc, Condvar, Mutex}, thread, time::{Duration, Instant}};
+use watch::Found;
+use weather::Weather;
+use windows::Key;
+
+const NAME: &str = "Desktop Companion";
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Counts something, and lets threads wait for the next one.
+#[derive(Default)]
+pub struct Signal(Mutex<u64>, Condvar);
+impl Signal {
+    fn ring(&self) {
+        *self.0.lock().unwrap() += 1;
+        self.1.notify_all();
+    }
+    fn wait(&self, seen: u64, most: Duration) -> u64 {
+        *self.1.wait_timeout_while(self.0.lock().unwrap(), most, |n| *n == seen).unwrap().0
+    }
+}
+
+pub struct App {
+    file: PathBuf,
+    start: Instant,
+    settings: Mutex<Settings>,
+    engine: Mutex<Engine>,
+    weather: Mutex<Weather>,
+    pub pico: Mutex<pico::Pico>,
+    pub state: Mutex<State>,
+    /// Rings when there is a new state, and when the settings changed.
+    pub changed: Signal,
+    asked: Signal,
+}
+
+impl App {
+    fn new(folder: PathBuf) -> App {
+        let file = folder.join("settings.json");
+        App {
+            settings: Mutex::new(Settings::load(&file)), file, start: Instant::now(), engine: Default::default(), weather: Default::default(),
+            pico: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
+        }
+    }
+    /// Seconds that never jump. They start high, so "long ago" fits before them.
+    fn now(&self) -> f64 {
+        1e6 + self.start.elapsed().as_secs_f64()
+    }
+    fn settings(&self) -> Settings {
+        self.settings.lock().unwrap().clone()
+    }
+
+    fn think(&self) {
+        let (s, seen, now) = (self.settings(), windows::look(), self.now());
+        let weather = if s.on("weather.on") { self.weather.lock().unwrap().current(s.get("weather.town"), now) } else { None };
+        let state = self.engine.lock().unwrap().think(&s, &seen, weather, now, windows::today());
+        *self.state.lock().unwrap() = state;
+        self.changed.ring();
+    }
+
+    /// Keeps the weather fresh. Returns seconds until the next look.
+    fn update_weather(&self) -> f64 {
+        let s = self.settings();
+        let town = s.get("weather.town").clone();
+        if !s.on("weather.on") || town.is_null() { return 3600.0 }
+        {
+            let w = self.weather.lock().unwrap();
+            let left = w.at + weather::FRESH - self.now();
+            if w.town == town && w.reading.is_some() && left > 0.0 { return left }
+        }
+        let reading = weather::now(&town);
+        let mut w = self.weather.lock().unwrap();
+        if reading.is_some() || w.town != town {
+            *w = Weather { town, reading, at: self.now(), failed: reading.is_none() };
+        } else {
+            w.failed = true;
+        }
+        if reading.is_some() { weather::FRESH } else { 60.0 }
+    }
+
+    fn change(&self, new: impl FnOnce(&Settings) -> Settings) -> Result<Value, String> {
+        {
+            let mut s = self.settings.lock().unwrap();
+            *s = new(&s);
+            s.save(&self.file).map_err(|e| format!("The settings could not be saved: {e}"))?;
+        }
+        self.asked.ring();
+        Ok(self.everything())
+    }
+
+    fn everything(&self) -> Value {
+        json!({"settings": self.settings().0, "login": at_login(), "mods": mods::status()})
+    }
+
+    /// Answers the window. `name` is what it wants, `q` the details.
+    pub fn answer(self: &Arc<Self>, name: &str, q: &Value) -> Result<Value, String> {
+        let text = |key: &str| q[key].as_str().unwrap_or("");
+        let engine = |act: &dyn Fn(&mut Engine, &Settings, f64)| {
+            act(&mut self.engine.lock().unwrap(), &self.settings(), self.now());
+            self.asked.ring();
+        };
+        match name {
+            "state" => {
+                let mut out = serde_json::to_value(&*self.state.lock().unwrap()).unwrap();
+                out["device"] = self.pico.lock().unwrap().status();
+                let (s, w) = (self.settings(), self.weather.lock().unwrap());
+                out["weather"] = json!({"ready": w.current(s.get("weather.town"), self.now()).is_some(), "error": w.failed.then_some("Can't reach the weather service")});
+                return Ok(out);
+            }
+            "everything" => return Ok(self.everything()),
+            "settings" => return self.change(|s| s.with(q)),
+            "reset" => return self.change(|_| Settings::default()),
+            "login" => {
+                set_login(q["on"] == true)?;
+                return Ok(self.everything());
+            }
+            "mod" => {
+                mods::change(text("name"), q["on"] == true)?;
+                return Ok(self.everything());
+            }
+            "towns" => {
+                let name = text("name").trim();
+                return Ok(json!({"towns": weather::towns(name).ok_or("Can't reach the weather service")?}));
+            }
+            "programs" => {
+                let mut open = windows::look().open;
+                open.retain(|p| !p.title.is_empty() && !["explorer.exe", "textinputhost.exe", "applicationframehost.exe", "desktop-companion.exe", "desktop companion.exe"].contains(&&*p.exe.to_lowercase()));
+                open.sort_by_key(|p| p.exe.to_lowercase());
+                open.dedup_by_key(|p| p.exe.to_lowercase());
+                return Ok(json!({"programs": open.iter().map(|p| json!({"exe": p.exe, "title": p.title})).collect::<Vec<_>>()}));
+            }
+            "say" => engine(&|e, s, now| e.say(s, &plain(text("text")).chars().take(48).collect::<String>(), now)),
+            "focus" => engine(&|e, s, now| e.control(s, text("action"), now)),
+            "hold" => {
+                let small = |key: &str, most| q[key].as_u64().filter(|n| *n <= most).map(|n| n as u8);
+                let example = Found { wanted: small("wanted", 6), profile: small("profile", 4), dead: q["dead"] == true, mission: q["mission"].as_str().map(plain) };
+                engine(&|e, _, _| e.hold(q["scene"].as_str(), example.clone()));
+            }
+            "install" => {
+                let app = self.clone();
+                thread::spawn(move || pico::install(app));
+            }
+            _ => return Err("Unknown request".into()),
+        }
+        Ok(json!({}))
+    }
+}
+
+// --------------------------------------------------------- starting with Windows
+fn login_command() -> Option<String> {
+    Some(format!("\"{}\" --background", env::current_exe().ok()?.display()))
+}
+fn at_login() -> bool {
+    Key::user(RUN).and_then(|k| k.text(NAME)).is_some_and(|v| Some(v) == login_command())
+}
+fn set_login(on: bool) -> Result<(), String> {
+    let command = login_command();
+    let done = Key::user_write(RUN).is_some_and(|k| k.set(NAME, command.as_deref().filter(|_| on)));
+    if done { Ok(()) } else { Err("Windows did not allow that".into()) }
+}
+
+fn main() {
+    let Some(bell) = windows::Bell::first("DesktopCompanionShow") else { return };
+    let folder = env::var_os("COMPANION_DATA").map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join(NAME)));
+    let Some(folder) = folder else { return windows::alert("Windows did not say where settings are kept.") };
+    let app = Arc::new(App::new(folder.clone()));
+
+    let a = app.clone();
+    thread::spawn(move || {
+        let mut seen = 0;
+        loop {
+            a.think();
+            seen = a.asked.wait(seen, Duration::from_millis(400));
+        }
+    });
+    let a = app.clone();
+    thread::spawn(move || {
+        let mut seen = 0;
+        loop {
+            let wait = a.update_weather();
+            seen = a.asked.wait(seen, Duration::from_secs_f64(wait.max(1.0)));
+        }
+    });
+    let a = app.clone();
+    thread::spawn(move || pico::run(a));
+
+    let hidden = env::args().any(|a| a == "--background");
+    window::run(app, bell, folder.join("window"), !hidden);
+}

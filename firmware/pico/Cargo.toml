@@ -1,0 +1,22 @@
+[package]
+name = "desktop-companion"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+scene = { path = "../scene" }
+rp2040-hal = { version = "0.12", features = ["rt", "critical-section-impl"] }
+rp2040-boot2 = "0.3"
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+critical-section = "1.2"
+embedded-hal = "1.0"
+panic-halt = "1.0"
+usb-device = "0.3"
+usbd-serial = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

@@ -1,0 +1,398 @@
+//! Decides what the companion shows. The preview and the Pico both get the result.
+use crate::settings::{Settings, MOODS, OUTFITS};
+use crate::watch::{self, Doing, Found};
+use crate::windows::{Seen, Today};
+use serde::Serialize;
+
+const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MIX: [&str; 8] = ["calm", "happy", "curious", "calm", "love", "happy", "calm", "surprised"];
+const SCREENS: [&str; 5] = ["clock", "weather", "focus", "message", "boot"];
+const AWAY: f64 = 300.0; // seconds without input that count as a break
+
+#[derive(Clone, Serialize, Default)]
+pub struct Info { pub time: String, pub date: String, pub temp: String, pub sky: &'static str, pub left: String, pub done: i64, pub round: String, pub note: String }
+#[derive(Clone, Serialize, Default)]
+pub struct Talk { pub every: i64, pub who: String, pub say: String }
+#[derive(Clone, Serialize, Default)]
+pub struct Look { pub brightness: u8, pub level: i64, pub flip: bool, pub invert: bool, pub off: bool }
+#[derive(Clone, Serialize)]
+pub struct Timer { pub phase: &'static str, pub round: i64, pub paused: bool, pub left: i64 }
+
+#[derive(Clone, Serialize, Default)]
+pub struct State {
+    pub scene: String, pub reason: String, pub wanted: Option<u8>, pub dead: bool, pub mission: Option<String>, pub profile: Option<u8>,
+    pub announce: bool, pub info: Info, pub talk: Talk, pub look: Look, pub pinned: Option<String>, pub playing: bool, pub timer: Option<Timer>,
+}
+
+struct Focus { working: bool, round: i64, length: f64, left: f64, ends: Option<f64> } // no end while paused
+
+#[derive(Default)]
+pub struct Engine {
+    /// A scene chosen by hand, with example values for a game.
+    pin: Option<(String, Found)>,
+    /// A note, and when it goes away.
+    note: Option<(String, f64)>,
+    focus: Option<Focus>,
+    /// Since when you have been at the PC, for reminders.
+    active_since: Option<f64>,
+    spoken: (String, i64, String),
+}
+
+/// Is "HH:MM" between two others? They may be on each side of midnight.
+fn within(now: &str, start: &str, end: &str) -> bool {
+    if start <= end { start <= now && now < end } else { now >= start || now < end }
+}
+
+impl Engine {
+    pub fn say(&mut self, s: &Settings, text: &str, now: f64) {
+        self.note = (!text.is_empty()).then(|| (text.to_string(), now + s.number("notes.seconds") as f64));
+    }
+
+    pub fn hold(&mut self, scene: Option<&str>, example: Found) {
+        self.pin = scene.filter(|s| MOODS.contains(s) || OUTFITS.contains(s) || SCREENS.contains(s)).map(|s| (s.to_string(), example));
+    }
+
+    pub fn control(&mut self, s: &Settings, action: &str, now: f64) {
+        match (action, &mut self.focus) {
+            ("start", _) => self.begin(s, true, 1, now),
+            ("stop", _) => self.focus = None,
+            ("skip", Some(_)) => self.advance(s, now),
+            ("pause", Some(f)) => match f.ends {
+                Some(ends) => { f.left = (ends - now).max(0.0); f.ends = None }
+                None => f.ends = Some(now + f.left),
+            },
+            _ => {}
+        }
+    }
+
+    fn begin(&mut self, s: &Settings, working: bool, round: i64, now: f64) {
+        let length = s.number(if working { "focus.work" } else { "focus.rest" }) as f64 * 60.0;
+        self.focus = Some(Focus { working, round, length, left: length, ends: Some(now + length) });
+    }
+
+    fn advance(&mut self, s: &Settings, now: f64) {
+        let Some(f) = &self.focus else { return };
+        let (working, round) = (f.working, f.round);
+        if !working {
+            self.begin(s, true, round + 1, now);
+            self.say(s, "Back to it!", now);
+        } else if round >= s.number("focus.rounds") {
+            self.focus = None;
+            self.say(s, "All done. Well done!", now);
+        } else {
+            self.begin(s, false, round, now);
+            self.say(s, "Time for a break!", now);
+        }
+    }
+
+    pub fn think(&mut self, s: &Settings, seen: &Seen, weather: Option<(f64, &'static str)>, now: f64, today: Today) -> State {
+        let Doing { mut scene, mut reason, report } = if s.on("follow") { watch::pick(s, seen) } else {
+            Doing { scene: "calm".into(), reason: "Not following your PC".into(), report: None }
+        };
+        let mut found = report.map(|r| watch::read(&r)).unwrap_or_default();
+        let playing = OUTFITS.contains(&&*scene);
+
+        if self.focus.as_ref().is_some_and(|f| f.ends.is_some_and(|e| now >= e)) { self.advance(s, now) }
+        self.remind(s, now, seen.idle, playing);
+        if self.note.as_ref().is_some_and(|n| now >= n.1) { self.note = None }
+
+        if !playing && scene != "asleep" {
+            let resting = scene == "calm";
+            if resting {
+                scene = match s.text("mood") { "mix" => MIX[(now / 45.0) as usize % MIX.len()], mood => mood }.to_string();
+                if s.text("clock.show") == "always" { scene = "clock".into() }
+            }
+            if resting || s.on("screens.while_working") {
+                if let Some(turn) = Self::turn(s, now, weather.is_some()) { scene = turn.into() }
+            }
+        }
+        if let Some(f) = &self.focus {
+            reason = format!("{}{}", if f.working { "Focusing" } else { "On a break" }, if f.ends.is_none() { ", paused" } else { "" });
+            scene = if f.working { "focus" } else { "happy" }.into();
+        }
+        if let Some((held, example)) = &self.pin {
+            (scene, found, reason) = (held.clone(), example.clone(), "Showing what you picked".into());
+        }
+        if self.note.is_some() { (scene, reason) = ("message".into(), "Showing a note".into()) }
+
+        let mut info = Self::clock(s, today);
+        info.note = self.note.as_ref().map_or("Hello!".into(), |n| n.0.clone());
+        if let Some((celsius, sky)) = weather {
+            (info.temp, info.sky) = (degrees(celsius, s.text("weather.unit") == "F"), sky);
+        } else if self.pin.is_some() && scene == "weather" {
+            (info.temp, info.sky) = ("21".into(), "sun"); // an example, until there is a town
+        }
+        let timer = self.focus.as_ref().map(|f| {
+            let left = f.ends.map_or(f.left, |e| (e - now).max(0.0));
+            let whole = (left + 0.999) as i64;
+            info.left = format!("{:02}:{:02}", whole / 60, whole % 60);
+            info.done = (100.0 * (1.0 - left / f.length)).round() as i64;
+            info.round = format!("{}/{}", f.round, s.number("focus.rounds"));
+            Timer { phase: if f.working { "work" } else { "rest" }, round: f.round, paused: f.ends.is_none(), left: left.round() as i64 }
+        });
+
+        let look = self.screen(s, today, &scene, seen.idle);
+        let mut out = State { reason, info, look, pinned: self.pin.as_ref().map(|p| p.0.clone()), playing, timer, announce: true, ..State::default() };
+        if OUTFITS.contains(&&*scene) {
+            let on = |key: &str| s.on(&format!("games.{scene}.{key}"));
+            out.wanted = found.wanted.filter(|_| on("stars"));
+            out.mission = found.mission.filter(|_| on("mission"));
+            out.dead = found.dead && on("death");
+            out.profile = found.profile.filter(|_| on("profile"));
+            out.announce = on("announce");
+            let lines: Vec<&str> = s.list(&format!("games.{scene}.lines")).iter().filter_map(|l| l.as_str()).collect();
+            if on("speak") && !lines.is_empty() {
+                let every = s.number("talk_seconds");
+                out.talk = Talk { every, who: s.text(&format!("games.{scene}.who")).into(), say: self.line(&scene, &lines, every, now) };
+            }
+        }
+        out.scene = scene;
+        out
+    }
+
+    /// The clock and the weather, one after the other, now and then.
+    fn turn(s: &Settings, now: f64, weather: bool) -> Option<&'static str> {
+        let mut shown = Vec::new();
+        if s.text("clock.show") == "sometimes" { shown.push("clock") }
+        if weather { shown.push("weather") }
+        let length = s.number("screens.seconds");
+        let every = s.number("screens.every").max(length * (shown.len() as i64 + 1));
+        shown.get((now as i64 % every / length) as usize).copied()
+    }
+
+    /// A new line each time, in random order, never the same twice in a row.
+    fn line(&mut self, game: &str, lines: &[&str], every: i64, now: f64) -> String {
+        let turn = now as i64 / every;
+        if self.spoken.0 != game || self.spoken.1 != turn || !lines.contains(&&*self.spoken.2) {
+            let fresh: Vec<&&str> = lines.iter().filter(|l| **l != self.spoken.2).collect();
+            let choice = if fresh.is_empty() { lines[0] } else { fresh[random() as usize % fresh.len()] };
+            self.spoken = (game.into(), turn, choice.into());
+        }
+        self.spoken.2.clone()
+    }
+
+    fn remind(&mut self, s: &Settings, now: f64, idle: f64, playing: bool) {
+        let since = *self.active_since.get_or_insert(now);
+        if !s.on("notes.remind") || idle >= AWAY {
+            self.active_since = Some(now);
+        } else if now - since >= s.number("notes.minutes") as f64 * 60.0 && (s.on("notes.in_games") || !playing) {
+            self.active_since = Some(now);
+            self.say(s, s.text("notes.text"), now);
+        }
+    }
+
+    fn screen(&self, s: &Settings, today: Today, scene: &str, idle: f64) -> Look {
+        let mut level = s.number("screen.brightness");
+        let time = format!("{:02}:{:02}", today.hour, today.minute);
+        if s.on("screen.night") && within(&time, s.text("screen.night_from"), s.text("screen.night_to")) {
+            level = level.min(s.number("screen.night_brightness"));
+        }
+        let after = s.number("screen.off_minutes") as f64 * 60.0;
+        Look {
+            // Eyes notice changes in dim light more, so the low end gets finer steps.
+            brightness: (255.0 * (level as f64 / 100.0).powi(2)).round().max(1.0) as u8, level,
+            flip: s.on("screen.flip"), invert: s.on("screen.invert"),
+            off: level == 0 || (scene == "asleep" && self.pin.is_none() && after > 0.0 && idle >= after),
+        }
+    }
+
+    fn clock(s: &Settings, t: Today) -> Info {
+        let time = if s.number("clock.hours") == 24 { format!("{:02}:{:02}", t.hour, t.minute) } else {
+            format!("{:2}:{:02}", if t.hour % 12 == 0 { 12 } else { t.hour % 12 }, t.minute)
+        };
+        let (month, weekday) = (MONTHS[(t.month as usize + 11) % 12], DAYS[t.weekday as usize % 7]);
+        let date = if s.on("clock.month_first") { format!("{weekday} {month} {}", t.day) } else { format!("{weekday} {} {month}", t.day) };
+        Info { time, date, sky: "cloud", left: "00:00".into(), ..Info::default() }
+    }
+}
+
+fn degrees(celsius: f64, fahrenheit: bool) -> String {
+    let n = if fahrenheit { celsius * 1.8 + 32.0 } else { celsius };
+    (n.round() as i64).to_string()
+}
+
+fn random() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{pico, windows::Program};
+    use serde_json::{json, Value};
+
+    struct World { e: Engine, s: Settings, seen: Seen, weather: Option<(f64, &'static str)>, now: f64, today: Today, dir: std::path::PathBuf }
+    impl World {
+        fn new(name: &str) -> World {
+            let dir = std::env::temp_dir().join(format!("companion-test-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut w = World { e: Engine::default(), s: Settings::default(), seen: Seen::default(), weather: None, now: 1_000_055.0,
+                today: Today { hour: 13, minute: 5, weekday: 2, day: 22, month: 12 }, dir };
+            w.see();
+            w
+        }
+        fn set(&mut self, patch: Value) -> &mut Self { self.s = self.s.with(&patch); self }
+        fn see(&mut self) -> State { self.e.think(&self.s, &self.seen, self.weather, self.now, self.today) }
+        fn front(&mut self, exe: &str) {
+            self.seen.front = Some(Program { exe: exe.into(), title: String::new(), folder: self.dir.to_string_lossy().into() });
+        }
+        fn play(&mut self) {
+            std::fs::write(self.dir.join("vise.log"), "companion_wanted=3 dead=1 profile=2 mission=A job\n").unwrap();
+            self.front("vodka.exe");
+        }
+        fn scenes(&mut self, seconds: i64) -> Vec<String> {
+            let mut out: Vec<String> = Vec::new();
+            for _ in 0..seconds {
+                self.now += 1.0;
+                let scene = self.see().scene;
+                if out.last() != Some(&scene) { out.push(scene) }
+            }
+            out
+        }
+    }
+    impl Drop for World { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
+
+    #[test]
+    fn game_switches() {
+        let mut w = World::new("switches");
+        w.play();
+        let s = w.see();
+        assert_eq!((&*s.scene, s.wanted, s.dead, s.profile, s.mission.as_deref(), s.announce), ("gta", Some(3), true, Some(2), Some("A job"), true));
+        assert!(["Okay", "Cool", "Yeah"].contains(&&*s.talk.say));
+        let s = w.set(json!({"games": {"gta": {"stars": false, "death": false, "profile": false, "mission": false, "announce": false, "speak": false}}})).see();
+        assert_eq!((&*s.scene, s.wanted, s.dead, s.profile, s.mission, s.announce, s.talk.every), ("gta", None, false, None, None, false, 0));
+        assert_ne!(w.set(json!({"games": {"gta": {"on": false}}})).see().scene, "gta");
+        assert_ne!(w.set(json!({"games": {"gta": {"on": true}}, "follow": false})).see().scene, "gta");
+    }
+
+    #[test]
+    fn clock_and_weather_take_turns() {
+        let mut w = World::new("turns");
+        w.now = 1_000_019.0;
+        assert_eq!(w.scenes(60), ["clock", "calm"]);
+        w.weather = Some((-3.4, "snow"));
+        assert_eq!(w.scenes(60), ["clock", "weather", "calm"]);
+        assert_eq!(w.see().info.temp, "-3");
+        assert_eq!(w.set(json!({"clock": {"show": "always"}})).scenes(60), ["weather", "clock"]);
+        assert_eq!(w.set(json!({"clock": {"show": "off"}, "mood": "happy"})).scenes(60), ["weather", "happy"]);
+        w.front("Code.exe");
+        assert_eq!(w.scenes(60), ["weather", "focused"]);
+        assert_eq!(w.set(json!({"screens": {"while_working": false}})).scenes(60), ["focused"]);
+        w.play();
+        assert_eq!(w.scenes(60), ["gta"]);
+        w.seen.front = None;
+        let mut mix = w.set(json!({"mood": "mix"})).scenes(400);
+        mix.sort(); mix.dedup();
+        assert!(mix.len() > 3);
+    }
+
+    #[test]
+    fn sleep_and_screen_off() {
+        let mut w = World::new("sleep");
+        w.seen.idle = 299.0;
+        assert_ne!(w.see().scene, "asleep");
+        w.seen.idle = 300.0;
+        assert_eq!((&*w.see().scene, w.see().look.off), ("asleep", false));
+        w.seen.idle = 1800.0;
+        assert!(w.see().look.off);
+        assert!(!w.set(json!({"screen": {"off_minutes": 0}})).see().look.off);
+        assert_ne!(w.set(json!({"sleep_minutes": 0})).see().scene, "asleep");
+        w.play();
+        assert!(!w.set(json!({"screen": {"off_minutes": 1}, "sleep_minutes": 1})).see().look.off, "a controller game is not being away");
+    }
+
+    #[test]
+    fn night() {
+        assert!(within("23:00", "22:00", "07:00") && within("06:59", "22:00", "07:00") && !within("07:00", "22:00", "07:00"));
+        assert!(within("13:00", "12:00", "14:00") && !within("11:59", "12:00", "14:00"));
+        let mut w = World::new("night");
+        assert_eq!(w.set(json!({"screen": {"night": true}})).see().look.level, 60);
+        w.today.hour = 23;
+        assert_eq!(w.see().look.level, 10);
+        assert!(w.set(json!({"screen": {"night_brightness": 0}})).see().look.off);
+        assert_eq!(w.set(json!({"screen": {"night": false, "brightness": 100}})).see().look.brightness, 255);
+    }
+
+    #[test]
+    fn focus_timer() {
+        let mut w = World::new("focus");
+        w.set(json!({"focus": {"work": 1, "rest": 1, "rounds": 2}, "notes": {"seconds": 5}, "clock": {"show": "off"}}));
+        w.e.control(&w.s, "start", w.now);
+        w.now += 15.0;
+        let i = w.see().info;
+        assert_eq!((&*i.left, i.done, &*i.round), ("00:45", 25, "1/2"));
+        w.e.control(&w.s, "pause", w.now);
+        w.now += 500.0;
+        assert_eq!(w.see().info.left, "00:45");
+        w.e.control(&w.s, "pause", w.now);
+        assert_eq!(w.scenes(180), ["focus", "message", "happy", "message", "focus", "message", "calm"]);
+        assert!(w.see().timer.is_none());
+    }
+
+    #[test]
+    fn notes_and_reminders() {
+        let mut w = World::new("notes");
+        w.e.say(&w.s, "Hi", w.now);
+        assert_eq!((&*w.see().scene, &*w.see().info.note), ("message", "Hi"));
+        w.now += 12.0;
+        assert_ne!(w.see().scene, "message");
+        w.set(json!({"notes": {"remind": true, "minutes": 5}, "clock": {"show": "off"}}));
+        assert_eq!(w.scenes(320), ["calm", "message", "calm"]);
+        w.play();
+        assert_eq!(w.scenes(700), ["gta"]);
+        w.seen.front = None;
+        assert_eq!(w.see().scene, "message", "it waits until the game is over");
+    }
+
+    #[test]
+    fn holding_a_scene() {
+        let mut w = World::new("hold");
+        w.e.hold(Some("gta"), Found { wanted: Some(5), profile: Some(4), ..Found::default() });
+        let s = w.see();
+        assert_eq!((&*s.scene, s.wanted, s.profile, s.pinned.as_deref()), ("gta", Some(5), Some(4), Some("gta")));
+        w.e.hold(Some("nonsense"), Found::default());
+        assert!(w.see().pinned.is_none());
+    }
+
+    #[test]
+    fn clock_and_degrees() {
+        let mut w = World::new("clock");
+        assert_eq!((&*w.see().info.time, &*w.see().info.date), ("13:05", "Tue 22 Dec"));
+        w.set(json!({"clock": {"hours": 12, "month_first": true}}));
+        assert_eq!((&*w.see().info.time, &*w.see().info.date), (" 1:05", "Tue Dec 22"));
+        w.today.hour = 0;
+        assert_eq!(w.see().info.time, "12:05");
+        assert_eq!([-0.4, -3.6, 21.4].map(|t| degrees(t, false)), ["0", "-4", "21"]);
+        assert_eq!(degrees(-40.0, true), "-40");
+    }
+
+    #[test]
+    fn what_the_pico_gets() {
+        let mut w = World::new("pico");
+        w.play();
+        let s = w.set(json!({"talk_seconds": 20, "screen": {"brightness": 100, "flip": true}, "games": {"gta": {"lines": ["Hi"]}}})).see();
+        assert_eq!(pico::lines(&s), "look\t255\t1\t0\t0\t1\ntalk\t20\tJason\tHi\ninfo\t13:05\tTue 22 Dec\t\tcloud\t00:00\t0\t\tHello!\ncompanion\tgta\t3\t1\t2\tA job\n");
+        assert!(pico::lines(&World::new("quiet").see()).ends_with("companion\tcalm\t-\t0\t-\t\n") || w.now as i64 % 60 < 10);
+    }
+
+    #[test]
+    fn settings() {
+        let s = Settings::default();
+        assert_eq!(s, s.with(&s.0), "every default is allowed");
+        for bad in [json!({"screen": {"brightness": 500, "flip": 1, "night_from": "25:00"}}), json!({"screen": null}), json!({"mood": ["calm"]}),
+            json!({"what": 1}), json!({"programs": "x"}), json!({"programs": [{"name": "a"}]}), json!({"weather": {"town": {"name": "x"}}}),
+            json!({"talk_seconds": true}), json!({"focus": 5}), json!({"theme": {"color": "red;}", "style": "beos"}}), json!([1])] {
+            assert_eq!(s, s.with(&bad), "{bad}");
+        }
+        let w = World::new("file");
+        let file = w.dir.join("new folder/settings.json");
+        s.with(&json!({"screen": {"flip": true}, "theme": {"color": "#12ab9f"}, "games": {"gta": {"lines": ["Caf\u{e9}\tnow", "", "x".repeat(90)]}}})).save(&file).unwrap();
+        let again = Settings::load(&file);
+        assert_eq!((again.on("screen.flip"), again.number("screen.brightness"), again.text("theme.color")), (true, 60, "#12ab9f"));
+        assert_eq!(*again.get("games.gta.lines"), json!(["Cafe now", "x".repeat(48)]));
+        std::fs::write(&file, "{broken").unwrap();
+        assert_eq!(Settings::load(&file), s);
+    }
+}

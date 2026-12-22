@@ -1,0 +1,180 @@
+//! What the firmware does apart from drawing. Run: cargo test
+use embedded_hal::i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation};
+use scene::display::Display;
+use scene::{render, Companion, Data, Frame, Info, Look, Scene};
+use std::{cell::RefCell, rc::Rc};
+
+const PLAIN: Look = Look { brightness: 100, flip: false, invert: false, off: false };
+
+fn tell(c: &mut Companion, line: &str, now: i64) {
+    c.hear(line.as_bytes(), now);
+}
+/// The companion right after a scene began at 3400, once it has heard a line.
+fn after(line: &str, t: i64) -> Frame {
+    let mut c = Companion::new(0);
+    for l in line.split('\n') { tell(&mut c, l, 100) }
+    c.show(3400, 0);
+    for l in line.split('\n') { tell(&mut c, l, t) }
+    c.show(t, 0)
+}
+
+#[test]
+fn reads_messages() {
+    let same = |line: &str, d: Data| after(line, 4000).rows == render(Scene::Gta, None, 4000, 600, 0, &d).rows;
+    let base = Data::default();
+    assert!(same("companion\tgta\t3\t0\t4\tA b\r", Data { wanted: Some(3), profile: Some(4), mission: b"A b", ..base }));
+    assert!(same("companion\tgta\t-\t0\t-\t", base));
+    assert!(same("companion\tgta\t9\t0\t7\t", base), "out of range is unknown");
+    assert!(same(&format!("companion\tgta\t1\t0\t-\t{}", "x".repeat(150)), Data { wanted: Some(1), mission: &[b'x'; 96], ..base }));
+    let calm = render(Scene::Calm, None, 4000, 600, 0, &base).rows;
+    for bad in ["", "companion", "companion\tgta", "companion\tnope\t1\t0\t-\t", "hello\tgta\t1\t0\t-\t", "\u{fffe}\t\t"] {
+        assert!(after(bad, 4000).rows == calm, "{bad:?}");
+    }
+    let mut c = Companion::new(0);
+    c.hear(b"companion\tgta\xff\xfe\t1", 0);
+}
+
+#[test]
+fn uses_what_the_app_sends() {
+    let info = "info\t 7:08\tTue 22 Dec\t-3\train\t18:42\t25\t2/4\tDrink water";
+    let i = Info { time: b" 7:08", date: b"Tue 22 Dec", temp: b"-3", sky: scene::Sky::Rain, left: b"18:42", done: 25, round: b"2/4", note: b"Drink water" };
+    for (name, scene) in [("clock", Scene::Clock), ("weather", Scene::Weather), ("focus", Scene::Focus), ("message", Scene::Message)] {
+        let f = after(&format!("{info}\ncompanion\t{name}\t-\t0\t-\t"), 6000);
+        assert!(f.rows == render(scene, None, 6000, 2600, 0, &Data { info: i, ..Data::default() }).rows, "{name}");
+    }
+    let f = after("talk\t12\tBo\tHi\ncompanion\tgta\t-\t0\t-\t", 8000);
+    assert!(f.rows == render(Scene::Gta, None, 8000, 4600, 0, &Data { every: 12_000, who: b"Bo", say: b"Hi", ..Data::default() }).rows);
+    let f = after("talk\t0\t\t\ncompanion\tgta\t-\t0\t-\t", 8000);
+    assert!(f.rows == render(Scene::Gta, None, 8000, 4600, 0, &Data { every: 0, ..Data::default() }).rows, "quiet");
+    let mut c = Companion::new(0);
+    tell(&mut c, "look\t7\t1\t0\t1\t0", 0);
+    assert_eq!(c.look(0), Look { brightness: 7, flip: true, invert: false, off: true });
+}
+
+#[test]
+fn finishes_a_line_before_the_next() {
+    let mut c = Companion::new(0);
+    tell(&mut c, "companion\tgta\t-\t0\t-\t", 0);
+    tell(&mut c, "talk\t12\t\tOne", 0);
+    c.show(3400, 0);
+    let said = |t: i64, say: &'static [u8]| render(Scene::Gta, None, t, t - 3400, 0, &Data { every: 12_000, say, ..Data::default() }).rows;
+    c.show(7000, 0);
+    tell(&mut c, "talk\t12\t\tTwo", 7100);
+    assert!(c.show(8000, 0).rows == said(8000, b"One"));
+    tell(&mut c, "talk\t12\t\tTwo", 12000);
+    c.show(12_000, 0);
+    tell(&mut c, "talk\t12\t\tTwo", 20000);
+    assert!(c.show(20_000, 0).rows == said(20_000, b"Two"));
+}
+
+#[test]
+fn wakes_up_then_follows_the_pc() {
+    let mut c = Companion::new(0);
+    tell(&mut c, "companion\tgta\t2\t0\t0\tFirst job", 100);
+    assert!(c.show(3000, 0).rows == render(Scene::Boot, None, 3000, 3000, 0, &Data::default()).rows, "the wake-up plays to the end");
+    c.show(3400, 0);
+    let job = Data { wanted: Some(2), mission: b"First job", profile: Some(0), ..Data::default() };
+    tell(&mut c, "companion\tgta\t2\t0\t0\tFirst job", 4300);
+    assert!(c.show(4400, 0).rows == render(Scene::Gta, None, 4400, 1000, 0, &job).rows, "a job already going on is not announced");
+    tell(&mut c, "companion\tgta\t2\t0\t0\tSecond job", 5000);
+    let fresh = Data { mission: b"Second job", mission_age: 1000, ..job };
+    assert!(c.show(6000, 0).rows == render(Scene::Gta, None, 6000, 2600, 0, &fresh).rows, "a new one is");
+    tell(&mut c, "companion\tgta\t2\t1\t0\tSecond job", 6100);
+    let dead = Data { dead: true, dead_age: 900, mission_age: 2000, ..fresh };
+    assert!(c.show(7000, 0).rows == render(Scene::Gta, None, 7000, 3600, 0, &dead).rows, "dying plays from its start");
+}
+
+#[test]
+fn calms_down_when_the_pc_goes_quiet() {
+    let mut c = Companion::new(0);
+    tell(&mut c, "companion\tminecraft\t-\t0\t-\t", 0);
+    c.show(4000, 5);
+    c.show(10_500, 5);
+    assert!(c.show(12_000, 5).rows == render(Scene::Calm, Some(Scene::Minecraft), 12_000, 1500, 5, &Data::default()).rows);
+    c.show(61_000, 5);
+    assert!(c.show(62_000, 5).rows == render(Scene::Asleep, Some(Scene::Calm), 62_000, 1000, 5, &Data::default()).rows);
+    assert!(!c.look(500_000).off && c.look(601_000).off, "dark when the PC has been off for a while");
+    tell(&mut c, "companion\tcalm\t-\t0\t-\t", 700_000);
+    assert!(!c.look(700_000).off);
+    assert!(!Companion::new(0).look(900_000).off, "but not without a PC at all");
+}
+
+#[test]
+fn draws_anything_without_crashing() {
+    let title = |n: usize| "Ww i. ~!".bytes().cycle().take(n).map(char::from).collect::<String>();
+    for scene in ["gta", "cyberpunk", "minecraft", "love", "clock", "weather", "focus", "message"] {
+        for n in 0..=100 {
+            let mut c = Companion::new(0);
+            c.show(3400, n as u32);
+            tell(&mut c, &format!("companion\t{scene}\t6\t0\t{}\t", n % 5), 3500);
+            c.show(3500, u32::MAX);
+            let x = title(n);
+            tell(&mut c, &format!("talk\t{n}\t{x}\t{x}"), 3550);
+            tell(&mut c, &format!("info\t{x}\t{x}\t{x}\tsun\t{x}\t{n}\t{x}\t{x}"), 3550);
+            tell(&mut c, &format!("companion\t{scene}\t6\t0\t{}\t{}", n % 5, title(n)), 3600);
+            // far ahead too: a month of running
+            for t in (3600..9000).step_by(600).chain([2_600_000_000]) { c.show(t, 0); }
+        }
+    }
+}
+
+/// A pretend SSD1306 that can be unplugged.
+#[derive(Default)]
+struct Panel { address: u8, plugged: bool, on: bool, ready: bool, page: usize, column: usize, looks: Vec<Vec<u8>>, memory: Vec<[u8; 128]>, writes: usize }
+struct Bus(Rc<RefCell<Panel>>);
+impl ErrorType for Bus { type Error = ErrorKind; }
+impl I2c for Bus {
+    fn transaction(&mut self, address: u8, operations: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
+        let mut p = self.0.borrow_mut();
+        if !p.plugged || address != p.address { return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address)) }
+        p.writes += 1;
+        for operation in operations {
+            let Operation::Write(bytes) = operation else { panic!("only writes") };
+            match (bytes[0], bytes.len()) {
+                (0x40, _) => for &b in &bytes[1..] {
+                    assert!(p.ready, "pixels before setup");
+                    let (page, column) = (p.page, p.column);
+                    p.memory[page][column] = b;
+                    p.column += 1;
+                },
+                (0x00, 4) => {
+                    p.page = (bytes[1] - 0xb0) as usize;
+                    p.column = (bytes[2] | (bytes[3] & 15) << 4) as usize;
+                }
+                (0x00, 2) => { assert!(bytes[1] | 1 == 0xaf); p.on = bytes[1] == 0xaf }
+                (0x00, 6) => p.looks.push(bytes[1..].to_vec()),
+                (0x00, _) => { assert!(bytes.contains(&0x8d)); p.ready = true; p.on = false }
+                other => panic!("{other:?}"),
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn display_shows_the_frame() {
+    for address in [0x3c, 0x3d] {
+        let panel = Rc::new(RefCell::new(Panel { address, memory: vec![[0xaa; 128]; 8], ..Panel::default() }));
+        let mut display = Display::new(Bus(panel.clone()));
+        let frame = |t| render(Scene::Gta, None, t, t, 0, &Data::default());
+        let same = |f: &Frame| (0..64).all(|y| (0..128).all(|x| (panel.borrow().memory[y / 8][x] >> (y % 8) & 1 == 1) == (f.rows[y] >> x & 1 == 1)));
+        assert!(display.show(&frame(0), PLAIN).is_err(), "no display yet");
+        panel.borrow_mut().plugged = true;
+        for t in [0, 400, 3000] {
+            assert!(display.show(&frame(t), PLAIN).is_ok() && same(&frame(t)) && panel.borrow().on);
+        }
+        let before = panel.borrow().writes;
+        display.show(&frame(3000), PLAIN).unwrap();
+        assert_eq!(panel.borrow().writes, before, "nothing changed, nothing sent");
+        display.show(&frame(3000), Look { brightness: 1, off: true, ..PLAIN }).unwrap();
+        assert!(!panel.borrow().on);
+        for row in panel.borrow_mut().memory.iter_mut() { row.fill(0xaa) }
+        display.show(&frame(3000), Look { flip: true, invert: true, ..PLAIN }).unwrap();
+        assert!(panel.borrow().on && same(&frame(3000)), "turning it sends everything again");
+        assert_eq!(panel.borrow().looks, [[0xa1, 0xc8, 0xa6, 0x81, 100], [0xa1, 0xc8, 0xa6, 0x81, 1], [0xa0, 0xc0, 0xa7, 0x81, 100]]);
+        panel.borrow_mut().plugged = false;
+        assert!(display.show(&frame(0), PLAIN).is_err());
+        *panel.borrow_mut() = Panel { address, plugged: true, memory: vec![[0xaa; 128]; 8], ..Panel::default() };
+        assert!(display.show(&frame(0), PLAIN).is_ok() && same(&frame(0)) && panel.borrow().on, "comes back by itself");
+    }
+}

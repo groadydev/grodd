@@ -27,3 +27,8 @@ const tmp = path.join(os.tmpdir(), `companion-${process.pid}.json`);
 fs.writeFileSync(tmp, JSON.stringify(data));
 try { execFileSync(process.env.PYTHON || 'python', [path.join(__dirname, 'sheet.py'), tmp, path.join(root, 'images')], { stdio: 'inherit' }); }
 finally { fs.unlinkSync(tmp); }
+
+// The app's icon: the calm face.
+fs.writeFileSync(tmp, JSON.stringify({ icon: bits('calm', 700) }));
+try { execFileSync(process.env.PYTHON || 'python', [path.join(__dirname, 'icon.py'), tmp, path.join(root, 'images')], { stdio: 'inherit' }); }
+finally { fs.unlinkSync(tmp); }

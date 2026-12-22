@@ -1,0 +1,206 @@
+//! Every setting: its default, what is allowed, and the file it lives in.
+use serde_json::{json, Value};
+use std::{fs, io, path::Path};
+use unicode_normalization::UnicodeNormalization;
+
+pub const MOODS: [&str; 8] = ["calm", "happy", "curious", "surprised", "love", "sad", "focused", "asleep"];
+pub const OUTFITS: [&str; 3] = ["minecraft", "cyberpunk", "gta"];
+const COLORS: [&str; 12] = ["blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "graphite", "nightcity", "vice", "overworld"];
+const EDITORS: [(&str, &str); 8] = [
+    ("VS Code", "Code.exe"), ("Cursor", "Cursor.exe"), ("Visual Studio", "devenv.exe"), ("IntelliJ IDEA", "idea64.exe"),
+    ("PyCharm", "pycharm64.exe"), ("Godot", "godot*.exe"), ("Blender", "blender.exe"), ("Fusion", "Fusion360.exe"),
+];
+const SPLASHES: [&str; 31] = [
+    "Also try Terraria!", "Awesome!", "100% pure!", "Made in Sweden!", "Punching wood!", "Never dig down!", "Ride the pig!",
+    "That's no moon!", "Exploding creepers!", "Buckets of lava!", "Falling off cliffs!", "Spiders everywhere!", "Now in 3D!",
+    "90% bug free!", "Call your mother!", "Random splash!", "Holy cow, man!", "Fat free!", "1% sugar!", "Pixels!",
+    "Music by C418!", "It's a game!", "Full of stars!", "Wow!", "Whoa, dude!", "Larger than Earth!", "Take frequent breaks!",
+    "Try it!", "Survive!", "Create!", "Let's danec!",
+];
+
+/// The display's font is ASCII, so fold accents and curly quotes.
+pub fn plain(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '\u{2018}' | '\u{2019}' => out.push('\''),
+            '\u{201c}' | '\u{201d}' => out.push('"'),
+            '\u{2013}' | '\u{2014}' => out.push('-'),
+            '\u{2026}' => out.push_str("..."),
+            c if c.is_control() || c.is_whitespace() => out.push(' '),
+            c => out.extend(c.nfkd().filter(char::is_ascii)),
+        }
+    }
+    tidy(&out)
+}
+fn tidy(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+fn cut(text: String, most: usize) -> String {
+    text.chars().take(most).collect::<String>().trim().to_string()
+}
+
+enum Rule {
+    Switch,
+    Number(i64, i64),
+    OneOf(&'static [&'static str]),
+    Mood,
+    Color,
+    Hours,
+    Time,
+    /// Text for the display, of at most this many letters.
+    Text(usize),
+    Lines,
+    Programs,
+    Town,
+}
+
+impl Rule {
+    /// The value tidied up, or None when it is not allowed.
+    fn check(&self, v: &Value) -> Option<Value> {
+        let text = |key: &str, most| Some(cut(tidy(v.get(key)?.as_str()?), most));
+        match self {
+            Rule::Switch => v.is_boolean().then(|| v.clone()),
+            Rule::Number(low, high) => v.as_i64().filter(|n| (low..=high).contains(&n)).map(Value::from),
+            Rule::OneOf(options) => v.as_str().filter(|s| options.contains(s)).map(Value::from),
+            Rule::Mood => v.as_str().filter(|s| *s == "mix" || MOODS.contains(s)).map(Value::from),
+            Rule::Color => v.as_str().filter(|s| {
+                COLORS.contains(s) || s.strip_prefix('#').is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            }).map(Value::from),
+            Rule::Hours => v.as_i64().filter(|n| *n == 12 || *n == 24).map(Value::from),
+            Rule::Time => {
+                let (h, m) = v.as_str()?.split_once(':')?;
+                let two = |s: &str, most| s.len() == 2 && s.parse::<u8>().is_ok_and(|n| n <= most);
+                (two(h, 23) && two(m, 59)).then(|| v.clone())
+            }
+            Rule::Text(most) => Some(cut(plain(v.as_str()?), *most).into()),
+            Rule::Lines => {
+                let lines = v.as_array()?.iter().take(60).map(|l| Some(cut(plain(l.as_str()?), 48))).collect::<Option<Vec<_>>>()?;
+                Some(lines.into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().into())
+            }
+            Rule::Programs => v.as_array()?.iter().take(100).map(|p| {
+                let get = |key: &str, most| Some(cut(tidy(p.get(key)?.as_str()?), most));
+                let (name, exe, scene) = (get("name", 40)?, get("exe", 80)?, p.get("scene")?.as_str()?);
+                let known = MOODS.contains(&scene) || OUTFITS.contains(&scene);
+                (known && !exe.is_empty()).then(|| json!({"name": if name.is_empty() { exe.clone() } else { name }, "exe": exe, "scene": scene}))
+            }).collect::<Option<Vec<_>>>().map(Value::from),
+            Rule::Town if v.is_null() => Some(Value::Null),
+            Rule::Town => {
+                let place = |key: &str, most: f64| v.get(key)?.as_f64().filter(|n| n.abs() <= most);
+                Some(json!({"name": text("name", 60)?, "region": text("region", 80)?, "lat": place("lat", 90.0)?, "lon": place("lon", 180.0)?}))
+            }
+        }
+    }
+}
+
+fn all() -> Vec<(String, Value, Rule)> {
+    use Rule::*;
+    let mut out = vec![
+        ("theme.style", json!("macos"), OneOf(&["macos", "windows", "material"])),
+        ("theme.mode", json!("auto"), OneOf(&["auto", "light", "dark"])),
+        ("theme.color", json!("blue"), Color),
+        ("theme.tint", json!(false), Switch),
+        ("theme.match", json!(false), Switch),
+        ("follow", json!(true), Switch),
+        ("mood", json!("calm"), Mood),
+        ("sleep_minutes", json!(5), Number(0, 240)),
+        ("programs", EDITORS.map(|(name, exe)| json!({"name": name, "exe": exe, "scene": "focused"})).to_vec().into(), Programs),
+        ("screen.brightness", json!(60), Number(1, 100)),
+        ("screen.flip", json!(false), Switch),
+        ("screen.invert", json!(false), Switch),
+        ("screen.off_minutes", json!(30), Number(0, 240)),
+        ("screen.night", json!(false), Switch),
+        ("screen.night_from", json!("22:00"), Time),
+        ("screen.night_to", json!("07:00"), Time),
+        ("screen.night_brightness", json!(10), Number(0, 100)),
+        ("talk_seconds", json!(30), Number(10, 600)),
+        ("clock.show", json!("sometimes"), OneOf(&["off", "sometimes", "always"])),
+        ("clock.hours", json!(24), Hours),
+        ("clock.month_first", json!(false), Switch),
+        ("weather.on", json!(true), Switch),
+        ("weather.town", Value::Null, Town),
+        ("weather.unit", json!("C"), OneOf(&["C", "F"])),
+        ("screens.every", json!(60), Number(20, 1800)),
+        ("screens.seconds", json!(10), Number(5, 60)),
+        ("screens.while_working", json!(true), Switch),
+        ("focus.work", json!(25), Number(1, 90)),
+        ("focus.rest", json!(5), Number(1, 60)),
+        ("focus.rounds", json!(4), Number(1, 9)),
+        ("notes.seconds", json!(12), Number(5, 120)),
+        ("notes.remind", json!(false), Switch),
+        ("notes.minutes", json!(60), Number(5, 480)),
+        ("notes.text", json!("Time for a stretch?"), Text(48)),
+        ("notes.in_games", json!(false), Switch),
+    ].into_iter().map(|(path, default, rule)| (path.to_string(), default, rule)).collect::<Vec<_>>();
+    for (game, who, lines, extra) in [
+        ("minecraft", "Minecraft", json!(SPLASHES), &[][..]),
+        ("cyberpunk", "Johnny", json!(["Wake up, samurai.", "We have a city to burn."]), &["stars", "mission", "announce", "death"]),
+        ("gta", "Jason", json!(["Okay", "Cool", "Yeah"]), &["stars", "mission", "announce", "death", "profile"]),
+    ] {
+        let mut add = |key: &str, default, rule| out.push((format!("games.{game}.{key}"), default, rule));
+        for key in ["on", "speak"].iter().chain(extra) { add(key, json!(true), Switch) }
+        add("who", json!(who), Text(16));
+        add("lines", lines, Lines);
+    }
+    out
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Settings(pub Value);
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings(json!({})).with(&json!({}))
+    }
+}
+
+impl Settings {
+    fn find<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+        path.split('.').try_fold(value, |v, key| v.get(key))
+    }
+    pub fn get(&self, path: &str) -> &Value {
+        Self::find(&self.0, path).unwrap_or(&Value::Null)
+    }
+    pub fn on(&self, path: &str) -> bool {
+        self.get(path).as_bool().unwrap_or(false)
+    }
+    pub fn number(&self, path: &str) -> i64 {
+        self.get(path).as_i64().unwrap_or(0)
+    }
+    pub fn text(&self, path: &str) -> &str {
+        self.get(path).as_str().unwrap_or("")
+    }
+    pub fn list(&self, path: &str) -> &[Value] {
+        self.get(path).as_array().map_or(&[], |a| a)
+    }
+
+    /// These settings with some changed, such as {"screen": {"flip": true}}.
+    /// What is not allowed keeps its old value, or else the default.
+    pub fn with(&self, patch: &Value) -> Settings {
+        let mut out = json!({});
+        for (path, default, rule) in all() {
+            let new = Self::find(patch, &path).and_then(|v| rule.check(v));
+            let value = new.or_else(|| Self::find(&self.0, &path).cloned()).unwrap_or(default);
+            let mut spot = &mut out;
+            for key in path.split('.') {
+                if spot.is_null() { *spot = json!({}) }
+                spot = &mut spot[key];
+            }
+            *spot = value;
+        }
+        Settings(out)
+    }
+
+    pub fn load(file: &Path) -> Settings {
+        let saved = fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        Settings::default().with(&saved)
+    }
+
+    pub fn save(&self, file: &Path) -> io::Result<()> {
+        if let Some(folder) = file.parent() { fs::create_dir_all(folder)? }
+        // Written next to the old one first, so a crash cannot leave half a file.
+        let part = file.with_extension("tmp");
+        fs::write(&part, serde_json::to_string_pretty(&self.0)?)?;
+        fs::rename(part, file)
+    }
+}

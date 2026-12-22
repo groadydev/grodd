@@ -1,0 +1,471 @@
+'use strict';
+const C = window.Companion, $ = id => document.getElementById(id);
+
+// ------------------------------------------------------------------- basics
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k in el && k !== 'list') el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...children.flat().filter(c => c != null && c !== false));
+  return el;
+}
+const at = (o, path) => path.split('.').reduce((v, k) => v?.[k], o);
+async function api(name, body = {}) {
+  const r = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const answer = await r.json().catch(() => ({ error: 'The companion did not answer' }));
+  if (!r.ok) throw new Error(answer.error || 'That did not work');
+  return answer;
+}
+const attempt = async (name, body) => { try { return await api(name, body); } catch (e) { toast(e.message === 'Failed to fetch' ? 'The companion is not running' : e.message); return null; } };
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text; $('toast').classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 3200);
+}
+
+// -------------------------------------------------------------- the window
+const tell = what => window.ipc.postMessage(what);
+document.querySelectorAll('#buttons button').forEach(b => b.addEventListener('click', () => tell(b.dataset.do)));
+const EDGE = 5;
+const edge = e => (e.clientY < EDGE ? 'n' : e.clientY >= innerHeight - EDGE ? 's' : '') + (e.clientX < EDGE ? 'w' : e.clientX >= innerWidth - EDGE ? 'e' : '');
+addEventListener('mousemove', e => { const d = e.buttons ? '' : edge(e); document.documentElement.style.cursor = d ? d + '-resize' : ''; document.documentElement.classList.toggle('edge', !!d); });
+addEventListener('mousedown', e => {
+  if (e.button) return;
+  const d = edge(e);
+  if (d) { e.preventDefault(); e.stopPropagation(); tell(d); } else if (e.target.closest('#bar') && !e.target.closest('button')) tell(e.detail === 2 ? 'maximize' : 'drag');
+}, true);
+addEventListener('contextmenu', e => { if (!e.target.matches('input')) e.preventDefault(); });
+addEventListener('blur', () => document.body.classList.add('idle'));
+addEventListener('focus', () => document.body.classList.remove('idle'));
+
+// ---------------------------------------------------------------- settings
+let S = null, login = false, mods = [], live = null, away = false;
+let updates = [];                                          // each control on the page keeps itself current
+const refresh = () => updates.forEach(u => u());
+let waiting = null, sendTimer;
+function merge(into, from) {
+  for (const [k, v] of Object.entries(from)) into[k] = v && typeof v === 'object' && !Array.isArray(v) && !v.lat ? merge(into[k] && typeof into[k] === 'object' ? into[k] : {}, v) : v;
+  return into;
+}
+const nest = (path, value) => path.split('.').reduceRight((v, k) => ({ [k]: v }), value);
+function set(path, value) {
+  merge(S, nest(path, value)); waiting = merge(waiting || {}, nest(path, value));
+  theme(); refresh();
+  clearTimeout(sendTimer); sendTimer = setTimeout(send, 120);
+}
+async function send() {
+  const patch = waiting; waiting = null;
+  const answer = await attempt('settings', patch);
+  if (answer && !waiting) take(answer);
+}
+function take(a) { S = a.settings; login = a.login; mods = a.mods; theme(); refresh(); }
+const SCHEMES = { cyberpunk: 'nightcity', gta: 'vice', minecraft: 'overworld' };
+let themed;
+function theme() {
+  const t = S.theme, root = document.documentElement, data = root.dataset, game = t.match && live?.playing && !live.pinned && SCHEMES[live.scene];
+  const color = game || t.color, key = JSON.stringify([t, color, matchMedia('(prefers-color-scheme: dark)').matches]);
+  if (key === themed) return;
+  themed = key;
+  data.style = t.style; data.mode = t.mode;
+  if (color[0] === '#') { delete data.color; root.style.setProperty('--seed', color); } else { data.color = color; root.style.removeProperty('--seed'); }
+  if (t.tint) data.tint = ''; else delete data.tint;
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => S && theme());
+
+// ---------------------------------------------------------------- controls
+// Every row can have a second line (sub) and a condition (when).
+function row(name, control, { sub, when } = {}) {
+  const small = h('span', { class: 'sub' }), el = h('div', { class: 'row' }, h('div', { class: 'name' }, name, small), h('div', { class: 'end' }, control));
+  el.dataset.name = name;
+  const input = el.querySelector('.end input, .end select, .end button');
+  if (input && !input.getAttribute('aria-label')) input.setAttribute('aria-label', name);
+  updates.push(() => {
+    el.hidden = !!when && !when();
+    const text = typeof sub === 'function' ? sub() : sub;
+    small.replaceChildren(...[text].flat().filter(Boolean)); small.hidden = !text;
+  });
+  return el;
+}
+const group = (title, rows, foot) => {
+  const el = h('section', {}, title && h('h2', {}, title), h('div', { class: 'group' }, rows), foot && h('p', { class: 'foot' }, foot));
+  updates.push(() => { const all = [...el.querySelectorAll(':scope > .group > .row')]; el.hidden = all.length > 0 && all.every(r => r.hidden); });
+  return el;
+};
+function toggle(name, path, o) {
+  const el = h('input', { type: 'checkbox', class: 'switch', role: 'switch', onchange: () => set(path, el.checked) });
+  updates.push(() => { el.checked = at(S, path); });
+  return row(name, el, o);
+}
+function menu(options, get, put, label) {
+  const el = h('select', { onchange: () => put(options[el.selectedIndex][0]) }, options.map(([, text]) => h('option', {}, text)));
+  if (label) el.setAttribute('aria-label', label);
+  updates.push(() => {
+    const v = get(); let i = options.findIndex(o => o[0] === v);
+    if (i < 0) { options.push([v, String(v)]); el.append(h('option', {}, String(v))); i = options.length - 1; }
+    el.selectedIndex = i;
+  });
+  return h('span', { class: 'select' }, el);
+}
+const popup = (name, path, options, o) => row(name, menu(options.map(x => [...x]), () => at(S, path), v => set(path, v)), o);
+function segment(options, get, put, wide) {
+  const el = h('div', { class: wide ? 'seg wide' : 'seg', role: 'group' }, options.map(([v, text]) => h('button', { type: 'button', onclick: () => put(v) }, text)));
+  updates.push(() => options.forEach(([v], i) => el.children[i].setAttribute('aria-pressed', v === get())));
+  return el;
+}
+const choose = (name, path, options, o) => { const s = segment(options, () => at(S, path), v => set(path, v)); s.setAttribute('aria-label', name); return row(name, s, o); };
+function slider(name, path, min, max, show, o) {
+  const out = h('output'), el = h('input', { type: 'range', min, max, oninput: () => set(path, +el.value) });
+  updates.push(() => { const v = at(S, path); el.value = v; el.style.setProperty('--at', `${(v - min) / (max - min) * 100}%`); out.textContent = show(v); el.setAttribute('aria-valuetext', show(v)); });
+  return row(name, [el, out], o);
+}
+function field(get, put, o = {}) {
+  const el = h('input', { type: 'text', class: 'field', autocomplete: 'off', spellcheck: false, ...o, onchange: () => put(el.value), onkeydown: e => { if (e.key === 'Enter') el.blur(); } });
+  updates.push(() => { if (document.activeElement !== el) el.value = get(); });
+  return el;
+}
+const time = (name, path, o) => row(name, field(() => at(S, path), v => v && set(path, v), { type: 'time', class: 'field time' }), o);
+const button = (text, onclick, kind = '') => h('button', { type: 'button', class: 'btn ' + kind, onclick }, text);
+const minutes = (list, zero) => list.map(n => [n, n === 0 ? zero : n < 60 ? `${n} minute${n > 1 ? 's' : ''}` : `${n / 60} hour${n > 60 ? 's' : ''}`.replace('.5', '½').replace('0½', '½')]);
+const seconds = list => list.map(n => [n, n < 60 ? `${n} seconds` : n === 60 ? '1 minute' : `${n / 60} minutes`]);
+
+// ---------------------------------------------------------------- the face
+const cap = s => s[0].toUpperCase() + s.slice(1);
+const NAMES = { minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', asleep: 'Asleep', boot: 'Wake up', message: 'Note', focus: 'Focus' };
+const label = s => NAMES[s] || cap(s);
+const MOODS = [...C.MOODS];
+function paint(canvas, frame, { level = 100, off = false, invert = false } = {}) {
+  const g = canvas.getContext('2d'), s = canvas.width / 128, gap = s >= 4 ? s * 0.12 : 0;
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  if (off) return;
+  g.globalAlpha = 0.45 + 0.55 * Math.sqrt(level / 100);
+  g.fillStyle = '#e8f3ff';
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) if (!!frame.px[y * 128 + x] !== invert) g.fillRect(x * s, y * s, s - gap, s - gap);
+  g.globalAlpha = 1;
+}
+// Follows the state like the Pico does, see firmware/scene/src/companion.rs.
+const mirror = {
+  scene: 'boot', from: null, changed: performance.now(), seed: 0, say: '', deadAt: -1e9, profileAt: -1e9, missionAt: -1e9, now: null,
+  hear(s) {
+    const t = performance.now(), old = this.now, came = !old || s.scene !== old.scene, when = came ? -1e9 : t;
+    if (came || s.mission !== old.mission) this.missionAt = when;
+    if (came || s.dead !== old.dead) this.deadAt = when;
+    if (came || s.profile !== old.profile) this.profileAt = when;
+    this.now = s;
+  },
+  frame() {
+    const t = performance.now(), s = this.now;
+    if (!s) return C.render('boot', t - this.changed, {});
+    if (s.scene !== this.scene && t - this.changed >= (this.scene === 'boot' ? 3400 : 400)) {
+      this.from = this.scene === 'boot' ? null : this.scene;
+      this.scene = s.scene; this.changed = t; this.seed = Math.floor(Math.random() * 1e6);
+    }
+    const since = t - this.changed, p = s.talk.every ? since % (s.talk.every * 1000) : -1;
+    if (!(p >= C.TALK.first && p < C.TALK.first + C.TALK.last) || !this.say) this.say = s.talk.say;
+    return C.render(this.scene, t, { from: this.from, since, local: since, seed: this.seed, data: {
+      ...s.info, done: s.info.done / 100, note: C.wrap(s.info.note), wanted: s.wanted, mission: s.mission, dead: s.dead, profile: s.profile,
+      missionAge: s.announce ? t - this.missionAt : 1e9, deadAge: t - this.deadAt, profileAge: t - this.profileAt,
+      every: s.talk.every * 1000, who: s.talk.who, say: this.say } });
+  }
+};
+const hovered = { canvas: null, scene: null, since: 0 };
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+let lastFrame = 0;
+function loop(t) {
+  requestAnimationFrame(loop);
+  if (t - lastFrame < (still.matches ? 500 : 32)) return;
+  lastFrame = t;
+  const f = mirror.frame(), look = live?.look;
+  for (const c of document.querySelectorAll('canvas.live, #card canvas')) if (c.offsetParent) paint(c, f, look);
+  if (hovered.canvas?.isConnected) paint(hovered.canvas, C.render(hovered.scene, t - hovered.since + 1500, {}));
+}
+const EXAMPLE = { sky: 'sun', temp: '21', done: 0.4, note: ['Hello!'], date: 'Tue 22 Dec' };
+function tiles(scenes) {
+  return h('div', { class: 'tiles' }, scenes.map(s => {
+    const c = h('canvas', { width: 256, height: 128 }), rest = () => paint(c, C.render(s, s === 'sad' ? 1000 : 2300, { data: EXAMPLE }));
+    rest();
+    const el = h('button', { type: 'button', class: 'tile', onclick: () => hold(live?.pinned === s ? null : s),
+      onmouseenter: () => Object.assign(hovered, { canvas: c, scene: s, since: performance.now() }), onmouseleave: () => { hovered.canvas = null; rest(); } },
+      h('span', {}, c), h('em', {}, label(s)));
+    updates.push(() => el.setAttribute('aria-pressed', live?.pinned === s));
+    return el;
+  }));
+}
+const demo = { wanted: 3, profile: 0, mission: false, dead: false };
+async function hold(scene) {
+  if (scene === null || scene !== live?.pinned) demo.dead = false;
+  await attempt('hold', { scene, wanted: demo.wanted, profile: demo.profile, dead: demo.dead, mission: demo.mission ? 'Example job' : null });
+  setTimeout(poll, 60);
+}
+
+// ------------------------------------------------------------------- pages
+let tab = 'moods', gameTab = 'cyberpunk';
+const redraw = () => show(current, true);
+const OUTFITS = ['cyberpunk', 'gta', 'minecraft'];
+const PAGES = {
+  companion: { name: 'Companion', page: () => {
+    const title = h('b'), back = h('button', { type: 'button', class: 'link', onclick: () => hold(null) }, 'Back to automatic'), why = h('small');
+    updates.push(() => {
+      title.textContent = away ? 'Something went wrong' : live ? live.reason : 'Starting';
+      why.textContent = away ? 'Quit Desktop Companion and start it again' : live?.look.off ? 'The screen is off right now' : live?.device.connected ? 'Live on your Pico' : 'Preview. No Pico connected yet';
+      back.hidden = !live?.pinned || away; why.hidden = !back.hidden;
+    });
+    const set_ = { moods: MOODS, games: OUTFITS, screens: ['clock', 'weather', 'focus', 'message', 'boot'] };
+    const pick = k => v => { demo[k] = v; hold(live.pinned); };
+    const tries = h('div', { class: 'try' },
+      h('label', {}, 'Stars', menu([0, 1, 2, 3, 4, 5, 6].map(n => [n, String(n)]), () => demo.wanted, pick('wanted'))),
+      h('label', { id: 'tryprofile' }, 'Profile', menu(C.PROFILES.map((n, i) => [i, n]), () => demo.profile, pick('profile'))),
+      h('label', {}, 'Job name', h('input', { type: 'checkbox', class: 'switch', checked: demo.mission, onchange: e => pick('mission')(e.target.checked) })),
+      button('Die', () => { demo.dead = !demo.dead; hold(live.pinned); }));
+    updates.push(() => { tries.hidden = !['gta', 'cyberpunk'].includes(live?.pinned); tries.children[1].hidden = live?.pinned !== 'gta'; tries.lastChild.textContent = demo.dead ? 'Come back' : 'Die'; });
+    const say = h('input', { type: 'text', class: 'field wide', maxLength: 48, placeholder: 'Write a note for the screen', 'aria-label': 'Note' });
+    return [
+      h('div', { class: 'hero' }, h('div', { class: 'device' }, h('div', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
+        h('div', { class: 'now' }, title, back, why)),
+      h('section', {}, h('h2', {}, 'Show right now'), h('div', { class: 'group' },
+        h('div', { class: 'bar' }, segment([['moods', 'Moods'], ['games', 'Games'], ['screens', 'Screens']], () => tab, v => { tab = v; redraw(); })), tiles(set_[tab]), tries),
+        h('p', { class: 'foot' }, 'Click one to keep it on the screen, and again to let go.')),
+      group(null, [h('form', { class: 'row', onsubmit: e => { e.preventDefault(); if (say.value.trim()) { attempt('say', { text: say.value }); say.value = ''; setTimeout(poll, 60); } } }, say, h('button', { class: 'btn main' }, 'Send'))]),
+      group('Behaviour', [
+        toggle('Follow what I do', 'follow', { sub: 'React to games, programs and breaks' }),
+        popup('When nothing is open', 'mood', [['mix', 'A mix of moods'], ...MOODS.map(m => [m, label(m)])]),
+        popup('Fall asleep after', 'sleep_minutes', minutes([1, 2, 5, 10, 15, 30, 60, 0], 'Never'), { sub: 'Without keyboard or mouse, outside games', when: () => S.follow })])];
+  } },
+  games: { name: 'Games', color: '#ff375f', icon: '<path d="M5.5 5h5a3.5 3.5 0 0 1 3.4 4.3l-.5 2.2c-.4 1.6-2 1.7-2.8.6L9.5 11h-3l-1.1 1.1c-.8 1.1-2.4 1-2.8-.6l-.5-2.2A3.5 3.5 0 0 1 5.5 5zM5.7 7v2M4.7 8h2M10.6 8h.1"/>', page: () => {
+    const g = gameTab, p = 'games.' + g, on = () => at(S, p).on, mod = { cyberpunk: 'Cyberpunk 2077', gta: 'GTA 6' }[g];
+    const rows = [toggle('Dress up while I play', p + '.on')];
+    if (mod) {
+      rows.push(toggle('Wanted stars', p + '.stars', { when: on }));
+      if (g === 'gta') rows.push(toggle('Criminal Profile', p + '.profile', { sub: 'Calmer as a Professional, wilder at every step down', when: on }));
+      rows.push(toggle('Job name', p + '.mission', { when: on }), toggle('Announce new jobs', p + '.announce', { when: () => on() && at(S, p).mission }), toggle('Die when I die', p + '.death', { when: on }));
+    }
+    const out = [h('div', { class: 'bar', style: 'padding:0 0 16px' }, segment(OUTFITS.map(o => [o, NAMES[o]]), () => gameTab, v => { gameTab = v; redraw(); })), group(null, rows)];
+    if (mod) {
+      const act = h('span', { class: 'end' }), m = () => mods.find(x => x.name === mod) || {};
+      const change = on_ => async () => { const a = await attempt('mod', { name: mod, on: on_ }); if (a) { take(a); toast(on_ ? 'Installed. It works from the next time you start the game.' : 'Removed'); } };
+      let shown;
+      updates.push(() => {
+        const s = JSON.stringify(m()); if (s === shown) return; shown = s;
+        act.replaceChildren(...!m().installed ? [button('Install', change(true), 'main')] : [m().current ? '' : button('Update', change(true), 'main'), button('Remove', change(false))]);
+        act.querySelectorAll('.main').forEach(b => { b.disabled = !m().found; });
+      });
+      out.push(group('Game mod', [row(mod, act, { sub: () => !m().found ? `Needs ${m().needs}, which was not found` : m().installed ? m().current ? 'Installed' : 'A newer version is ready' : 'Not installed' })],
+        `Stars, jobs${g === 'gta' ? ', profile' : ''} and deaths come from a small mod. It only reads your game.`));
+    }
+    const fits = s => { const l = C.wrap(s); return l.length <= 3 && l.every(x => C.textWidth(x) <= C.BUBBLE); };
+    const talks = () => on() && at(S, p).speak, lines = () => at(S, p).lines, list = h('div', { class: 'group' });
+    let drawn;
+    const save = l => { drawn = null; set(p + '.lines', l); };
+    updates.push(() => {
+      const key = JSON.stringify(lines()); if (key === drawn || list.contains(document.activeElement) && drawn) return; drawn = key;
+      list.replaceChildren(...lines().map((text, i) => {
+        const note = h('small', { class: 'bad' }, 'Too long for the bubble'), check = v => { note.hidden = fits(v); };
+        const el = h('input', { type: 'text', class: 'field wide', value: text, maxLength: 48, spellcheck: false, 'aria-label': `Line ${i + 1}`, oninput: () => check(el.value),
+          onkeydown: e => { if (e.key === 'Enter') el.blur(); }, onblur: () => { if (el.value !== lines()[i]) save(lines().map((x, j) => j === i ? el.value : x).filter(x => x.trim())); } });
+        check(text);
+        return h('div', { class: 'row' }, el, note, h('button', { type: 'button', class: 'x', 'aria-label': 'Remove line', onclick: () => save(lines().filter((_, j) => j !== i)) }, '×'));
+      }), (() => {
+        const el = h('input', { type: 'text', class: 'field wide', placeholder: 'Add a line', maxLength: 48, spellcheck: false, 'aria-label': 'New line' });
+        return h('form', { class: 'row', onsubmit: e => {
+          e.preventDefault(); if (!el.value.trim()) return;
+          if (!fits(el.value)) return toast('That is too long for the bubble');
+          el.blur(); save([...lines(), el.value]); refresh(); list.querySelector('form input').focus();
+        } }, el, h('button', { class: 'btn' }, 'Add'));
+      })());
+    });
+    const said = h('section', {}, h('h2', {}, 'Lines'), list, h('p', { class: 'foot' }, 'One is picked at random each time. Up to three short rows fit in the bubble.'));
+    updates.push(() => { said.hidden = !talks(); });
+    const room = g === 'minecraft' ? 70 : g === 'gta' ? 28 : 36;
+    out.push(group('Talking', [toggle('Say something now and then', p + '.speak', { when: on }),
+      row('Name', field(() => at(S, p).who, v => C.textWidth(v.trim()) <= room ? set(p + '.who', v) : (toast('That name is too wide for the screen'), refresh()), { maxLength: 16 }), { when: talks }),
+      popup('How often', 'talk_seconds', seconds([10, 15, 20, 30, 45, 60, 120, 300, 600]), { sub: 'The same for every game', when: talks })]), said);
+    return out;
+  } },
+  programs: { name: 'Programs', color: '#5e5ce6', icon: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 6h12M4 4.5h.1M6 4.5h.1"/>', page: () => {
+    const scenes = [...MOODS.map(m => [m, label(m)]), ...OUTFITS.map(o => [o, NAMES[o] + ' outfit'])], list = h('div', { class: 'group' });
+    let drawn;
+    updates.push(() => {
+      const key = JSON.stringify(S.programs.map(p => p.exe)); if (key === drawn) return; drawn = key;
+      const change = (i, v) => { set('programs', v ? S.programs.map((p, j) => j === i ? { ...p, ...v } : p) : S.programs.filter((_, j) => j !== i)); };
+      list.replaceChildren(...S.programs.map((p, i) => {
+        const pick = h('select', { 'aria-label': `Mood for ${p.name}`, onchange: () => change(i, { scene: scenes[pick.selectedIndex][0] }) }, scenes.map(([, t]) => h('option', {}, t)));
+        pick.selectedIndex = scenes.findIndex(s => s[0] === p.scene);
+        return h('div', { class: 'row' }, h('div', { class: 'name' }, p.name, h('span', { class: 'sub' }, p.exe)), h('span', { class: 'select' }, pick), h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${p.name}`, onclick: () => change(i, null) }, '×'));
+      }), h('div', { class: 'row' }, h('div', { class: 'name' }, S.programs.length ? '' : 'No programs yet'), button('Add a program', addProgram)));
+    });
+    return [h('section', {}, list, h('p', { class: 'foot' }, 'The companion takes on this mood while the program is in front. An outfit stays on as long as the program is open.'))];
+  } },
+  clock: { name: 'Clock & Weather', color: '#0a84ff', icon: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.6V8l2.2 1.6"/>', page: () => {
+    const found = h('div'), input = h('input', { type: 'text', class: 'field', placeholder: 'Search for a town', autocomplete: 'off', 'aria-label': 'Town', style: 'width:210px' });
+    let timer, round = 0;
+    const look = async () => {
+      const mine = ++round, a = input.value.trim().length > 1 ? await attempt('towns', { name: input.value }) : { towns: [] };
+      if (mine !== round || !a) return;
+      found.replaceChildren(...a.towns.map(t => h('button', { type: 'button', class: 'row pick', onclick: () => { found.replaceChildren(); input.value = ''; set('weather.town', t); } }, h('div', { class: 'name' }, t.name, h('span', { class: 'sub' }, t.region)))),
+        ...(a.towns.length || input.value.trim().length < 2 ? [] : [h('div', { class: 'row none' }, 'No town with that name')]));
+    };
+    input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(look, 350); });
+    const w = () => S.weather, on = () => w().on;
+    return [
+      group('Clock', [popup('Show the clock', 'clock.show', [['off', 'Never'], ['sometimes', 'Now and then'], ['always', 'Whenever nothing is open']]),
+        choose('Time', 'clock.hours', [[24, '24-hour'], [12, '12-hour']], { when: () => S.clock.show !== 'off' }),
+        choose('Date', 'clock.month_first', [[false, '22 Dec'], [true, 'Dec 22']], { when: () => S.clock.show !== 'off' })]),
+      h('section', {}, h('h2', {}, 'Weather'), h('div', { class: 'group' }, toggle('Show the weather', 'weather.on'),
+        row('Town', input, { when: on, sub: () => !w().town ? 'Pick one to get the weather' : [w().town.name + (w().town.region ? ', ' + w().town.region : ''), live?.weather.error ? ` (${live.weather.error})` : live?.weather.ready ? ` (${live.info.temp}° now)` : ''] }), found,
+        choose('Temperature', 'weather.unit', [['C', '°C'], ['F', '°F']], { when: on })),
+        h('p', { class: 'foot' }, 'Weather by ', h('a', { href: 'https://open-meteo.com/', target: '_blank', rel: 'noreferrer' }, 'Open-Meteo.com'), '. It gets the names you search for, your town\'s position and your internet address, and nothing else.')),
+      group('Now and then', [popup('Come up every', 'screens.every', seconds([20, 30, 45, 60, 120, 300, 600, 1800])), popup('Stay for', 'screens.seconds', seconds([5, 8, 10, 15, 20, 30, 60])),
+        toggle('Also while I use other programs', 'screens.while_working', { sub: 'Never during games' })])];
+  } },
+  focus: { name: 'Focus Timer', color: '#ff9f0a', icon: '<circle cx="8" cy="9" r="5"/><path d="M8 9V6.4M6.4 1.8h3.2M12.2 4.6l.9-.9"/>', page: () => {
+    const svg = h('span'); svg.innerHTML = '<svg viewBox="0 0 190 190"><circle class="track" cx="95" cy="95" r="88"/><circle class="part" cx="95" cy="95" r="88" pathLength="100" stroke-dasharray="100"/></svg>';
+    const big = h('b'), what = h('small'), main = button('Start', () => act(live?.timer ? 'pause' : 'start'), 'main big'), skip = button('Skip', () => act('skip'), 'big'), stop = button('Stop', () => act('stop'), 'big');
+    const act = async a => { await attempt('focus', { action: a }); setTimeout(poll, 60); };
+    const ring = h('div', { class: 'ring', style: '--c:var(--accent)' }, svg, h('div', {}, big, what));
+    updates.push(() => {
+      const t = live?.timer, f = S.focus;
+      big.textContent = t ? live.info.left : `${String(f.work).padStart(2, '0')}:00`;
+      what.textContent = t ? `${t.phase === 'work' ? 'Focus' : 'Break'}, round ${t.round} of ${f.rounds}` : 'Ready when you are';
+      svg.querySelector('.part').style.strokeDashoffset = t ? live.info.done : 0;
+      ring.style.setProperty('--c', t?.phase === 'rest' ? 'var(--green)' : '#ff9f0a');
+      main.textContent = !t ? 'Start' : t.paused ? 'Continue' : 'Pause'; skip.hidden = stop.hidden = !t;
+    });
+    return [h('div', { class: 'hero' }, ring, h('div', { class: 'end' }, main, skip, stop)),
+      group(null, [popup('Focus for', 'focus.work', minutes([10, 15, 20, 25, 30, 45, 50, 60, 90])), popup('Break for', 'focus.rest', minutes([3, 5, 10, 15, 20, 30])),
+        popup('Rounds', 'focus.rounds', [1, 2, 3, 4, 5, 6, 8].map(n => [n, String(n)]))], 'The companion shows the time left and tells you when to rest. New lengths count from the next round.')];
+  } },
+  notes: { name: 'Notes & Reminders', color: '#30b0c7', icon: '<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5L4.5 14v-2.500H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1zM5 6.300h6M5 8.700h4"/>', page: () => [
+    group(null, [popup('Keep notes on the screen for', 'notes.seconds', seconds([5, 8, 12, 20, 30, 60, 120]))], 'Send notes from the Companion page.'),
+    group('Reminder', [toggle('Remind me to take a break', 'notes.remind', { sub: 'Counts while you are at the PC' }),
+      popup('Every', 'notes.minutes', minutes([15, 20, 30, 45, 60, 90, 120, 180]), { when: () => S.notes.remind }),
+      row('Message', field(() => S.notes.text, v => set('notes.text', v), { maxLength: 48 }), { when: () => S.notes.remind }),
+      toggle('Also during games', 'notes.in_games', { sub: 'Otherwise it waits until you are done playing', when: () => S.notes.remind }),
+      row('Try it', button('Show now', () => attempt('say', { text: S.notes.text }).then(() => toast('Shown on the companion'))), { when: () => S.notes.remind })])] },
+  screen: { name: 'Screen', color: '#8e8e93', icon: '<circle cx="8" cy="8" r="2.800"/><path d="M8 1.800v1.200M8 13v1.200M1.800 8H3M13 8h1.200M3.600 3.600l.9.9M11.500 11.500l.9.9M12.400 3.600l-.9.9M4.500 11.500l-.9.9"/>', page: () => [
+    h('div', { class: 'hero', style: 'padding:20px' }, h('div', { class: 'device', style: 'width:min(100%,300px)' }, h('div', { class: 'glass' }, h('canvas', { class: 'live', width: 512, height: 256 })))),
+    group(null, [slider('Brightness', 'screen.brightness', 1, 100, v => v + '%'),
+      toggle('Upside down', 'screen.flip', { sub: 'For a display mounted with its pins at the bottom' }), toggle('Dark on light', 'screen.invert', { sub: 'Lights most of the screen, which wears it out faster' })]),
+    group('Night', [toggle('Dim at night', 'screen.night'), time('From', 'screen.night_from', { when: () => S.screen.night }), time('To', 'screen.night_to', { when: () => S.screen.night }),
+      slider('Brightness at night', 'screen.night_brightness', 0, 100, v => v ? v + '%' : 'Off', { when: () => S.screen.night })]),
+    group(null, [popup('Turn the screen off after', 'screen.off_minutes', minutes([5, 10, 15, 30, 60, 120, 0], 'Never'), { sub: 'When you are away. It lights up as soon as you are back', when: () => S.follow && S.sleep_minutes > 0 })],
+      'Small OLED screens fade with use, so a dark screen lasts longer.')] },
+  pico: { name: 'Pico', color: '#34c759', icon: '<rect x="4.500" y="1.800" width="7" height="12.400" rx="1.500"/><path d="M6.800 1.800v2h2.400v-2M2.800 5h1.700M2.800 8h1.700M2.800 11h1.700M11.500 5h1.700M11.500 8h1.700M11.500 11h1.700"/>', page: () => {
+    const d = () => live?.device || {}, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install'), 'main');
+    updates.push(() => {
+      dot.className = 'dot' + (d().connected ? ' on' : d().error ? ' warn' : ''); say.textContent = d().connected ? 'Connected' : d().drive ? 'Ready for its firmware' : d().error ? 'Not answering' : 'Not connected';
+      go.textContent = d().connected ? d().outdated ? 'Update' : 'Install again' : 'Install'; go.disabled = ['waiting', 'copying'].includes(d().installing);
+      go.classList.toggle('main', !d().connected || d().outdated);
+    });
+    const step = { waiting: 'Waiting for the Pico. Hold BOOTSEL while you plug it in.', copying: 'Copying. Leave it plugged in.', done: 'Installed. It is waking up.' };
+    const wire = (a, b) => h('div', { class: 'row' }, h('div', { class: 'name' }, a), h('span', { class: 'sub' }, b));
+    return [group(null, [row('Raspberry Pi Pico W', h('span', {}, dot, say), { sub: () => d().connected ? `Firmware ${d().version} on ${d().port}` : d().error || 'Plug it in with a USB cable' }),
+      row('Firmware', go, { sub: () => step[d().installing] || d().installing || (d().outdated ? 'A newer version is ready' : d().connected ? 'Up to date' : 'Puts the companion on a new Pico') })],
+      'The first time, hold the BOOTSEL button on the Pico while you plug it in, then press Install. Later updates need no button.'),
+      h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND, pin 38'), wire('VCC', '3V3 OUT, pin 36'), wire('SCL', 'GP5, pin 7'), wire('SDA', 'GP4, pin 6')),
+        h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins. Unplug the USB cable first, and go by the names printed on your display, since the order varies.'))];
+  } },
+  themes: { name: 'Themes', color: '#bf5af2', icon: '<path d="M8 2a6 6 0 1 0 0 12c1.300 0 1.500-.900 1.100-1.700-.500-1 .100-2 1.200-2H12a2 2 0 0 0 2-2C14 4.700 11.300 2 8 2zM5 8h.1M6.500 5h.1M10 5h.1"/>', page: () => {
+    const T = () => S.theme, styles = [['macos', 'macOS'], ['windows', 'Windows'], ['material', 'Material You']];
+    const press = (el, on) => { updates.push(() => el.setAttribute('aria-pressed', on())); return el; };
+    const peek = s => { const i = () => h('i'); return h('span', { class: 'peek', 'data-style': s }, h('span', {}, [0, 1, 2, 3].map(() => h('span', {}, i()))), h('span', {}, [0, 1, 2].map(() => h('span', { class: 'r' }, i(), h('u'))))); };
+    const swatch = (c, name) => press(h('button', { type: 'button', class: 'swatch', 'data-color': c, title: name, 'aria-label': name, onclick: () => set('theme.color', c) }), () => T().color === c);
+    const any = h('input', { type: 'color', title: 'Your own colour', 'aria-label': 'Your own colour', oninput: () => set('theme.color', any.value) });
+    updates.push(() => { if (T().color[0] === '#') any.value = T().color; });
+    const scheme = (c, name) => press(h('button', { type: 'button', class: 'scheme', onclick: () => set('theme.color', c) }, h('span', { class: 'swatch', 'data-color': c }), name), () => T().color === c);
+    return [h('section', {}, h('h2', {}, 'Style'), h('div', { class: 'group' }, h('div', { class: 'styles' }, styles.map(([s, name]) => press(h('button', { type: 'button', class: 'style', onclick: () => set('theme.style', s) }, peek(s), h('em', {}, name)), () => T().style === s))))),
+      group('Colours', [choose('Appearance', 'theme.mode', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']]),
+        row('Colour', h('div', { class: 'swatches' }, ['blue', 'teal', 'green', 'yellow', 'orange', 'red', 'pink', 'purple', 'graphite'].map(c => swatch(c, cap(c))), press(h('span', { class: 'swatch any' }, any), () => T().color[0] === '#'))),
+        h('div', { class: 'row' }, scheme('nightcity', 'Night City'), scheme('vice', 'Vice'), scheme('overworld', 'Overworld')),
+        toggle('Tint the whole window', 'theme.tint', { when: () => T().style !== 'material' && !Object.values(SCHEMES).includes(T().color) }),
+        toggle('Match the game I\'m playing', 'theme.match', { sub: 'Night City in Cyberpunk, Vice in GTA, Overworld in Minecraft' })])];
+  } },
+  general: { name: 'General', color: '#8e8e93', icon: '<circle cx="8" cy="8" r="2"/><path d="M8 1.900v1.700M8 12.400v1.700M13.300 5l-1.500.8M4.200 10.200 2.700 11M13.300 11l-1.500-.8M4.200 5.800 2.700 5"/>', page: () => {
+    const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', onchange: async () => { const a = await attempt('login', { on: sw.checked }); if (a) take(a); else refresh(); } });
+    updates.push(() => { sw.checked = login; });
+    return [group(null, [row('Start with Windows', sw, { sub: 'In the background, without this window' })],
+      'Closing this window does not stop the companion. You find it next to the clock on the taskbar.'),
+      group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. Only the weather needs the internet.' })]),
+      group(null, [row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); toast('Everything is back to the start'); } }), 'warn')),
+        row('Quit Desktop Companion', button('Quit', () => ask('Quit Desktop Companion?', 'The Pico calms down and falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
+  } }
+};
+
+// ------------------------------------------------------------------ sheets
+function sheet(title, text, body, buttons) {
+  $('sheet').replaceChildren(h('header', {}, h('b', {}, title), h('small', {}, text)), ...[body].flat().filter(Boolean), h('footer', {}, button('Cancel', () => $('sheet').close()), buttons));
+  $('sheet').showModal();
+}
+const ask = (title, text, yes, then) => sheet(title, text, null, button(yes, () => { $('sheet').close(); then(); }, 'main'));
+$('sheet').addEventListener('click', e => { if (e.target === $('sheet')) $('sheet').close(); });
+async function addProgram() {
+  const a = await attempt('programs'); if (!a) return;
+  const add = (exe, name) => { $('sheet').close(); if (S.programs.some(p => p.exe.toLowerCase() === exe.toLowerCase())) return toast('That one is already in the list'); set('programs', [...S.programs, { name, exe, scene: 'focused' }]); };
+  const own = h('input', { type: 'text', class: 'field wide', placeholder: 'Or type a file name, like app.exe', 'aria-label': 'File name' });
+  const type = h('form', { style: 'padding:12px 18px 0;display:flex;gap:8px', onsubmit: e => { e.preventDefault(); const v = own.value.trim(); if (v) add(/[.*]/.test(v) ? v : v + '.exe', cap(v.replace(/\.exe$/i, ''))); } }, own, h('button', { class: 'btn' }, 'Add'));
+  sheet('Add a program', 'These are open right now.', [h('div', { class: 'list' }, h('div', { class: 'group' }, a.programs.map(p => h('button', { type: 'button', class: 'row pick', onclick: () => add(p.exe, cap(p.exe.replace(/\.exe$/i, ''))) }, h('div', { class: 'name' }, cap(p.exe.replace(/\.exe$/i, '')), h('span', { class: 'sub' }, p.title)))))), type]);
+}
+
+// -------------------------------------------------------------- navigation
+let current = 'companion', index = [];
+const ORDER = [['games', 'programs'], ['clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'general']];
+function show(id, keep) {
+  const top = keep ? $('main').scrollTop : 0;
+  current = id; updates = [];
+  const p = PAGES[id], page = h('div', { id: 'page' }, id !== 'companion' && h('h1', {}, p.name), p.page());
+  if (keep) page.style.animation = 'none';
+  $('page').replaceWith(page); refresh(); $('main').scrollTop = top;
+  if (!keep) { history.replaceState(null, '', '#' + id); list(); }
+}
+function iconOf(p) { const i = h('span', { class: 'icon', style: `--c:${p.color}` }); i.innerHTML = `<svg viewBox="0 0 16 16">${p.icon}</svg>`; return i; }
+function list() {
+  const q = $('search').value.trim().toLowerCase(), item = (id, sub) => h('button', { type: 'button', 'aria-current': id === current && !sub ? 'page' : 'false', onclick: () => open(id, sub) }, iconOf(PAGES[id].icon ? PAGES[id] : { ...PAGES.general, color: '#5e5ce6' }), h('span', {}, sub || PAGES[id].name, sub && h('small', {}, PAGES[id].name)));
+  $('card').setAttribute('aria-current', current === 'companion' && !q ? 'page' : 'false');
+  if (!q) return $('menu').replaceChildren(...ORDER.flatMap((g, i) => [...(i ? [h('hr')] : []), ...g.map(id => item(id))]));
+  const hits = index.filter(([, name, words]) => words.includes(q)).slice(0, 12);
+  $('menu').replaceChildren(...hits.length ? hits.map(([id, name]) => item(id, name)) : [h('div', { class: 'none' }, 'No settings found')]);
+}
+function open(id, name) {
+  if (name) { const g = index.find(x => x[0] === id && x[1] === name)?.[3]; if (g) gameTab = g; }
+  show(id);
+  const el = name && [...document.querySelectorAll('.row')].find(r => r.dataset.name === name && !r.hidden);
+  if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('found'); }
+}
+function learn() {                                         // what the search knows, read off the pages themselves
+  const seen = new Set(), was = gameTab;
+  for (const [id, p] of Object.entries(PAGES)) for (const g of id === 'games' ? OUTFITS : [null]) {
+    if (g) gameTab = g;
+    updates = []; const el = h('div', {}, p.page()); updates.forEach(u => u());
+    for (const r of el.querySelectorAll('.row[data-name]')) {
+      const name = r.dataset.name; if (seen.has(id + name)) continue; seen.add(id + name);
+      index.push([id, name, `${name} ${r.querySelector('.sub').textContent} ${p.name}`.toLowerCase(), g]);
+    }
+  }
+  gameTab = was; updates = [];
+}
+$('card').addEventListener('click', () => { $('search').value = ''; show('companion'); });
+$('search').addEventListener('input', list);
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'f') { e.preventDefault(); $('search').focus(); }
+  if (e.key === 'Escape' && document.activeElement === $('search')) { $('search').value = ''; list(); }
+});
+
+// -------------------------------------------------------------------- start
+async function poll() {
+  try {
+    live = await api('state'); mirror.hear(live);
+    if (away) { away = false; take(await api('everything')); }
+  } catch { away = true; }
+  theme();
+  $('cardstate').textContent = away ? 'Not running' : live.reason;
+  refresh();
+}
+(async () => {
+  take(await api('everything'));
+  learn(); await poll();
+  show(PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'companion');
+  requestAnimationFrame(loop); tell('ready');
+  setInterval(poll, 500);
+})().catch(e => { $('page').textContent = 'Something went wrong: ' + e.message; tell('ready'); });

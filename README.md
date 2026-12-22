@@ -2,8 +2,8 @@
 
 A small desk companion for the Raspberry Pi Pico W and a 128x64 display.
 
-**Status:** the screen design and the PC watcher work. There is no firmware for
-the Pico W yet, so for now the companion lives in the preview page.
+**Status:** the design, the firmware and the Windows app are written. The firmware
+passes its tests on a PC, but has not run on a real Pico W yet.
 
 ![Waking up](images/wake-up.gif)
 
@@ -18,26 +18,64 @@ Open `index.html` in a browser to try every mood and screen, animated.
 ![Moods](images/moods.png)
 ![Screens](images/screens.png)
 
+## Build it
+
+You need a Raspberry Pi Pico W and a 0.96 inch 128x64 OLED with four pins
+(SSD1306, I2C). Wire it with the USB cable unplugged. The pin order differs
+between displays, so go by the names printed on yours.
+
+| Display | Pico W |
+| --- | --- |
+| GND | GND, pin 38 |
+| VCC | 3V3(OUT), pin 36 |
+| SCL | GP5, pin 7 |
+| SDA | GP4, pin 6 |
+
+1. Build and open the app, as described below.
+2. Hold the BOOTSEL button on the Pico W while you plug it into the PC.
+3. In the app, open Pico and press Install. The Pico restarts and the companion
+   wakes up. Later updates need no button.
+
+You can also copy `firmware/desktop-companion.uf2` to the RPI-RP2 drive yourself.
+
+Wi-Fi is not used. For a 1.3 inch display (SH1106), set `FIRST_COLUMN` to 2 in
+`firmware/scene/src/display.rs` and build the firmware again.
+
 ## It reacts to your PC
 
 ![Games](images/games.png)
 
-On Windows, with Python installed, run:
+The app is a Windows program written in Rust. It needs Rust and Node to build, and
+WebView2, which is part of Windows 11, to draw its window:
 
 ```
-python pc/watch.py
+node tools/app.js
 ```
 
-Then open http://127.0.0.1:8765. The companion dresses up while a game is open,
-concentrates when you are in a code editor, and falls asleep after five minutes
-without keyboard or mouse input. Add your own programs in `pc/rules.json`.
+That makes `Desktop Companion.exe`, a single file that needs nothing else from
+this folder. Closing its window leaves it running next to the clock on the
+taskbar. To quit, right-click the icon there.
 
-It also talks: Johnny's lines in Cyberpunk, a random splash text in Minecraft,
-and "Okay", "Cool" and "Yeah" in GTA. It speaks shortly after a game starts and
-then every 30 seconds. The lines are in `LINES` in `design/companion.js`.
+The companion dresses up while a game is open, concentrates when you are in a code
+editor, and falls asleep after five minutes without keyboard or mouse input. It also
+talks: Johnny's lines in Cyberpunk, a random splash text in Minecraft, and "Okay",
+"Cool" and "Yeah" in GTA.
 
-The watcher looks at the names of open programs and window titles. It keeps
-them on your PC: it only answers on 127.0.0.1, and only with the scene to show.
+In the app you can change:
+
+- what it does in each game, and the lines it says
+- which programs give it which mood
+- the clock and the weather
+- a focus timer, notes and reminders
+- brightness, night dimming, and when the screen turns off
+- the look of the app: macOS, Windows or Material You style, light or dark, and
+  colours, including one for each game
+
+The app looks at the names of open programs and window titles, and they stay on your
+PC. It uses the internet only for the weather, from [Open-Meteo.com](https://open-meteo.com),
+and only once you search for a town. Open-Meteo gets what you search for, the town's
+position and your internet address. Settings are kept in
+`%LOCALAPPDATA%\Desktop Companion`.
 
 GTA 6 is recognised when it runs through VODKA. The launcher alone does not
 count. GTA V and GTA IV use the same outfit.
@@ -62,11 +100,7 @@ Professional, and more violent at every step down to Irredeemable.
 | Cyberpunk 2077 | Cyber Engine Tweaks | 5 |
 | GTA 6 | VODKA with VISE scripts | 6 |
 
-```
-python mods/install.py
-```
-
-Add `--remove` to take them out. Without the mods, only the outfits
+Install or remove them under Games in the app. Without the mods, only the outfits
 and lines are shown. Cyber Engine Tweaks must support your game version: after a
 game update, update it too.
 
@@ -89,8 +123,31 @@ The time, weather and message in the pictures are sample data.
 | `design/companion.js` | The design itself. Everything else is generated from it. |
 | `design/preview.html` | Template for the preview page |
 | `index.html`, `images/` | Generated. Rebuild with `node tools/build.js` |
-| `pc/watch.py`, `pc/rules.json` | Works out what you are doing on the PC |
-| `mods/` | The game mods and their installer |
+| `app/src/` | The Windows app, in Rust |
+| `app/ui/` | What its window looks like |
+| `firmware/desktop-companion.uf2` | The finished firmware |
+| `firmware/scene/` | Drawing code, messages and display driver, in Rust |
+| `firmware/pico/` | The program that runs on the Pico W |
+| `mods/` | The game mods. The app installs them |
 | `tools/check.js` | Checks the rules above. Run `node tools/check.js` |
 
-Building the images needs Python with Pillow.
+Building the images needs Python with Pillow. Test the app with `cargo test` in `app`.
+
+### Building the firmware
+
+Needs Rust. After changing the design, copy the change into `firmware/scene/src/lib.rs`
+too. The test tells you if a single pixel differs.
+
+```
+rustup target add thumbv6m-none-eabi
+cargo install elf2uf2-rs
+node tools/firmware-art.js
+node tools/firmware-test.js
+cd firmware/scene
+cargo test
+cd ../pico
+cargo build --release
+elf2uf2-rs target/thumbv6m-none-eabi/release/desktop-companion ../desktop-companion.uf2
+```
+
+Then build the app again, since the firmware is inside it.

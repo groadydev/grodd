@@ -1,0 +1,108 @@
+//! The Pico: finding it, telling it what to show, and updating its firmware.
+use crate::engine::State;
+use crate::windows::{drive_named, Key};
+use crate::App;
+use serde_json::{json, Value};
+use std::{fs::{self, File, OpenOptions}, io::{self, Write}, os::windows::io::AsRawHandle, path::Path, sync::Arc, thread::sleep, time::{Duration, Instant}};
+use windows_sys::Win32::Devices::Communication::{SetCommTimeouts, COMMTIMEOUTS};
+
+// The IDs, serial number and version set in firmware/pico/src/main.rs.
+const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD\DESKTOPCOMPANION";
+const FIRMWARE: u16 = 0x0200;
+const IMAGE: &[u8] = include_bytes!("../../firmware/desktop-companion.uf2");
+
+/// What to send. firmware/scene/src/companion.rs reads it.
+pub fn lines(s: &State) -> String {
+    let (look, talk, i) = (&s.look, &s.talk, &s.info);
+    let known = |n: Option<u8>| n.map_or("-".into(), |n| n.to_string());
+    let text = format!(
+        "look\t{}\t{}\t{}\t{}\t{}\ntalk\t{}\t{}\t{}\ninfo\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\ncompanion\t{}\t{}\t{}\t{}\t{}\n",
+        look.brightness, look.flip as u8, look.invert as u8, look.off as u8, s.announce as u8,
+        talk.every, talk.who, talk.say, i.time, i.date, i.temp, i.sky, i.left, i.done, i.round, i.note,
+        s.scene, known(s.wanted), s.dead as u8, known(s.profile), s.mission.as_deref().unwrap_or("").get(..96).unwrap_or(s.mission.as_deref().unwrap_or("")),
+    );
+    text.chars().map(|c| if c.is_ascii() { c } else { '?' }).collect()
+}
+
+#[derive(Default)]
+pub struct Pico { port: Option<String>, version: u16, error: Option<String>, installing: Option<String> }
+
+impl Pico {
+    pub fn status(&self) -> Value {
+        json!({
+            "connected": self.port.is_some(), "port": self.port, "error": self.error, "drive": drive(),
+            "version": format!("{}.{:02x}", self.version >> 8, self.version & 255),
+            "outdated": self.port.is_some() && self.version < FIRMWARE, "installing": self.installing,
+        })
+    }
+}
+
+/// The port and firmware version of a companion that is plugged in.
+fn find() -> Option<(String, u16)> {
+    let ids = Key::machine(DEVICE)?.text("HardwareID")?;
+    let port = Key::machine(&format!(r"{DEVICE}\Device Parameters"))?.text("PortName")?;
+    let version = ids.lines().find_map(|l| u16::from_str_radix(l.split_once("REV_")?.1.get(..4)?, 16).ok()).unwrap_or(0);
+    Key::machine(r"HARDWARE\DEVICEMAP\SERIALCOMM")?.texts().contains(&port).then_some((port, version))
+}
+
+/// The drive a Pico shows up as while BOOTSEL is held.
+fn drive() -> Option<String> {
+    drive_named("RPI-RP2")
+}
+
+fn connect(port: &str) -> io::Result<File> {
+    let file = OpenOptions::new().write(true).open(format!(r"\\.\{port}"))?;
+    // Give up on a write after half a second, so a stuck Pico cannot hang us.
+    let limits = COMMTIMEOUTS { WriteTotalTimeoutConstant: 500, ..Default::default() };
+    if unsafe { SetCommTimeouts(file.as_raw_handle(), &limits) } == 0 { return Err(io::Error::last_os_error()) }
+    Ok(file)
+}
+
+/// Keeps the Pico up to date for as long as the app runs.
+pub fn run(app: Arc<App>) {
+    loop {
+        if let Some((port, version)) = find() {
+            let ended = follow(&app, &port, version);
+            let mut p = app.pico.lock().unwrap();
+            p.port = None;
+            p.error = ended.err().filter(|_| find().is_some()).map(|e| e.to_string());
+        }
+        sleep(Duration::from_secs(1));
+    }
+}
+
+fn follow(app: &App, port: &str, version: u16) -> io::Result<()> {
+    let mut pico = connect(port)?;
+    {
+        let mut p = app.pico.lock().unwrap();
+        (p.port, p.version, p.error) = (Some(port.into()), version, None);
+    }
+    let mut seen = 0;
+    loop {
+        let restart = app.pico.lock().unwrap().installing.as_deref() == Some("waiting") && version >= 0x0200;
+        let message = if restart { "update\n".into() } else { lines(&app.state.lock().unwrap()) };
+        pico.write_all(message.as_bytes())?;
+        if restart { return Ok(()) }
+        seen = app.changed.wait(seen, Duration::from_secs(1));
+    }
+}
+
+/// Puts the firmware on a Pico. One that runs it already restarts by itself.
+pub fn install(app: Arc<App>) {
+    let say = |what: &str| app.pico.lock().unwrap().installing = Some(what.into());
+    if matches!(app.pico.lock().unwrap().installing.as_deref(), Some("waiting" | "copying")) { return }
+    say("waiting");
+    let start = Instant::now();
+    let target = loop {
+        if let Some(target) = drive() { break target }
+        if start.elapsed().as_secs() > 60 { return say("No Pico showed up. Hold BOOTSEL while you plug it in, then try again.") }
+        sleep(Duration::from_millis(500));
+    };
+    say("copying");
+    if let Err(error) = fs::write(Path::new(&target).join("desktop-companion.uf2"), IMAGE) {
+        sleep(Duration::from_secs(1));
+        // If the drive is gone, it restarted with the new firmware before the copy was closed.
+        if drive().is_some() { return say(&format!("Copying failed: {error}")) }
+    }
+    say("done");
+}

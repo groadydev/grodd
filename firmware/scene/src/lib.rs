@@ -1,0 +1,665 @@
+//! The companion's scenes, ported from design/companion.js.
+//!
+//! The JavaScript design stays in charge: tools/firmware-test.js checks that
+//! every frame here has exactly the same pixels.
+#![no_std]
+#![allow(clippy::too_many_arguments)]
+
+mod art;
+pub mod companion;
+pub mod display;
+pub mod frame;
+mod screens;
+mod words;
+
+use art::*;
+use core::f64::consts::PI;
+pub use companion::{Companion, Look};
+pub use frame::{Frame, H, W};
+use frame::{glyph, in_round, round, text_width};
+use words::{mission_lines, wrap};
+
+/// An age for things that never happened, or happened too long ago to matter.
+pub const LONG_AGO: i64 = 1 << 40;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Clock, Weather, Focus, Message }
+
+impl Scene {
+    pub fn from_name(name: &str) -> Option<Scene> {
+        use Scene::*;
+        Some(match name {
+            "boot" => Boot, "calm" => Calm, "happy" => Happy, "curious" => Curious, "surprised" => Surprised,
+            "love" => Love, "sad" => Sad, "focused" => Focused, "asleep" => Asleep,
+            "minecraft" => Minecraft, "cyberpunk" => Cyberpunk, "gta" => Gta,
+            "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message,
+            _ => return None,
+        })
+    }
+}
+
+/// What the PC reports. Ages are milliseconds since the last change.
+#[derive(Clone, Copy)]
+pub struct Data<'a> {
+    pub wanted: Option<u8>,
+    pub mission: &'a [u8],
+    pub mission_age: i64,
+    pub dead: bool,
+    pub dead_age: i64,
+    pub profile: Option<u8>,
+    pub profile_age: i64,
+    /// Milliseconds between spoken lines, 0 for never.
+    pub every: i64,
+    /// Who speaks and what, instead of the built-in lines.
+    pub who: &'a [u8],
+    pub say: &'a [u8],
+    pub info: Info<'a>,
+}
+
+/// What the information screens show. Empty means unknown.
+#[derive(Clone, Copy, Default)]
+pub struct Info<'a> {
+    pub time: &'a [u8],
+    pub date: &'a [u8],
+    pub temp: &'a [u8],
+    pub sky: Sky,
+    pub left: &'a [u8],
+    pub done: i32, // percent
+    pub round: &'a [u8],
+    pub note: &'a [u8],
+}
+pub use screens::Sky;
+
+impl Default for Data<'_> {
+    fn default() -> Self {
+        Data {
+            wanted: None, mission: b"", mission_age: LONG_AGO, dead: false, dead_age: LONG_AGO, profile: None,
+            profile_age: LONG_AGO, every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- life
+fn ease(x: f64) -> f64 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x * x * (3.0 - 2.0 * x) }
+}
+fn wave(t: i64, period: i64) -> f64 {
+    libm::sin(t as f64 / period as f64 * 2.0 * PI)
+}
+fn sway(t: i64, period: i64, size: f64) -> i32 {
+    round(wave(t, period) * size)
+}
+fn gaze(t: i64) -> (i32, i32) {
+    let (i, n) = ((t / 1300) as usize, LOOKS.len());
+    let k = ease((t % 1300) as f64 / 160.0);
+    let (a, b) = (LOOKS[(i + n - 1) % n], LOOKS[i % n]);
+    (round(a.0 + (b.0 - a.0) * k), round(a.1 + (b.1 - a.1) * k))
+}
+fn blink(t: i64) -> f64 {
+    let p = (t + 1200) % 4100;
+    let one = |q: i64| match q {
+        0..=79 => 1.0 - q as f64 / 80.0,
+        80..=109 => 0.0,
+        110..=210 => (q - 110) as f64 / 100.0,
+        _ => 1.0,
+    };
+    let first = one(p - 3500);
+    if t / 4100 % 3 == 2 { first.min(one(p - 3780)) } else { first }
+}
+
+// ---------------------------------------------------------------------- face
+#[derive(Clone, Copy, PartialEq)]
+enum Eyes { Open, Closed, Heart }
+
+#[derive(Clone, Copy)]
+struct Mood {
+    w: i32, h: i32, mini_w: i32,
+    top: f64, slant: f64, cheek: f64,
+    eyes: Eyes,
+    mouth: (Art, Art), // full size, mini
+    sprout: Art,
+    blush: bool,
+    pupil: (i32, i32),
+    tilt: bool,
+    corner: Option<i32>,
+}
+
+const SMILE: (Art, Art) = (MOUTH_SMILE, MINI_SMILE);
+const SMALL: (Art, Art) = (MOUTH_SMALL, MINI_SMALL);
+const SMIRK: (Art, Art) = (MOUTH_SMIRK, MINI_SMIRK);
+
+const BASE: Mood = Mood {
+    w: 24, h: 26, mini_w: 10, top: 0.0, slant: 0.0, cheek: 0.0, eyes: Eyes::Open, mouth: SMILE,
+    sprout: SPROUT_CALM, blush: true, pupil: (14, 18), tilt: false, corner: None,
+};
+
+fn mood(scene: Scene) -> Mood {
+    match scene {
+        Scene::Happy => Mood { w: 26, h: 24, cheek: 0.62, mouth: (MOUTH_GRIN, MINI_GRIN), sprout: SPROUT_PERKY, ..BASE },
+        Scene::Curious => Mood { mouth: SMALL, tilt: true, blush: false, ..BASE },
+        Scene::Surprised => Mood { w: 26, h: 28, mouth: (MOUTH_OH, MINI_OH), sprout: SPROUT_PERKY, blush: false, pupil: (8, 10), ..BASE },
+        Scene::Love => Mood { eyes: Eyes::Heart, sprout: SPROUT_HEART, ..BASE },
+        Scene::Sad => Mood { h: 24, top: 0.16, slant: -0.36, mouth: (MOUTH_FROWN, MINI_FROWN), sprout: SPROUT_DROOP, blush: false, pupil: (12, 14), ..BASE },
+        Scene::Focused => Mood { top: 0.24, slant: 0.1, mouth: (MOUTH_TONGUE, MINI_TONGUE), blush: false, pupil: (12, 14), ..BASE },
+        Scene::Asleep => Mood { eyes: Eyes::Closed, mouth: (MOUTH_BREATH, MINI_BREATH), sprout: SPROUT_BUD, ..BASE },
+        _ => BASE,
+    }
+}
+
+struct Pose { mini: bool, at: i32, gap: i32, look: Option<(i32, i32)>, open: f64, no_blink: bool, outfit: bool, mouth: bool }
+const FULL: Pose = Pose { mini: false, at: 64, gap: 24, look: None, open: 1.0, no_blink: false, outfit: false, mouth: true };
+const MINI: Pose = Pose { mini: true, at: 21, gap: 9, ..FULL };
+
+fn sprout(f: &mut Frame, art: Art, cx: i32, lean: i32) {
+    f.art(&art[..7], cx - 11 + lean, 3); // leaves sway, roots stay put
+    f.art(&art[7..], cx - 11, 10);
+}
+
+/// side is -1 (left) or 1 (right). open from 0 to 1 squashes the eye for blinks.
+fn eye(f: &mut Frame, cx: i32, cy: i32, side: i32, m: &Mood, open: f64, look: (i32, i32), mini: bool) {
+    let w = m.w;
+    let h = (round(m.h as f64 * open / 2.0) * 2).max(if mini { 2 } else { 4 });
+    let (x0, y0) = (cx - w / 2, cy - h / 2);
+    let corner = m.corner.unwrap_or(if mini { 4 } else { 10 });
+    let lids = open > 0.5 && (m.top != 0.0 || m.slant != 0.0);
+    let r = w as f64 * 0.62;
+    let yc = h as f64 * (1.0 - m.cheek) + r;
+    for i in 0..w {
+        let from_middle = i as f64 + 0.5 - w as f64 / 2.0;
+        let lid = m.top * h as f64 - from_middle * side as f64 * m.slant;
+        for j in 0..h {
+            if !in_round(i, j, w, h, corner) || (lids && (j as f64) < lid) { continue }
+            if m.cheek != 0.0 && open > 0.5 {
+                let dy = j as f64 + 0.5 - yc;
+                if from_middle * from_middle + dy * dy < r * r { continue }
+            }
+            f.set(x0 + i, y0 + j, true);
+        }
+    }
+    if (open < 0.75 && !(m.corner.is_some() && h >= 10)) || m.cheek != 0.0 { return }
+    let lid = m.top * h as f64 / 2.0;
+    if mini {
+        let px = cx + look.0 * 2;
+        let py = cy as f64 + lid + look.1 as f64;
+        f.round(px - 3, round(py - 4.0), 6, 8, 3, false);
+        f.rect(px, round(py - 3.0), 2, 2, true);
+        return;
+    }
+    let (pw, ph) = (m.pupil.0, if m.corner.is_some() { m.pupil.1.min(h - 6) } else { m.pupil.1 });
+    let px = round((cx - pw / 2) as f64 + look.0 as f64 * 0.4);
+    let py = round(cy as f64 - ph as f64 / 2.0 + lid + look.1 as f64);
+    f.round(px, py, pw, ph, if m.corner.is_some() { 0 } else { 7 }, false);
+    if pw < 10 { f.rect(px + pw - 5, py + 2, 3, 3, true); return }
+    if m.corner.is_some() { f.rect(px + pw - 6, py + 2, 4, 4, true); return }
+    f.disc((px + pw) as f64 - 5.5, py as f64 + 4.5, 2.6, true); // the glint keeps it alive
+    if pw > 12 { f.rect(px + 3, py + ph - 6, 2, 2, true) }
+}
+
+fn closed_eye(f: &mut Frame, cx: i32, cy: i32, w: i32, depth: i32, thick: i32) {
+    for i in 0..w {
+        let u = (i as f64 + 0.5 - w as f64 / 2.0) / (w as f64 / 2.0);
+        let y = cy as f64 + depth as f64 * libm::sqrt(1.0 - u * u) - depth as f64 / 2.0;
+        f.rect(cx - w / 2 + i, round(y), 1, thick, true);
+    }
+}
+
+fn face(f: &mut Frame, name: Scene, t: i64, m: Mood, pose: Pose) {
+    let (mini, cx) = (pose.mini, pose.at);
+    let look = pose.look.unwrap_or_else(|| match name {
+        Scene::Calm => gaze(t),
+        Scene::Focused => (0, 1),
+        _ => (0, 0),
+    });
+    let open = pose.open.min(if name == Scene::Surprised || pose.no_blink { 1.0 } else { blink(t) });
+    let bob = match name {
+        Scene::Happy => round(libm::fabs(wave(t, 900)) * -2.0) + 1,
+        Scene::Asleep => sway(t, 3600, 0.9),
+        _ => 0,
+    };
+    let lean = match name {
+        Scene::Curious => 1,
+        Scene::Calm => sway(t, 3200, 0.8),
+        _ => 0,
+    };
+    let clap = name == Scene::Happy && t % 450 > 225; // happy leaves clap
+    if !pose.outfit { sprout(f, if clap { SPROUT_CALM } else { m.sprout }, cx, lean) }
+
+    let ey = if mini { 35 + bob + look.1.signum() } else { 33 + bob + look.1 };
+    let ex = if mini { look.0.signum() } else { look.0 };
+    for side in [-1, 1] {
+        let (mut e, mut dy) = (m, 0);
+        if m.tilt {
+            dy = side * -2;
+            if side < 0 { e.w -= 4; e.h -= 6; e.pupil = (12, 14) }
+        }
+        if mini { e.w = m.mini_w; e.h = round(e.h as f64 * 0.27) * 2 }
+        let (x, y) = (cx + side * pose.gap + ex, ey + dy);
+        match m.eyes {
+            Eyes::Closed if mini => closed_eye(f, x, y + 1, 10, 3, 2),
+            Eyes::Closed => closed_eye(f, x, y + 3, 22, 7, 3),
+            Eyes::Heart if open > 0.5 => {
+                let beat = if t % 1000 < 140 { -1 } else { 0 };
+                f.art(HEART, x - 11, y - 9 + beat);
+                f.disc(x as f64 - 5.5, y as f64 - 4.5 + beat as f64, 1.6, false);
+            }
+            _ => eye(f, x, y, side, &e, open, look, mini),
+        }
+    }
+    if m.blush && !mini {
+        for side in [-1, 1] {
+            for j in 0..4 {
+                for i in 0..10 {
+                    if (i + j) % 2 == 0 && in_round(i, j, 10, 4, 2) { f.set(cx + side * 45 - 5 + i, 48 + j + bob, true) }
+                }
+            }
+        }
+    }
+    if pose.mouth {
+        let mut art = if mini { m.mouth.1 } else { m.mouth.0 };
+        if name == Scene::Asleep && !mini && wave(t, 3600) > 0.0 { art = MOUTH_SMALL }
+        let y = if mini { 47 } else { 54 } - art.len() as i32 / 2 + bob;
+        let x = cx - art[0].len() as i32 / 2 + if mini { 0 } else { round(look.0 as f64 / 3.0) };
+        f.art(art, x, y);
+    }
+    if !mini { accents(f, name, t) }
+}
+
+fn accents(f: &mut Frame, name: Scene, t: i64) {
+    match name {
+        Scene::Curious => f.text(b"?", 98, 1 + sway(t, 1600, 1.0), 2),
+        Scene::Surprised => for x in [94, 100] {
+            f.round(x, 1, 3, 8, 1, true);
+            f.rect(x, 11, 3, 3, true);
+        },
+        Scene::Asleep => for i in 0..3 {
+            let p = (t as f64 / 3600.0 + i as f64 / 3.0) % 1.0;
+            let s = if p > 0.45 { 2 } else { 1 };
+            f.text(b"z", round(80.0 + p * 38.0), round(9.0 - p * 14.0) - (s - 1) * 2, s);
+        },
+        Scene::Love => for (x, offset) in [(92, 0.0), (30, 0.5)] {
+            let p = (t as f64 / 2000.0 + offset) % 1.0;
+            if p < 0.8 {
+                f.art(&[".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."], x + sway(t, 1400, 1.0), round(10.0 - p * 12.0));
+            }
+        },
+        Scene::Sad => { // one tear: wells up, then falls
+            let p = (t % 2600) as f64 / 2600.0;
+            let y = 45 + round((p - 0.35).max(0.0) * 18.0);
+            let tear: Art = &["..##..", "..##..", ".####.", ".#.###", ".#####", "..###."];
+            if p > 0.1 { f.art(if p < 0.2 { &tear[3..] } else { tear }, 99, y) }
+        }
+        _ => {}
+    }
+}
+
+// ------------------------------------------------------------------- outfits
+/// The wanted level, filling from the right. Unlit stars are dots.
+fn stars(f: &mut Frame, game: Scene, level: Option<u8>, step: i32) {
+    let Some(level) = level else { return };
+    let n = if game == Scene::Gta { 6 } else { 5 };
+    for i in 0..n {
+        let x = 127 - (n - i) * step + step - 7;
+        if i >= n - level as i32 { f.art(STAR, x, 4) } else { f.rect(x + 3, 7, 1, 1, true) }
+    }
+}
+
+fn helmet(f: &mut Frame, x: i32, top: [i32; 5], tall: [i32; 5], w: i32) {
+    for (r, row) in HELMET.iter().enumerate() {
+        for (c, i) in row.bytes().zip(0..) {
+            if c == b'#' { f.rect(x + i * w, top[r], w, tall[r], true) }
+        }
+    }
+}
+
+/// Colour becomes texture: solid or checkered.
+fn pickaxe(f: &mut Frame, x: i32, y: i32) {
+    for (row, r) in PICKAXE.iter().zip(0..) {
+        for (tone, c) in row.bytes().zip(0..) {
+            if tone == b'.' { continue }
+            for j in y + r * 3..y + r * 3 + 3 {
+                for i in x + c * 3..x + c * 3 + 3 {
+                    if matches!(tone, b'B' | b'L') || (i + j) % 2 == 0 { f.set(i, j, true) }
+                }
+            }
+        }
+    }
+}
+
+fn minecraft(f: &mut Frame, t: i64, open: f64) {
+    let st = t % 1100; // wind up, strike, rest
+    let k = match st {
+        0..=449 => -ease(st as f64 / 450.0),
+        450..=539 => -1.0 + 2.0 * (st - 450) as f64 / 90.0,
+        _ => 1.0 - ease((st - 700) as f64 / 300.0),
+    };
+    let hit = st > 540 && st < 900;
+    helmet(f, 4, [1, 6, 11, 16, 23], [5, 5, 5, 7, 7], 9);
+    let wear = Mood { w: 16, h: 20, pupil: (12, 14), corner: Some(2), blush: false, mouth: (MOUTH_BLOCK, MINI_SMILE), ..BASE };
+    face(f, Scene::Calm, t, wear, Pose { open, at: 40, gap: 18, outfit: true, look: Some((hit as i32, 1)), ..FULL });
+    pickaxe(f, round(84.0 + k * 3.0), round(20.0 + k * 3.0));
+    if hit {
+        let p = (st - 540) as f64 / 360.0;
+        for (x, y) in [(-6.0, 3.0), (3.0, -7.0), (7.0, 1.0)] {
+            f.rect(round(118.0 + x * p), round(53.0 + y * p + 6.0 * p * p), 2, 2, true);
+        }
+    }
+}
+
+/// The aviators with the glint that sweeps across them.
+fn aviators(f: &mut Frame, y0: i32, t: i64, opaque: bool) {
+    let sweep = (t % 3400) as f64 / 3400.0 * 150.0 - 30.0;
+    for (j, y) in (0..AVIATORS.len()).zip(y0..H) {
+        // The glint covers the columns x where 0 < x + j - sweep < 5.
+        let (from, to) = (libm::floor(sweep) as i32 + 1 - j as i32, libm::ceil(sweep) as i32 + 5 - j as i32);
+        let mut glint = 0u128;
+        for x in from.max(0)..to.min(W) { glint |= 1 << x }
+        let row = &mut f.rows[y as usize];
+        if opaque { *row &= !GLASS[j] }
+        *row |= AVIATORS[j] | (glint & GLASS[j]);
+    }
+}
+
+/// Bands of the picture slip sideways.
+fn tear(f: &mut Frame, seed: i64) {
+    for y in 16..H as usize {
+        let slip = [0i32, 4, 0, -5, 0, 3][(y / 5 + (seed % 6) as usize) % 6];
+        f.rows[y] = f.rows[y].rotate_left(slip.rem_euclid(W) as u32);
+    }
+}
+
+fn cyberpunk(f: &mut Frame, t: i64, open_line: bool, wanted: Option<u8>) {
+    stars(f, Scene::Cyberpunk, wanted, 9);
+    sprout(f, SPROUT_CALM, 64, sway(t, 3200, 0.8));
+    if open_line {
+        f.picture(&BEARD, 0);
+        f.lift(10);
+        aviators(f, 16, t, true);
+    } else {
+        aviators(f, 20, t, false);
+        f.picture(&BEARD, 0);
+    }
+    let p = t % 4200; // Night City interference
+    if p >= 3900 && p / 60 % 2 == 0 { tear(f, p / 60) }
+}
+
+/// GTA 6's Criminal Profile: calm at first, worse at every step.
+struct Profile { silencer: bool, shots: i64, every: i64, blood: usize, fire: bool, wear: Mood }
+const CROOK: Mood = Mood { w: 22, blush: false, ..BASE };
+const COOL: Profile = Profile { silencer: false, shots: 0, every: 1, blood: 0, fire: false, wear: CROOK };
+const PROFILES: [Profile; 5] = [
+    Profile { silencer: true, wear: Mood { top: 0.36, pupil: (12, 14), mouth: (MOUTH_POISE, MINI_POISE), ..CROOK }, ..COOL },
+    Profile { wear: Mood { top: 0.34, slant: 0.2, pupil: (12, 14), mouth: (MOUTH_FLAT, MINI_FLAT), ..CROOK }, ..COOL },
+    Profile { shots: 1, every: 2400, blood: 5, wear: Mood { top: 0.32, slant: 0.45, pupil: (10, 12), mouth: (MOUTH_TEETH, MINI_TEETH), ..CROOK }, ..COOL },
+    Profile { shots: 3, every: 2000, blood: 9, wear: Mood { h: 28, top: 0.08, slant: 0.3, pupil: (8, 10), tilt: true, mouth: (MOUTH_MANIC, MINI_MANIC), ..CROOK }, ..COOL },
+    Profile { shots: 1, every: 400, blood: 14, fire: true, wear: Mood { top: 0.3, slant: 0.7, cheek: 0.01, mouth: (MOUTH_FANGS, MINI_FANGS), ..CROOK }, ..COOL },
+];
+
+fn fire(f: &mut Frame, cx: i32, t: i64) {
+    let n = t / 130 % 4;
+    for (row, y) in (if n % 2 == 0 { FIRE_0 } else { FIRE_1 }).iter().zip(3..) {
+        let len = row.len() as i32;
+        for (c, i) in row.bytes().zip(0..) {
+            if c == b'#' { f.set(cx - 7 + if n < 2 { i } else { len - 1 - i }, y, true) }
+        }
+    }
+}
+
+fn gun(f: &mut Frame, x: i32, y: i32) {
+    f.art(PISTOL, x, y);
+    f.round(x - 4, y + 9, 13, 12, 5, false);
+    f.round(x - 3, y + 10, 11, 10, 4, true); // the hand
+    for dy in [13, 16] { f.rect(x + 3, y + dy, 5, 1, false) }
+}
+
+fn gta(f: &mut Frame, t: i64, open: f64, open_line: bool, d: &Data) {
+    let bob = sway(t, 2400, 0.9);
+    if let Some(p) = d.profile.and_then(|p| PROFILES.get(p as usize)) {
+        let twitch = if p.fire { (t / 90 % 2) as i32 } else if p.wear.tilt && t % 1700 < 240 { (t / 60 % 2) as i32 * 2 - 1 } else { 0 };
+        let (cx, q) = (44 + twitch, t % p.every);
+        let shot = q < p.shots * 330 && q % 330 < 80;
+        let (gx, gy) = (if shot { 90 } else { 93 }, 32 + bob - shot as i32);
+        if p.fire { fire(f, cx, t) }
+        face(f, Scene::Calm, t, p.wear, Pose { open, at: cx, gap: 20, outfit: p.fire, look: Some((2, 0)), ..FULL });
+        for &(x, y, r) in &BLOOD[..p.blood] {
+            if r > 2 { f.art(DROP, x, y) } else { f.rect(x, y, r, r, true) }
+        }
+        gun(f, gx, gy);
+        if p.silencer { f.rect(gx + 26, gy + 1, 8, 4, true) }
+        if shot { f.art(FLASH, gx + 28, gy) }
+    } else {
+        let wear = Mood { top: 0.3, pupil: (12, 14), mouth: SMIRK, ..CROOK };
+        face(f, Scene::Calm, t, wear, Pose { open, at: 44, gap: 20, look: Some((2, 0)), ..FULL });
+        gun(f, 94, 32 + bob);
+    }
+    stars(f, Scene::Gta, d.wanted, 9);
+    if open_line { f.lift(3) }
+}
+
+// -------------------------------------------------------------------- speech
+const PX: i32 = 49; // the panel to the right of the small face
+const PW: i32 = 76;
+pub(crate) const TALK_FIRST: i64 = 2500;
+pub(crate) const TALK_LAST: i64 = 5000;
+pub(crate) const TALK_EVERY: i64 = 30000;
+pub(crate) const BUBBLE: i32 = 64;
+
+fn small(f: &mut Frame, game: Scene, t: i64, open: f64, talking: bool, d: &Data) {
+    let pose = Pose { open, ..MINI };
+    match game {
+        Scene::Minecraft => {
+            helmet(f, 5, [8, 13, 18, 23, 28], [5; 5], 4);
+            let wear = Mood { mini_w: 8, mouth: if talking { SMALL } else { SMILE }, ..BASE };
+            face(f, Scene::Calm, t, wear, Pose { outfit: true, look: Some((0, 1)), ..pose });
+        }
+        Scene::Cyberpunk => {
+            stars(f, game, d.wanted, 8);
+            f.picture(if talking { &JOHNNY_TALKS } else { &JOHNNY }, 0);
+        }
+        _ => {
+            let p = d.profile.and_then(|p| PROFILES.get(p as usize));
+            let burning = p.is_some_and(|p| p.fire);
+            if burning { fire(f, 21, t) }
+            let mut wear = match p {
+                Some(p) => Mood { top: p.wear.top * 0.6, slant: p.wear.slant, cheek: p.wear.cheek, mouth: p.wear.mouth, ..BASE },
+                None => Mood { top: 0.15, mouth: SMIRK, ..BASE },
+            };
+            if talking { wear.mouth = SMALL }
+            face(f, Scene::Calm, t, wear, Pose { outfit: burning, look: Some((0, 0)), ..pose });
+            stars(f, game, d.wanted, 8);
+        }
+    }
+}
+
+/// Random lines step through the list by a stride picked from the seed, so
+/// nothing repeats until every line has been used.
+fn line_for(game: Scene, turn: i64, seed: i64) -> &'static str {
+    let say = match game { Scene::Minecraft => SAY_MINECRAFT, Scene::Cyberpunk => SAY_CYBERPUNK, _ => SAY_GTA };
+    let n = say.len() as i64;
+    let i = if game == Scene::Minecraft { (seed + turn * (1 + seed % (n - 1))) % n } else { turn % n };
+    say[i as usize]
+}
+
+fn first(text: &[u8], n: i64) -> &[u8] {
+    &text[..n.clamp(0, text.len() as i64) as usize]
+}
+
+fn bubble(f: &mut Frame) {
+    f.round(PX, 20, PW, 36, 5, true);
+    f.round(PX + 1, 21, PW - 2, 34, 4, false);
+    f.rect(PX, 33, 1, 7, false);
+    for i in 0..4 { f.set(PX - 1 - i, 33 + i, true); f.set(PX - 1 - i, 39 - i, true) }
+}
+
+fn speak(f: &mut Frame, game: Scene, t: i64, open: f64, text: &[u8], open_line: bool, d: &Data) {
+    let (lines, typed) = (wrap(text), t / 70);
+    small(f, game, t, open, typed < text.len() as i64 && t / 140 % 2 == 0, d);
+    let who = match game { Scene::Minecraft => WHO_MINECRAFT, Scene::Cyberpunk => WHO_CYBERPUNK, _ => WHO_GTA };
+    f.text(if d.who.is_empty() { who.as_bytes() } else { d.who }, PX, 5, 1);
+    bubble(f);
+    let width = text_width(text) * 2;
+    if lines.len() == 1 && width <= BUBBLE {
+        f.text(first(text, typed), PX + (PW - width) / 2, 31, 2);
+    } else {
+        let (mut left, y) = (typed, round(38.0 - (lines.len() as f64 * 10.0 - 3.0) / 2.0));
+        for (line, i) in lines.iter().zip(0..) {
+            f.text(first(line, left), PX + 6, y + i * 10, 1);
+            left -= line.len() as i64 + 1;
+        }
+    }
+    if open_line { f.lift(2) }
+}
+
+// ------------------------------------------------------------------- mission
+const ANNOUNCE: i64 = 6000;
+
+fn new_mission(f: &mut Frame, game: Scene, t: i64, open: f64, d: &Data) {
+    small(f, game, t, open, false, d);
+    f.text(b"Job", PX, 5, 1);
+    let lines = mission_lines(d.mission);
+    let h = lines.len() as f64 * 11.0 - 4.0;
+    let (y, k) = (round(39.0 - h / 2.0), ease(t as f64 / 300.0)); // the bar grows, then the title types in
+    f.rect(PX, round(39.0 - (h / 2.0 + 3.0) * k), 2, round((h + 6.0) * k), true);
+    let mut left = (t - 200).div_euclid(35);
+    for (line, i) in lines.iter().zip(0..) {
+        f.text(first(line, left), PX + 6, y + i * 11, 1);
+        left -= line.len() as i64;
+    }
+}
+
+fn mission_bar(f: &mut Frame, title: &[u8], t: i64) {
+    let width = text_width(title);
+    let extra = (width - (W - 2)).max(0) as i64;
+    let p = t % (5000 + extra * 40); // wait, scroll, wait, start over
+    let scrolled = ((p - 2500).div_euclid(40)).clamp(0, extra) as i32;
+    let mut x = W - 1 - width.min(W - 2) - scrolled;
+    for &c in title {
+        let g = glyph(c);
+        if x > -8 && x < W { f.text(&[c], x, 56, 1) }
+        x += g.len() as i32 + 1;
+    }
+}
+
+// --------------------------------------------------------------------- death
+fn cross_eye(f: &mut Frame, x: i32, y: i32, r: i32) {
+    for i in -r..=r {
+        f.rect(x + i - 2, y + i, 4, 1, true);
+        f.rect(x - i - 2, y + i, 4, 1, true);
+    }
+}
+
+fn flatlined(f: &mut Frame, a: i64) {
+    if a < 2400 {
+        sprout(f, if a < 600 { SPROUT_CALM } else { SPROUT_DROOP }, 64, 0);
+        f.picture(&BEARD_DEAD, 0);
+        if a >= 600 { for x in [43, 85] { cross_eye(f, x, 31, 6) } }
+        let fall = ((a - 600) as f64 / 600.0).max(0.0);
+        if fall < 1.0 { f.picture(&AVIATORS, 20 + round(44.0 * fall * fall)) }
+        if a < 600 || (a > 1500 && a < 1800) || a > 2200 { tear(f, a / 60) }
+        return;
+    }
+    let pulse = |x: i32| match x % 40 {
+        p @ 14..=27 if x <= 78 => [0, -2, -3, -2, 0, 3, -12, -5, 7, 3, 0, -2, -3, -1][p as usize - 14],
+        _ => 0,
+    };
+    let t = a - 2400;
+    let head = (t / 14).min(127) as i32;
+    sprout(f, SPROUT_DROOP, 64, 0);
+    f.text(first(b"FLATLINED", t / 90), 64 - text_width(b"FLATLINED"), 20, 2);
+    for x in 0..=head {
+        let (y0, y1) = (50 + pulse((x - 1).max(0)), 50 + pulse(x));
+        f.rect(x, y0.min(y1), 1, (y1 - y0).abs() + 2, true);
+    }
+    if head < 127 || a % 1000 < 500 { f.rect(head.min(124), 48 + pulse(head), 4, 6, true) }
+}
+
+fn wasted(f: &mut Frame, a: i64) {
+    if a < 2200 {
+        let hurt = a >= 300;
+        let cx = 44 + if hurt { 0 } else if a / 50 % 2 == 1 { 2 } else { -2 };
+        sprout(f, if hurt { SPROUT_DROOP } else { SPROUT_PERKY }, cx, 0);
+        for side in [-1, 1] {
+            if hurt { cross_eye(f, cx + side * 20, 33, 7) }
+            else { eye(f, cx + side * 20, 33, side, &Mood { w: 22, pupil: (8, 10), ..BASE }, 1.0, (0, 0), false) }
+        }
+        if hurt { f.rect(cx - 7, 54, 14, 2, true) } else { f.art(MOUTH_SMALL, cx - 3, 53) }
+        let p = (a - 300).max(0) as f64 / 450.0;
+        let hop = (p - 1.4) / 0.4;
+        let y = if p < 1.0 { round(32.0 + 16.0 * p * p) } else { 48 - round(5.0 * (1.0 - hop * hop).max(0.0)) };
+        f.art(PISTOL, 94, y);
+        return;
+    }
+    let t = a - 2200;
+    let shake = if t > 180 && t < 480 { if t / 50 % 2 == 1 { 1 } else { -1 } } else { 0 };
+    sprout(f, SPROUT_DROOP, 64, 0);
+    let half = round(56.0 * ease(t as f64 / 180.0));
+    for y in [20, 58] { f.rect(64 - half, y, half * 2, 2, true) }
+    let x = (128 - text_width(b"WASTED") * 3).div_euclid(2) + shake;
+    if t > 90 { f.text(b"WASTED", x, 29, 3) }
+}
+
+// -------------------------------------------------------------------- scenes
+const CUT: i64 = 110;
+const OPEN: i64 = 170;
+
+fn game(f: &mut Frame, name: Scene, t: i64, open: f64, seed: i64, d: &Data) {
+    let modded = name != Scene::Minecraft;
+    if d.dead && modded {
+        if name == Scene::Gta { wasted(f, d.dead_age) } else { flatlined(f, d.dead_age) }
+        return;
+    }
+    let p = if d.every > 0 { t % d.every } else { LONG_AGO };
+    let on_mission = modded && !d.mission.is_empty();
+    let fresh = on_mission && d.mission_age < ANNOUNCE;
+    // It blinks between pictures: the lids close near every change.
+    let mut near = d.profile_age.min(d.dead_age);
+    if fresh {
+        near = near.min(d.mission_age).min(ANNOUNCE - d.mission_age);
+    } else {
+        near = near.min((p - TALK_FIRST).abs()).min((p - TALK_FIRST - TALK_LAST).abs());
+        if on_mission { near = near.min(d.mission_age - ANNOUNCE) }
+    }
+    let lids = open.min(near as f64 / CUT as f64);
+    if fresh { new_mission(f, name, d.mission_age, lids, d); return }
+    if (TALK_FIRST..TALK_FIRST + TALK_LAST).contains(&p) {
+        speak(f, name, p - TALK_FIRST, lids, if d.say.is_empty() { line_for(name, t / d.every, seed).as_bytes() } else { d.say }, on_mission, d);
+    } else {
+        match name {
+            Scene::Minecraft => minecraft(f, t, lids),
+            Scene::Cyberpunk => cyberpunk(f, t, on_mission, d.wanted),
+            _ => gta(f, t, lids, on_mission, d),
+        }
+    }
+    if on_mission { mission_bar(f, d.mission, t) }
+}
+
+/// Seed, bud, sprout, then the eyes open.
+fn boot(f: &mut Frame, t: i64) {
+    if t < 1500 {
+        sprout(f, if t < 500 { SPROUT_SEED } else if t < 1000 { SPROUT_BUD } else { SPROUT_CALM }, 64, 0);
+        return;
+    }
+    let name = if t > 2300 { Scene::Happy } else { Scene::Calm };
+    let open = ease((t - 1500) as f64 / 350.0);
+    face(f, name, t, mood(name), Pose { open, look: Some((0, 0)), mouth: t > 1900, no_blink: true, ..FULL });
+}
+
+fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
+    match scene {
+        Scene::Boot => boot(f, t),
+        Scene::Minecraft | Scene::Cyberpunk | Scene::Gta => game(f, scene, t, if open < 1.0 { open } else { blink(t) }, seed, d),
+        Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message => screens::screen(f, scene, t, &d.info),
+        _ => face(f, scene, t, mood(scene), Pose { open, no_blink: open < 1.0, ..FULL }),
+    }
+}
+
+/// One frame. `t` runs all the time; `since` counts from the change of scene.
+/// Scenes change through a blink: shut on the old one, open on the new one.
+pub fn render(scene: Scene, from: Option<Scene>, t: i64, since: i64, seed: i64, d: &Data) -> Frame {
+    let mut f = Frame::default();
+    match from {
+        Some(old) if since < CUT => draw(&mut f, old, t, 1.0 - since as f64 / CUT as f64, seed, d),
+        Some(_) => draw(&mut f, scene, since, ease((since - CUT) as f64 / OPEN as f64), seed, d),
+        None => draw(&mut f, scene, since, 1.0, seed, d),
+    }
+    f
+}

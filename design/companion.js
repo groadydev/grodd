@@ -474,31 +474,45 @@
         f.rect(Math.round(x + 13 + Math.cos(a * Math.PI / 4) * r), Math.round(y + 13 + Math.sin(a * Math.PI / 4) * r), 2, 2);
       return;
     }
+    if (kind === 'moon') {
+      f.disc(x + 13.5, y + 14.5, 10.5); f.disc(x + 18.5, y + 10.5, 9.5, 9.5, 0);
+      for (const [i, dx, dy] of [[0, 19, 5], [1, 24, 13]]) if (Math.floor(t / 700) % 3 !== i) f.art(['.#.', '###', '.#.'], x + dx, y + dy);
+      return;
+    }
     cloud(f, x, y + (kind === 'cloud' ? 4 : 0));
     if (kind === 'cloud') return;
+    if (kind === 'fog') {
+      const o = [0, 1, 2, 1][Math.floor(t / 600) % 4];
+      f.rect(x + 2 + o, y + 22, 21, 2); f.rect(x + 8 - o, y + 26, 21, 2);
+      return;
+    }
+    if (kind === 'storm') {
+      if (t % 1600 > 200) f.art(['...###', '..###.', '.#####', '...##.', '..##..', '.##...', '.#....'], x + 11, y + 20);
+      return;
+    }
     for (let i = 0; i < 3; i++) {
       const p = Math.floor((t / (kind === 'rain' ? 90 : 260) + i * 3) % 8), dx = x + 6 + i * 7, dy = y + 20 + p;
       if (kind === 'rain') { f.set(dx + 1, dy); f.set(dx + 1, dy + 1); f.set(dx, dy + 2); f.set(dx, dy + 3); }
       else f.art(['.#.', '###', '.#.'], dx + (p >> 2 & 1), dy);
     }
   }
-  const SKY_MOOD = { sun: 'happy', cloud: 'calm', rain: 'calm', snow: 'calm' };
+  const SKY_MOOD = { sun: 'happy', moon: 'calm', cloud: 'calm', fog: 'calm', rain: 'calm', storm: 'surprised', snow: 'calm' };
 
-  const SKY_NAME = { sun: 'Sunny', cloud: 'Cloudy', rain: 'Rain', snow: 'Snow' };
+  const SKY_NAME = { sun: 'Sunny', moon: 'Clear', cloud: 'Cloudy', fog: 'Fog', rain: 'Rain', storm: 'Storm', snow: 'Snow' };
 
   const SCREENS = {
     clock(f, t, d) {
       face(f, 'calm', t, { mini: true });
       label(f, d.date);
       bigTime(f, d.time, PX, 20, t % 1000 < 600);
-      f.text(`${d.temp}° ${SKY_NAME[d.sky]}`, PX, 54);
+      if (d.temp) f.text(`${d.temp}° ${SKY_NAME[d.sky]}`, PX, 54);
     },
     weather(f, t, d) {
       const cold = d.sky === 'snow' && t % 1800 < 500 ? Math.floor(t / 60) % 2 : 0;   // shiver
       face(f, SKY_MOOD[d.sky], t, { mini: true, look: { x: cold, y: d.sky === 'rain' ? -1 : 0 } });
       label(f, 'Outside');
-      sky(f, d.sky, PX, 20, t);
-      const n = d.temp.replace('-', '');                    // right edge matches the clock
+      const n = d.temp.replace('-', '');
+      if (n.length < 3) sky(f, d.sky, PX, 20, t);          // three digits need the room                    // right edge matches the clock
       let x = PX + PW - 2 - n.length * 18 - (n.length < 2 ? 10 : 0);
       if (d.temp[0] === '-') f.rect(x - (n[0] === '1' ? 5 : 7), 32, 5, 3);
       for (const c of n) { digit(f, c, x, 20); x += 18; }
@@ -517,9 +531,9 @@
       face(f, 'happy', t, { mini: true });
       label(f, 'Hey!');
       bubble(f);
-      const y0 = 38 - (d.note.length * 10 - 3) / 2;
+      const note = d.note.slice(0, 3), y0 = 38 - (note.length * 10 - 3) / 2;
       let budget = Math.floor(t / 55);                       // types itself in
-      d.note.forEach((line, i) => { f.text(line.slice(0, Math.max(0, budget)), PX + 7, Math.round(y0) + i * 11 - 1); budget -= line.length; });
+      note.forEach((line, i) => { f.text(line.slice(0, Math.max(0, budget)), PX + 7, Math.round(y0) + i * 11 - 1); budget -= line.length; });
     }
   };
 
@@ -585,10 +599,10 @@
       stars(f, 'gta', wanted, 8);
     }
   };
-  function speak(f, game, t, open, text, wanted, raised, profile) {
+  function speak(f, game, t, open, text, wanted, raised, profile, who) {
     const lines = wrap(text), typed = Math.floor(t / 70), talking = typed < text.length && Math.floor(t / 140) % 2 === 0;
     SMALL[game](f, t, open, talking ? 'small' : null, wanted, profile);
-    label(f, LINES[game].who);
+    label(f, who || LINES[game].who);
     bubble(f);
     const big = lines.length === 1 && textWidth(text) * 2 <= BUBBLE;
     if (big) f.text(text.slice(0, typed), PX + Math.floor((PW - textWidth(text) * 2) / 2), 31, 2);
@@ -692,7 +706,8 @@
   // and then. It blinks between them, like every other change of scene.
   function game(f, name, t, open, seed, d) {
     if (d.dead && DEATHS[name]) { DEATHS[name](f, d.deadAge === Infinity ? 1e6 : d.deadAge); return; }
-    const p = t % TALK.every, has = d.mission && MISSION_NAME[name], fresh = has && d.missionAge < MISSION.announce;
+    const every = d.every ?? TALK.every, p = every ? t % every : Infinity;
+    const has = d.mission && MISSION_NAME[name], fresh = has && d.missionAge < MISSION.announce;
     let edges = [Math.abs(p - TALK.first), Math.abs(p - TALK.first - TALK.last)];
     if (fresh) edges = [d.missionAge, MISSION.announce - d.missionAge];
     else if (has) edges.push(d.missionAge - MISSION.announce);
@@ -700,7 +715,7 @@
     edges.push(d.deadAge);                                  // eyes open again after a death
     const lids = Math.min(open, ...edges.map(e => e / CUT));
     if (fresh) { mission(f, name, d.missionAge, lids, d); return; }
-    if (p >= TALK.first && p < TALK.first + TALK.last) speak(f, name, p - TALK.first, lids, lineFor(name, Math.floor(t / TALK.every), seed), d.wanted, has, d.profile);
+    if (p >= TALK.first && p < TALK.first + TALK.last) speak(f, name, p - TALK.first, lids, d.say || lineFor(name, Math.floor(t / every), seed), d.wanted, has, d.profile, d.who);
     else OUTFITS[name](f, t, lids, d.wanted, has, d.profile);
     if (has) missionBar(f, d.mission, t);
   }
@@ -729,6 +744,8 @@
     return f;
   }
 
-  const api = { W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
+  // Raw art and still pictures for tools/firmware-art.js.
+  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, DROP, BLOOD, LOOKS, aviators, beard, SMALL, PROFILES };
+  const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
   if (typeof module !== 'undefined') module.exports = api; else root.Companion = api;
 })(this);

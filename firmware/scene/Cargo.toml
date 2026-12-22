@@ -1,0 +1,10 @@
+[package]
+name = "scene"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The companion's drawing code, shared by the Pico and the tests on the PC"
+
+[dependencies]
+embedded-hal = "1.0"
+libm = "0.2"

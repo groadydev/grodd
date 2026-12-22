@@ -40,7 +40,6 @@
   <div class="row" id="eventrow" hidden><span>In the game</span><div class="set"><button id="mission">New mission</button><button id="die" aria-pressed="false">Die</button></div></div>
   <div class="row"><span>Screens</span><div class="set" id="screens"></div></div>
   <div class="row" id="skyrow" hidden><span>Weather</span><div class="set" id="skies"></div></div>
-  <div class="row" id="liverow" hidden><span>Your PC</span><div class="set"><button id="live" aria-pressed="true">Follow what I'm doing</button><p id="status" role="status"></p></div></div>
   <div class="row"><span>Panel</span><div class="set" id="panels"></div></div>
   <div class="row"><span>Real size</span><div class="actual"><div><canvas id="small" width="128" height="64" aria-hidden="true"></canvas></div><p>About the size of a 0.96 inch panel on most monitors.</p></div></div>
 </main>
@@ -55,27 +54,26 @@ function go(name) { from = now === name || name === 'boot' ? null : now; now = n
 function buttons(box, names, pick, label = n => n[0].toUpperCase() + n.slice(1)) {
   names.forEach(n => { const b = document.createElement('button'); b.textContent = label(n); b.dataset.v = n; b.onclick = () => { pick(n); sync(); }; $(box).append(b); });
 }
-let live = false, wanted = '3', liveWanted = null;
+let wanted = '3';
 const SAMPLE = { cyberpunk: ['The Rescue', 'Playing for Time'], gta: ['Mission name', 'A longer mission name'] };
 const fresh = () => ({ mission: null, missionAt: -Infinity, dead: false, deadAt: -Infinity, profile: null, profileAt: -Infinity });
 let tier = 0;
-let manual = fresh(), played = fresh(), samples = 1;
-const pick = n => { live = false; auto = n === 'boot'; manual = { ...fresh(), mission: SAMPLE[n]?.[0] ?? null, profile: tier }; go(n); };
+let manual = fresh(), samples = 1;
+const pick = n => { auto = n === 'boot'; manual = { ...fresh(), mission: SAMPLE[n]?.[0] ?? null, profile: tier }; go(n); };
 buttons('moods', C.MOODS, pick);
 buttons('outfits', C.OUTFITS, pick, n => ({ minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA' })[n]);
 buttons('screens', ['boot', ...C.SCREENS], pick, n => n === 'boot' ? 'Wake up' : n[0].toUpperCase() + n.slice(1));
-buttons('wanted', ['0', '1', '2', '3', '4', '5', '6'], n => { live = false; wanted = n; });
+buttons('wanted', ['0', '1', '2', '3', '4', '5', '6'], n => { wanted = n; sync(); });
 buttons('profiles', C.PROFILES, n => act(at => { manual.profile = tier = C.PROFILES.indexOf(n); manual.profileAt = at; manual.dead = false; }));
 buttons('skies', C.SKIES, n => { sky = n; });
 buttons('panels', Object.keys(PANELS), n => { panel = n; });
 function sync() {
-  $('live').setAttribute('aria-pressed', live);
   const max = C.MAX_STARS[now];
   $('wantedrow').hidden = $('eventrow').hidden = !max;
   $('profilerow').hidden = now !== 'gta';
-  $('die').setAttribute('aria-pressed', (live ? played : manual).dead);
+  $('die').setAttribute('aria-pressed', manual.dead);
   for (const b of $('wanted').children) b.hidden = +b.dataset.v > max;
-  const cur = { profiles: C.PROFILES[(live ? played : manual).profile], wanted: live ? String(liveWanted) : String(Math.min(+wanted, max || 6)), moods: now, outfits: now, screens: now, skies: sky, panels: panel };
+  const cur = { profiles: C.PROFILES[manual.profile], wanted: String(Math.min(+wanted, max || 6)), moods: now, outfits: now, screens: now, skies: sky, panels: panel };
   for (const id in cur) for (const b of $(id).children) b.setAttribute('aria-pressed', b.dataset.v === cur[id]);
   $('skyrow').hidden = now !== 'weather';
 }
@@ -84,8 +82,8 @@ const big = $('big').getContext('2d'), small = $('small').getContext('2d'), img 
 function tick(t) {
   const since = t - changed;
   if (now === 'boot' && auto && since > 3400) go('calm');
-  const s = live ? played : manual;
-  const f = C.render(now, t, { from, seed, since: Math.max(0, since), local: Math.max(0, since), data: { sky, temp: TEMPS[sky], wanted: live ? liveWanted : +wanted,
+  const s = manual;
+  const f = C.render(now, t, { from, seed, since: Math.max(0, since), local: Math.max(0, since), data: { sky, temp: TEMPS[sky], wanted: +wanted,
     mission: s.mission, missionAge: t - s.missionAt, dead: s.dead, deadAge: Math.max(0, t - s.deadAt),
     profile: s.profile, profileAge: Math.max(0, t - s.profileAt) } });
   big.fillStyle = '#050608'; big.fillRect(0, 0, 1024, 512);
@@ -101,29 +99,9 @@ function tick(t) {
   small.putImageData(img, 0, 0);
   requestAnimationFrame(tick);
 }
-// Served by pc/watch.py, the preview can follow the PC.
-let playing = null;
-async function follow() {
-  try {
-    const a = await (await fetch('/activity')).json();
-    if ($('liverow').hidden) { $('liverow').hidden = false; live = true; sync(); }
-    if (a.wanted !== liveWanted) { liveWanted = a.wanted; sync(); }
-    // A mission already running when the game appears is not news.
-    const at = performance.now();
-    if (a.scene !== playing) { playing = a.scene; played = { ...fresh(), mission: a.mission, profile: a.profile }; sync(); }
-    if (a.mission !== played.mission) { played.mission = a.mission; played.missionAt = at; }
-    if (a.profile !== played.profile) { played.profile = a.profile; played.profileAt = at; sync(); }
-    if (a.dead !== played.dead) { played.dead = a.dead; played.deadAt = at; sync(); }
-    $('status').textContent = a.reason + (a.wanted == null ? '' : `, wanted level ${a.wanted}`) + (a.mission ? `, on "${a.mission}"` : '') + (a.profile == null ? '' : `, ${C.PROFILES[a.profile]}`) + (a.dead ? ', dead' : '');
-    if (live && a.scene !== now && performance.now() - changed > 3400) { auto = false; go(a.scene); }
-  } catch { $('status').textContent = 'The watcher has stopped.'; }
-  setTimeout(follow, 500);
-}
-function act(change) { const at = performance.now(); if (live) { live = false; manual = { ...played }; } change(at); sync(); }
+function act(change) { change(performance.now()); sync(); }
 $('mission').onclick = () => act(at => { manual.mission = SAMPLE[now][samples++ % 2]; manual.missionAt = at; manual.dead = false; });
 $('die').onclick = () => act(at => { manual.dead = !manual.dead; manual.deadAt = at; });
-$('live').onclick = () => { live = !live; sync(); };
-if (location.protocol === 'http:') follow();
 sync(); requestAnimationFrame(tick);
 </script>
 </body>

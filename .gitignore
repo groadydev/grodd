@@ -1,1 +1,6 @@
 __pycache__/
+target/
+settings.json
+settings.tmp
+*.lnk
+*.exe
