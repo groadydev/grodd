@@ -50,6 +50,7 @@ for (let pct = 0; pct <= 100; pct++) add('focus', 0, pct * 60, { data: { pct, le
 for (const note of ['Hi', 'one two three four five six seven eight nine ten', 'Wwwwwwwwwwwwwwwwwwwwwwwwwwwwwww']) for (let t = 0; t < 4000; t += 60) add('message', t, t, { data: { note } });
 for (const s of C.ACTS) for (let t = 0; t < 14000; t += 29) add(s, t, t);
 for (const period of [340, 500, 857]) for (let t = 0; t < 6000; t += 23) add('music', t, t, { data: { beat: t + 77, period } });
+for (const look in C.ART.LOOK) for (const s of C.SCREENS) for (const sky of s === 'weather' ? C.SKIES : ['snow']) for (let t = 0; t < 4500; t += 61) add(s, t, t, { data: { look, sky } });
 for (const look in C.ART.LOOK) for (let t = 0; t < 7000; t += 23) add('music', t, t, { data: { beat: t + 77, period: t < 5000 ? 500 : 0, look } });
 for (const [from, to] of [['calm', 'music'], ['music', 'controller'], ['controller', 'keyboard'], ['keyboard', 'clock']])
   for (let s = 0; s < 400; s += 7) add(to, 5000 + s, s, { from, data: { beat: s, period: 500 } });

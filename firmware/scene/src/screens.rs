@@ -1,7 +1,7 @@
 //! The information screens: clock, weather, focus timer and notes.
 use crate::frame::{round, text_width, DEGREE};
 use crate::words::wrap;
-use crate::{bubble, face, first, mood, Frame, Info, Pose, Scene, MINI, PW, PX};
+use crate::{bubble, first, small_face, Dress, Frame, Info, Scene, PW, PX};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Sky { Sun, Moon, #[default] Cloud, Fog, Rain, Storm, Snow }
@@ -147,14 +147,10 @@ fn sky(f: &mut Frame, kind: Sky, x: i32, y: i32, t: i64) {
     }
 }
 
-fn small_face(f: &mut Frame, name: Scene, t: i64, look: Option<(i32, i32)>) {
-    face(f, name, t, mood(name), Pose { look, ..MINI });
-}
-
-pub fn screen(f: &mut Frame, scene: Scene, t: i64, d: &Info) {
+pub fn screen(f: &mut Frame, scene: Scene, t: i64, d: &Info, dress: Option<&Dress>) {
     match scene {
         Scene::Clock => {
-            small_face(f, Scene::Calm, t, None);
+            small_face(f, Scene::Calm, t, None, dress);
             f.text(d.date, PX, 5, 1);
             big_time(f, d.time, t % 1000 < 600);
             if !d.temp.is_empty() {
@@ -167,7 +163,7 @@ pub fn screen(f: &mut Frame, scene: Scene, t: i64, d: &Info) {
         Scene::Weather => {
             let shiver = if d.sky == Sky::Snow && t % 1800 < 500 { (t / 60 % 2) as i32 } else { 0 };
             let name = match d.sky { Sky::Sun => Scene::Happy, Sky::Storm => Scene::Surprised, _ => Scene::Calm };
-            small_face(f, name, t, Some((shiver, if d.sky == Sky::Rain { -1 } else { 0 })));
+            small_face(f, name, t, Some((shiver, if d.sky == Sky::Rain { -1 } else { 0 })), dress);
             f.text(b"Outside", PX, 5, 1);
             let minus = d.temp.first() == Some(&b'-');
             let n = if minus { &d.temp[1..] } else { d.temp };
@@ -182,7 +178,7 @@ pub fn screen(f: &mut Frame, scene: Scene, t: i64, d: &Info) {
             f.text(d.sky.name(), PX, 54, 1);
         }
         Scene::Focus => {
-            small_face(f, Scene::Focused, t, None);
+            small_face(f, Scene::Focused, t, None, dress);
             f.text(b"Focus", PX, 5, 1);
             f.text(d.round, PX + PW - text_width(d.round), 5, 1);
             big_time(f, d.left, true);
@@ -191,7 +187,7 @@ pub fn screen(f: &mut Frame, scene: Scene, t: i64, d: &Info) {
             f.round(PX + 2, 56, round((PW - 4) as f64 * d.done as f64 / 100.0).max(3), 3, 1, true);
         }
         _ => {
-            small_face(f, Scene::Happy, t, None);
+            small_face(f, Scene::Happy, t, None, dress);
             f.text(b"Hey!", PX, 5, 1);
             bubble(f);
             let lines = wrap(d.note);

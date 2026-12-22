@@ -533,6 +533,10 @@ mod tests {
         let s = w.set(json!({"clock": {"show": "always"}})).see();
         assert_eq!((&*s.scene, s.playing, s.talk.every), ("keyboard", true, 0));
         w.seen = Seen::default();
+        w.seen.music = Some(crate::sound::Music { name: "Spotify".into(), dress: "kanye", ..Default::default() });
+        w.e.hold(Some("clock"), Found::default());
+        let s = w.see();
+        assert_eq!((&*s.scene, s.dress), ("clock", "kanye"), "the small face wears it too");
         for scene in ["music", "controller", "keyboard"] { w.e.hold(Some(scene), Found::default()); assert_eq!(w.see().scene, scene) }
     }
 

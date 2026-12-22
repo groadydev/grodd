@@ -33,6 +33,6 @@ picture('JOHNNY', draw(f => A.SMALL.cyberpunk(f, 0, 1, null, null))); picture('J
 // What it wears for some music. Pictures with nothing in them are left out.
 const hex = f => { const r = []; for (let y = 0; y < C.H; y++) { let v = 0n; for (let x = 0; x < C.W; x++) if (f.px[y * C.W + x]) v |= 1n << BigInt(x); r.push(v); } return r.some(Boolean) ? `&[${r.map(v => '0x' + v.toString(16)).join(', ')}]` : '&[]'; };
 out.push(`pub static DRESSES: [crate::Dress; ${Object.keys(A.LOOK).length}] = [`);
-for (const [name, l] of Object.entries(A.LOOK)) out.push(`    crate::Dress { name: ${str(name)}, eyes: ${!!l.eyes}, bare: ${!!l.bare}, cap: ${!!l.cap}, calm: ${!!l.calm}, lit: ${hex(l.lit)}, glass: ${hex(l.glass)}, still: ${hex(l.still)} },`);
+for (const [name, l] of Object.entries(A.LOOK)) out.push(`    crate::Dress { name: ${str(name)}, eyes: ${!!l.eyes}, bare: ${!!l.bare}, cap: ${!!l.cap}, calm: ${!!l.calm}, lit: ${hex(l.lit)}, glass: ${hex(l.glass)}, still: ${hex(l.still)}, mini: ${hex(l.mini)}, mini_glass: ${hex(l.miniGlass)} },`);
 out.push('];');
 fs.writeFileSync(path.join(__dirname, '../firmware/scene/src/art.rs'), out.join('\n') + '\n');

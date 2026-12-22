@@ -552,9 +552,98 @@
       for (const x of [49, 74]) f.rect(x, 34, 5, 4);
     } }
   };
+  // The same looks for the small face next to the clock and the notes.
+  const MINI_GOATEE = hair(['...####', '.######', '.##....', 'xx..#..', 'xx..##.', 'xx...##', 'xxx....', '.xxxxxx', '..xxx##', '...x###']);
+  const MINI_THIN = hair(['...###.', '.###...', '.x.....', '.x..#..', '.x..##.', '.x...##', '.xx....', '..xx...', '...xx##', '....x##']);
+  const eachMini = (f, y0, y1, fn, c = 1) => { for (let y = y0; y < y1; y++) for (let x = 0; x < 42; x++) if (fn(Math.abs(x + 0.5 - 21), y, x)) f.set(x, y, c); };
+  function miniGlasses(f, g, frame, lens, inside) {
+    eachMini(f, 28, 41, (u, y, x) => frame(u, y - 28) && (!lens(u, y - 28) || inside(x, y - 28)));
+    eachMini(g, 28, 41, (u, y) => frame(u, y - 28) && lens(u, y - 28));
+  }
+  const miniStreak = (x, j) => { const v = x - (x < 21 ? 7 : 24) + j; return v > 7 && v < 10; };
+  const miniSquare = (f, g) => miniGlasses(f, g,
+    (u, j) => (u < 20 && j > 1 && j < 4) || Math.abs((u - 10) / 8.6) ** 3 + Math.abs((j - 5) / 5.8) ** 3 < 1,
+    (u, j) => Math.abs((u - 10) / 6.6) ** 3 + Math.abs((j - 5.4) / 3.9) ** 3 < 1, (x, j) => tone(x, j, (j - 5) / 6));
+  const miniShield = (f, g) => miniGlasses(f, g,
+    (u, j) => u < 20 && j < (u < 2 ? 3 : Math.max(u > 15 ? 3 : 0, 12 * arch(u - 10, 9.5, 2.6))),
+    (u, j) => u > 2 && u < 18 && j > 1 && j < 10.6 * arch(u - 10, 8.2, 2.6), miniStreak);
+  function miniJaw(f, dense, ragged) {
+    eachMini(f, 38, 56, (u, y, x) => {
+      const low = 36 + 19 * arch(u, 19.5, 2.2) - (ragged ? 2.5 * rough(x, 7) : 0), high = u < 8 ? 43 : 43 - (u - 8) * 0.35;
+      return y < low && y >= high && tone(x, y, dense(u, y, x));
+    });
+    eachMini(f, 44, 51, (u, y) => (u / 6) ** 2 + ((y - 47) / 2.7) ** 2 < 1, 0);
+    f.art(MINI_MOUTH.smile, 18, 46);
+  }
+  const miniHead = (u, y, wide = 19) => y >= 18 && y < 56 && u < (y < 34 ? wide * arch(34 - y, 17, 2.3) : wide * (0.2 + 0.8 * arch(y - 34, 22, 2)));
+  const MINI = {
+    kanye: f => f.art(MINI_GOATEE, 14, 43),
+    ye(f, g) {
+      miniGlasses(f, g, (u, j) => u < 20 && j >= 1.4 * (u / 20) ** 2 && j < Math.max(4, 9.5 * arch(u - 9, u < 9 ? 9 : 14, 2)),
+        (u, j) => u > 3 && u < 16 && j >= 1.4 * (u / 20) ** 2 + 1.5 && j < 7.8 * arch(u - 9, u < 9 ? 6.4 : 7.6, 2), miniStreak);
+      MINI.kanye(f);
+    },
+    dropout: f => f.art(MINI_THIN, 14, 43),
+    late(f, g) { miniShield(f, g); MINI.dropout(f); },
+    graduation(f, g) {
+      miniGlasses(f, g, (u, j) => (u < 20 && j > 1 && j < 4) || j < 12 * arch(u - 10, 8.6, 4),
+        (u, j) => u > 2.5 && u < 17.5 && j > 0 && j < 11 * arch(u - 10, 7.4, 4), (x, j) => j % 2 === 0);
+      MINI.kanye(f);
+    },
+    heartbreak(f, g) { miniJaw(f, u => 1.15 - u / 18); miniSquare(f, g); },
+    fantasy(f, g) {
+      miniSquare(f, g); MINI.kanye(f);
+      const top = u => 55 + Math.max(0, u - 6) * 0.22;
+      eachMini(f, 54, 64, (u, y, x) => u > 6 && u < 20.6 && y >= top(u) && (y < top(u) + 1 || tone(x, y, 0.2) || Math.abs(u - 11 + (y - 56) * 0.7) < 0.6));
+      eachMini(f, 55, 64, (u, y) => u < 7 - (y - 55) * 0.6 && u > (y < 57 ? 2 : 1));
+    },
+    yeezus(f, g) {
+      eachMini(f, 18, 56, (u, y, x) => {
+        if (!miniHead(u, y)) return false;
+        if (!miniHead(u + 1.2, y) || !miniHead(u, y - 1)) return true;
+        const dx = x + 0.5 - 21, dy = y - 41, r = Math.hypot(dx, dy), ring = Math.floor(r / 3.8);
+        if (r > 15) return rough(x, y >> 1) > 0.45;
+        const n = Math.max(1, ring * 5), a = (Math.atan2(dy, dx) / 6.2832 + 1) * n + ring * 0.5;
+        return r < 1.8 || (r % 3.8 > 1.4 && ring > 0 && a % 1 > 0.3);
+      });
+      eachMini(g, 18, 56, (u, y) => miniHead(u, y));
+    },
+    pablo(f) {
+      miniJaw(f, (u, y, x) => (u < 11 ? 1.1 : 2.1 - u / 11) - 0.45 * rough(x, y), true);
+      const crown = (u, y) => y >= 5 && y < 23 && u < 17.5 * arch(23 - y, 18.5, 2.8), peak = u => (u / 16) ** 2 * 2;
+      eachMini(f, 5, 23, (u, y, x) => crown(u, y) && (!crown(u + 1.5, y) || !crown(u, y - 1.5) || tone(x, y, 0.2) || Math.abs(u - 7 * arch(23 - y, 18.5, 2)) < 0.6));
+      f.rect(19, 4, 4, 1);
+      eachMini(f, 17, 27, (u, y) => u < 17 && y >= 19 + peak(u), 0);
+      eachMini(f, 19, 27, (u, y) => u < 16 && y >= 20 + peak(u) && y < 23 + peak(u) * 0.8);
+      f.rect(0, 15, 42, 1, 0);
+    },
+    donda: f => eachMini(f, 18, 56, (u, y, x) => {
+      if (!miniHead(u, y)) return false;
+      if (!miniHead(u + 1.2, y) || !miniHead(u, y - 1.2)) return true;
+      const dip = (a, b, rx, ry) => Math.max(0, 1 - ((u - a) / rx) ** 2 - ((y - b) / ry) ** 2);
+      return tone(x, y, 0.55 - (x - 20.5) / 80 - ((y - 34) / 50) ** 2 - 0.55 * dip(8.5, 34, 6, 4) + 0.4 * dip(0, 39, 2.5, 7) - 0.4 * dip(0, 47.5, 6, 1.8));
+    }),
+    vultures(f) {
+      const holes = [[7.5, 34, 4.8, 3.4], [2.5, 25, 0.8, 0.8], [7.5, 26, 0.8, 0.8], [1.5, 40, 0.8, 1.2], [11.5, 42, 0.8, 0.8], [2.5, 45, 0.8, 0.8], [2.5, 48, 0.8, 0.8], [2.5, 51, 0.8, 0.8], [6.5, 44, 0.8, 0.8], [6.5, 47, 0.8, 0.8], [6.5, 50, 0.8, 0.8]];
+      eachMini(f, 18, 56, (u, y) => miniHead(u, y, 17) && !holes.some(([a, b, rx, ry]) => ((u - a) / rx) ** 2 + ((y - b) / ry) ** 2 < 1));
+      for (const x of [12, 27]) f.rect(x, 33, 3, 3);
+    }
+  };
   for (const k in LOOK) {
-    const l = LOOK[k]; l.lit = new Frame(); l.glass = new Frame(); l.still = new Frame();
-    l.draw(l.lit, l.glass, l.still);
+    const l = LOOK[k]; for (const p of ['lit', 'glass', 'still', 'mini', 'miniGlass']) l[p] = new Frame();
+    l.draw(l.lit, l.glass, l.still); MINI[k](l.mini, l.miniGlass);
+  }
+  // The small face, in the look that goes with the music.
+  function miniFace(f, name, t, d, opt = {}) {
+    const look = LOOK[d.look];
+    if (!look) return face(f, name, t, { ...opt, mini: true });
+    if (look.eyes) face(f, name, t, { ...opt, mini: true, mouth: false, outfit: !!look.bare });
+    else if (!look.bare) sprout(f, 'calm', 21, 0);
+    const sweep = (t % 3400) / 3400 * 150 - 3;
+    for (let y = 0; y < H; y++) for (let x = 0; x < 42; x++) {
+      const i = y * W + x, s = x + y - sweep;
+      if (look.mini.px[i] || (look.miniGlass.px[i] && s > 0 && s < 5)) f.set(x, y);
+    }
   }
   // Draws a look n lower, with the same glint as on the aviators.
   function dress(f, look, n, t) {
@@ -671,14 +760,14 @@
 
   const SCREENS = {
     clock(f, t, d) {
-      face(f, 'calm', t, { mini: true });
+      miniFace(f, 'calm', t, d);
       label(f, d.date);
       bigTime(f, d.time, PX, 20, t % 1000 < 600);
       if (d.temp) f.text(`${d.temp}° ${SKY_NAME[d.sky]}`, PX, 54);
     },
     weather(f, t, d) {
       const cold = d.sky === 'snow' && t % 1800 < 500 ? Math.floor(t / 60) % 2 : 0;   // shiver
-      face(f, SKY_MOOD[d.sky], t, { mini: true, look: { x: cold, y: d.sky === 'rain' ? -1 : 0 } });
+      miniFace(f, SKY_MOOD[d.sky], t, d, { look: { x: cold, y: d.sky === 'rain' ? -1 : 0 } });
       label(f, 'Outside');
       const n = d.temp.replace('-', '');
       if (n.length < 3) sky(f, d.sky, PX, 20, t);          // three digits need the room                    // right edge matches the clock
@@ -689,7 +778,7 @@
       f.text(SKY_NAME[d.sky], PX, 54);
     },
     focus(f, t, d) {
-      face(f, 'focused', t, { mini: true });
+      miniFace(f, 'focused', t, d);
       label(f, 'Focus');
       f.text(d.round, PX + PW - textWidth(d.round), 5);
       bigTime(f, d.left, PX, 20, true);
@@ -697,7 +786,7 @@
       f.round(PX + 2, 56, Math.max(3, Math.round((PW - 4) * d.done)), 3, 1);
     },
     message(f, t, d) {
-      face(f, 'happy', t, { mini: true });
+      miniFace(f, 'happy', t, d);
       label(f, 'Hey!');
       bubble(f);
       const note = d.note.slice(0, 3), y0 = 38 - (note.length * 10 - 3) / 2;

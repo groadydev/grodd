@@ -15,6 +15,7 @@ C.PROFILES.forEach((who, profile) => {
   cases.push([`gta ${who} new mission`, 'gta', t => ({ data: { profile, mission: 'Mission name', missionAge: t } })]);
 });
 for (const period of [375, 500, 857]) for (const look of ['', ...Object.keys(C.ART.LOOK)]) cases.push([`music ${period} ${look}`, 'music', t => ({ data: { beat: t, period, look } })]);
+for (const look in C.ART.LOOK) for (const s of ['clock', 'weather', 'focus', 'message']) cases.push([`${s} ${look}`, s, { data: { look } }]);
 const TITLES = ['X', 'The Rescue', 'Playing for Time', 'WWWWWWWWWWWWWWWWWWWWWWWW', 'A long mission name that keeps going and going and going and going'];
 for (const name of C.DEATHS) {
   cases.push([`${name} dead`, name, t => ({ data: { dead: true, deadAge: t } })]);

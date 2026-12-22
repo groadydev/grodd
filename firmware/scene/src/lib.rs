@@ -376,6 +376,25 @@ pub struct Dress {
     /// Its own eyes show, there is no sprout or headband, it wears a cap, it nods less.
     eyes: bool, bare: bool, cap: bool, calm: bool,
     lit: &'static [u128], glass: &'static [u128], still: &'static [u128],
+    /// The same for the small face, which does not nod.
+    mini: &'static [u128], mini_glass: &'static [u128],
+}
+
+fn shine(f: &mut Frame, glass: &[u128], n: i32, t: i64) {
+    for (glass, j) in glass.iter().zip(0..H - n) { f.rows[(j + n) as usize] |= glass & glint(t, -3.0, j) }
+}
+
+/// The small face, in the look that goes with the music.
+fn small_face(f: &mut Frame, name: Scene, t: i64, look: Option<(i32, i32)>, dress: Option<&Dress>) {
+    let pose = Pose { look, ..MINI };
+    let Some(l) = dress else { return face(f, name, t, mood(name), pose) };
+    if l.eyes {
+        face(f, name, t, mood(name), Pose { mouth: false, outfit: l.bare, ..pose });
+    } else if !l.bare {
+        sprout(f, SPROUT_CALM, 21, 0);
+    }
+    f.picture(l.mini, 0);
+    shine(f, l.mini_glass, 0, t);
 }
 
 impl Dress {
@@ -386,7 +405,7 @@ impl Dress {
     fn draw(&self, f: &mut Frame, n: i32, t: i64) {
         f.picture(self.still, 0);
         f.picture(self.lit, n);
-        for (glass, j) in self.glass.iter().zip(0..H - n) { f.rows[(j + n) as usize] |= glass & glint(t, -3.0, j) }
+        shine(f, self.glass, n, t);
         if self.cap { f.rows[15] = 0 } // the two colours of the panel meet here
     }
 }
@@ -780,7 +799,7 @@ fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
         Scene::Music => music(f, t, lids(open, t), d),
         Scene::Controller => controller(f, t, lids(open, t)),
         Scene::Keyboard => keyboard(f, t, lids(open, t)),
-        Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message => screens::screen(f, scene, t, &d.info),
+        Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message => screens::screen(f, scene, t, &d.info, d.dress),
         _ => face(f, scene, t, mood(scene), Pose { open, no_blink: open < 1.0, ..FULL }),
     }
 }
