@@ -166,3 +166,7 @@ elf2uf2-rs target/thumbv6m-none-eabi/release/desktop-companion ../desktop-compan
 ```
 
 Then build the app again, since the firmware is inside it.
+
+## License
+
+[MIT](LICENSE)

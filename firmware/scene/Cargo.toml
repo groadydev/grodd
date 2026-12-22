@@ -2,6 +2,7 @@
 name = "scene"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 publish = false
 description = "The companion's drawing code, shared by the Pico and the tests on the PC"
 
