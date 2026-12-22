@@ -550,6 +550,11 @@
       each(f, 21, 59, (u, y) => head(u, y, 27) && !holes.some(([a, b, rx, ry]) => ((u - a) / rx) ** 2 + ((y + 0.5 - b) / ry) ** 2 < 1));
       each(f, 34, 38, u => u > 26 && u < 40);
       for (const x of [49, 74]) f.rect(x, 34, 5, 4);
+    } },
+    drake:  { eyes: 1, lids: 1, calm: 1, draw(f, g, s) {
+      jaw(f, (u, y, x) => (u < 30 ? 1.1 : 1.1 - (u - 30) / 9) - (rough(x, y) > 0.93 ? 0.6 : 0));
+      each(f, 23, 28, (u, y) => u > 8 && u < 29 && y >= 24.5 - (u - 8) * 0.06 + Math.max(0, u - 22) * 0.25 && y < 27.3 - (u - 8) * 0.06);
+      each(s, 50, 64, (u, y) => u > 13 && u < 38 && Math.abs(y - 65.5 + (u / 38) ** 2 * 13) < 1.1 && Math.floor(u) % 3 > 0);
     } }
   };
   // The same looks for the small face next to the clock and the notes.
@@ -627,6 +632,12 @@
       const holes = [[7.5, 34, 4.8, 3.4], [2.5, 25, 0.8, 0.8], [7.5, 26, 0.8, 0.8], [1.5, 40, 0.8, 1.2], [11.5, 42, 0.8, 0.8], [2.5, 45, 0.8, 0.8], [2.5, 48, 0.8, 0.8], [2.5, 51, 0.8, 0.8], [6.5, 44, 0.8, 0.8], [6.5, 47, 0.8, 0.8], [6.5, 50, 0.8, 0.8]];
       eachMini(f, 18, 56, (u, y) => miniHead(u, y, 17) && !holes.some(([a, b, rx, ry]) => ((u - a) / rx) ** 2 + ((y - b) / ry) ** 2 < 1));
       for (const x of [12, 27]) f.rect(x, 33, 3, 3);
+    },
+    drake(f) {
+      miniJaw(f, (u, y, x) => (u < 16 ? 1.1 : 1.1 - (u - 16) / 6) - (rough(x, y) > 0.93 ? 0.6 : 0));
+      eachMini(f, 17, 31, (u, y, x) => u < 18.5 * arch(31 - y, 14.5, 2.6) && (y < 23 || (u > 16 && tone(x, y, 1 - (y - 23) / 8))) && (y === 22 || tone(x, y, 0.8)));
+      eachMini(f, 24, 27, (u, y) => u > 3 && u < 16 && y >= (u > 13 ? 25 : 24) && y < 26);
+      eachMini(f, 50, 64, (u, y) => u > 6 && u < 20 && Math.abs(y - 65 + (u / 20) ** 2 * 11) < 0.9 && Math.floor(u) % 3 > 0);
     }
   };
   for (const k in LOOK) {
@@ -672,7 +683,7 @@
         f.rect(x, Math.round(top), 1, Math.abs(x + 0.5 - 64) > 40 ? 5 : 3);
       }
       if (!look?.bare) sprout(f, n > 2 ? 'perky' : 'calm', 64, 0, n > 2 ? 2 : 1);
-      if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 20, look: { x: 0, y: 0 }, mouth: !look, wear: { w: 24, h: 22, cheek: 0.55, blush: false, mouth: 'smile' } });
+      if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 20, look: { x: 0, y: 0 }, mouth: !look, wear: { w: 24, h: 22, cheek: look?.lids ? 0 : 0.55, top: look?.lids ? 0.3 : 0, blush: false, mouth: 'smile' } });
       if (look) dress(f, look, n, t);
       for (const x of [13, 104]) { f.round(x, 27 + n, 11, 23, 4); f.rect(x === 13 ? 21 : 106, 30 + n, 1, 17, 0); }
       for (const [i, x, o] of [[0, 8, 0], [1, 112, 0.5]]) {  // notes drift up in the corners

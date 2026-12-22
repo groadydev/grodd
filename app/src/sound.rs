@@ -156,9 +156,19 @@ struct Now { key: String, title: String, dress: &'static str, /** When it would 
 /// What to wear for this music. The names are those in design/companion.js.
 fn dress(artist: &str, title: &str, album: &str) -> &'static str {
     let (artist, title, album) = (artist.to_lowercase(), title.to_lowercase(), album.to_lowercase());
-    let ye = artist.split([',', '&', ';', '/', '(', ')']).flat_map(|a| a.split(" feat. ")).any(|a| a.trim() == "ye");
+    // The names in "One, Two & Three (feat. Four)".
+    let names = |text: &str| {
+        let mut text = text.to_string();
+        for between in [" feat. ", "(feat. ", " ft. ", "(ft. ", " featuring ", "(with ", " x ", "[", ";", "/", "&", "(", ")", "]"] { text = text.replace(between, ",") }
+        text.split(',').map(|n| n.trim().to_string()).collect::<Vec<_>>()
+    };
+    let ye = names(&artist).iter().any(|n| n == "ye");
     let his = ye || ["kanye", "¥$", "kids see ghosts", "the throne"].iter().any(|n| artist.contains(n));
-    if !his { return if title.contains("kanye west") { "kanye" } else { "" } }
+    if !his {
+        // On a song together, Kanye always comes first.
+        let drake = names(&artist).iter().any(|n| n == "drake") || names(&title).iter().skip(1).any(|n| n == "drake");
+        return if title.contains("kanye west") { "kanye" } else if drake { "drake" } else { "" };
+    }
     const ALBUMS: [(&str, &str); 12] = [
         ("college dropout", "dropout"), ("late registration", "late"), ("graduation", "graduation"), ("808s", "heartbreak"),
         ("dark twisted fantasy", "fantasy"), ("watch the throne", "kanye"), ("yeezus", "yeezus"), ("life of pablo", "pablo"),
@@ -281,6 +291,11 @@ fn what_to_wear() {
         ("My Beautiful Dark Twisted Fantasy", "fantasy"), ("Watch the Throne (Deluxe)", "kanye"), ("Yeezus", "yeezus"), ("The Life of Pablo", "pablo"), ("ye", "kanye"),
         ("KIDS SEE GHOSTS", "kanye"), ("Donda (Deluxe)", "donda"), ("VULTURES 1", "vultures"), ("VULTURES 2", "vultures"), ("BULLY", "ye")] {
         assert_eq!((dress("Kanye West", "x", album), dress("Ye", "x", album)), (look, look), "{album}");
+    }
+    for (artist, title, look) in [("Drake", "x", "drake"), ("Drake & 21 Savage", "x", "drake"), ("PARTYNEXTDOOR, Drake", "x", "drake"), ("Future feat. Drake", "x", "drake"),
+        ("Drake, Kanye West, Lil Wayne, Eminem", "x", "kanye"), ("Drake", "Song (feat. Kanye West)", "kanye"), ("Drake & Ye", "x", "ye"), ("Kanye West, Drake", "x", "kanye"), ("Someone", "Song (feat. Drake)", "drake"), ("Someone", "Song (with Drake & Another)", "drake"),
+        ("Nick Drake", "Pink Moon", ""), ("Drake Bell", "x", ""), ("Someone", "Drake", ""), ("Yeat, Drake", "x", "drake")] {
+        assert_eq!(dress(artist, title, ""), look, "{artist}: {title}");
     }
     assert_eq!((dress("Vitamin C", "Graduation", "Graduation"), dress("Kanye West", "x", "Jesus Is King")), ("", "kanye"));
 }

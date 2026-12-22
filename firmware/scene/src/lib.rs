@@ -373,8 +373,9 @@ fn glint(t: i64, start: f64, j: i32) -> u128 {
 /// may show, and what stands still.
 pub struct Dress {
     pub name: &'static str,
-    /// Its own eyes show, there is no sprout or headband, it wears a cap, it nods less.
-    eyes: bool, bare: bool, cap: bool, calm: bool,
+    /// Its own eyes show, there is no sprout or headband, it wears a cap, it nods less,
+    /// and its eyelids hang a little.
+    eyes: bool, bare: bool, cap: bool, calm: bool, lids: bool,
     lit: &'static [u128], glass: &'static [u128], still: &'static [u128],
     /// The same for the small face, which does not nod.
     mini: &'static [u128], mini_glass: &'static [u128],
@@ -513,7 +514,8 @@ fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
     let down = n > 2;
     if !is(|l| l.bare) { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, 64, 0, 1 + down as i32) }
     if d.dress.is_none_or(|l| l.eyes) {
-        let wear = Mood { h: 22, cheek: 0.55, blush: false, ..BASE };
+        let lids = d.dress.is_some_and(|l| l.lids);
+        let wear = Mood { h: 22, cheek: if lids { 0.0 } else { 0.55 }, top: if lids { 0.3 } else { 0.0 }, blush: false, ..BASE };
         face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 20, look: Some((0, 0)), mouth: d.dress.is_none(), ..FULL });
     }
     if let Some(dress) = d.dress { dress.draw(f, n, t) }
