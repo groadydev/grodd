@@ -110,6 +110,7 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("theme.color", json!("blue"), Color),
         ("theme.tint", json!(false), Switch),
         ("theme.match", json!(false), Switch),
+        ("name", json!("Grodd"), Text(16)),
         ("follow", json!(true), Switch),
         ("mood", json!("calm"), Mood),
         ("sleep_minutes", json!(5), Number(0, 240)),

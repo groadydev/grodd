@@ -257,6 +257,12 @@ fn main() {
     let a = app.clone();
     thread::spawn(move || {
         let mut seen = 0;
+        // Says hello, unless you are in the middle of a game.
+        a.think();
+        if !a.state.lock().unwrap().playing {
+            let (s, now) = (a.settings(), a.now());
+            a.engine.lock().unwrap().say(&s, &engine::hello(&s), now);
+        }
         loop {
             a.think();
             seen = a.asked.wait(seen, Duration::from_millis(400));

@@ -46,7 +46,7 @@ addEventListener('focus', () => document.body.classList.remove('idle'));
 let S = null, login = false, mods = [], live = null, away = false;
 let updates = [];                                          // each control on the page keeps itself current
 const fresh = () => $('menu').querySelector('[data-id=general]')?.classList.toggle('fresh', !!live?.update?.new);
-const refresh = () => { updates.forEach(u => u()); fresh(); };
+const refresh = () => { updates.forEach(u => u()); fresh(); $('cardname').textContent = me(); $('card').setAttribute('aria-label', me()); };
 let waiting = null, sendTimer;
 function merge(into, from) {
   for (const [k, v] of Object.entries(from)) into[k] = v && typeof v === 'object' && !Array.isArray(v) && !v.lat ? merge(into[k] && typeof into[k] === 'object' ? into[k] : {}, v) : v;
@@ -185,7 +185,7 @@ function loop(t) {
   for (const c of document.querySelectorAll('canvas.live, #card canvas')) if (c.offsetParent) paint(c, f, look);
   if (hovered.canvas?.isConnected) paint(hovered.canvas, C.render(hovered.scene, t - hovered.since + 1500, { data: { beat: t - hovered.since, period: 560 } }));
 }
-const EXAMPLE = { sky: 'sun', temp: '21', done: 0.4, note: ['Hello!'], date: 'Tue 22 Dec' };
+const EXAMPLE = { sky: 'sun', temp: '21', done: 0.4, get note() { return [`Hi, I'm ${me()}!`]; }, date: 'Tue 22 Dec' };
 function tiles(scenes) {
   return h('div', { class: 'tiles' }, scenes.map(s => {
     const c = h('canvas', { width: 256, height: 128 }), rest = () => paint(c, C.render(s, s === 'sad' ? 1000 : 2300, { data: EXAMPLE }));
@@ -215,8 +215,9 @@ function notes(text) {
   return (fresh.length ? fresh : parts).join('\n').split('\n').map(l => l.trim()).filter(Boolean).map(l =>
     /^#+ /.test(l) ? h('b', {}, plain(l.replace(/^#+ (New: *)?/i, '')).replace(/^./, c => c.toUpperCase())) : /^[-*] /.test(l) ? h('li', {}, plain(l.slice(2))) : h('p', {}, plain(l)));
 }
+const me = () => S?.name.trim() || 'Companion';
 const PAGES = {
-  companion: { name: 'Companion', page: () => {
+  companion: { get name() { return me(); }, page: () => {
     const title = h('b'), back = h('button', { type: 'button', class: 'link', onclick: () => hold(null) }, 'Back to automatic'), why = h('small');
     updates.push(() => {
       title.textContent = away ? 'Something went wrong' : live ? live.reason : 'Starting';
@@ -240,6 +241,7 @@ const PAGES = {
         h('p', { class: 'foot' }, 'Click one to keep it on the screen, and again to let go. Click the picture above, or press the button on the Pico, to step through the character, clock, weather and focus timer.')),
       group(null, [h('form', { class: 'row', onsubmit: e => { e.preventDefault(); if (say.value.trim()) { attempt('say', { text: say.value }); say.value = ''; setTimeout(poll, 60); } } }, say, h('button', { class: 'btn main' }, 'Send'))]),
       group('Behaviour', [
+        row('Name', field(() => S.name, async v => { await set('name', v.trim() || 'Grodd'); redraw(); attempt('say', { text: `Hi, I'm ${me()}!` }); setTimeout(poll, 60); }, { maxLength: 16 }), { sub: 'It says hello with its new name' }),
         toggle('Follow what I do', 'follow', { sub: 'React to games, music, programs and breaks' }),
         popup('When nothing is open', 'mood', [['mix', 'A mix of moods'], ...MOODS.map(m => [m, label(m)])]),
         popup('Fall asleep after', 'sleep_minutes', minutes([1, 2, 5, 10, 15, 30, 60, 0], 'Never'), { sub: 'Without keyboard or mouse, outside games', when: () => S.follow })])];
@@ -311,7 +313,7 @@ const PAGES = {
         return h('div', { class: 'row' }, h('div', { class: 'name' }, p.name, h('span', { class: 'sub' }, p.exe)), h('span', { class: 'select' }, pick), h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${p.name}`, onclick: () => change(i, null) }, '×'));
       }), h('div', { class: 'row' }, h('div', { class: 'name' }, S.programs.length ? '' : 'No programs yet'), button('Add a program', addProgram)));
     });
-    return [h('section', {}, list, h('p', { class: 'foot' }, 'The companion takes on this mood while the program is in front. An outfit stays on as long as the program is open.'))];
+    return [h('section', {}, list, h('p', { class: 'foot' }, `${me()} takes on this mood while the program is in front. An outfit stays on as long as the program is open.`))];
   } },
   music: { name: 'Music', color: '#fc3c44', icon: '<path d="M6 11.500V3.500l7-1.300v8M6 5.800l7-1.300"/><circle cx="4.300" cy="11.700" r="1.700"/><circle cx="11.300" cy="10.300" r="1.700"/>', page: () => {
     const speed = async faster => { await attempt('speed', { faster }); setTimeout(poll, 150); };
@@ -326,7 +328,7 @@ const PAGES = {
     const mine = h('section', {}, h('h2', {}, 'Your music apps'), list, h('p', { class: 'foot' }, 'Spotify, Apple Music, iTunes, TIDAL, Deezer, YouTube Music, Amazon Music, Qobuz, foobar2000, MusicBee, AIMP, Winamp, Plexamp, Cider and Sonora already work. A browser works too, but then it nods to every sound the browser makes.'));
     updates.push(() => { mine.hidden = !on(); });
     return [
-      group(null, [toggle('Nod along to music', 'music.on', { sub: () => S.follow ? 'Games, notes and the focus timer go first' : 'Turn on Follow what I do on the Companion page first' }),
+      group(null, [toggle('Nod along to music', 'music.on', { sub: () => S.follow ? 'Games, notes and the focus timer go first' : `Turn on Follow what I do on the ${me()} page first` }),
         row('Playing now', h('span', { class: 'sub' }), { when: on, sub: () => live?.playing ? 'Not listening during games' : !m() ? 'Nothing yet' : [m().title && m().title + ', ', m().name] }),
         row('Nodding', [['Half speed', false], ['Double speed', true]].map(([t, f]) => Object.assign(button(t, () => speed(f)), { ariaLabel: t })), { when: () => on() && m() && !live.playing,
           sub: () => m()?.period ? `${Math.round(60000 / m().period)} times a minute${m().heard ? '' : ', from memory'}` : 'Finding the beat' })],
@@ -372,15 +374,15 @@ const PAGES = {
     });
     return [h('div', { class: 'hero' }, ring, h('div', { class: 'end' }, main, skip, stop)),
       group(null, [popup('Focus for', 'focus.work', minutes([10, 15, 20, 25, 30, 45, 50, 60, 90])), popup('Break for', 'focus.rest', minutes([3, 5, 10, 15, 20, 30])),
-        popup('Rounds', 'focus.rounds', [1, 2, 3, 4, 5, 6, 8].map(n => [n, String(n)]))], 'The companion shows the time left and tells you when to rest. New lengths count from the next round.')];
+        popup('Rounds', 'focus.rounds', [1, 2, 3, 4, 5, 6, 8].map(n => [n, String(n)]))], `${me()} shows the time left and tells you when to rest. New lengths count from the next round.`)];
   } },
   notes: { name: 'Notes & Reminders', color: '#30b0c7', icon: '<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5L4.5 14v-2.500H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1zM5 6.300h6M5 8.700h4"/>', page: () => [
-    group(null, [popup('Keep notes on the screen for', 'notes.seconds', seconds([5, 8, 12, 20, 30, 60, 120]))], 'Send notes from the Companion page.'),
+    group(null, [popup('Keep notes on the screen for', 'notes.seconds', seconds([5, 8, 12, 20, 30, 60, 120]))], `Send notes from the ${me()} page.`),
     group('Reminder', [toggle('Remind me to take a break', 'notes.remind', { sub: 'Counts while you are at the PC' }),
       popup('Every', 'notes.minutes', minutes([15, 20, 30, 45, 60, 90, 120, 180]), { when: () => S.notes.remind }),
       row('Message', field(() => S.notes.text, v => set('notes.text', v), { maxLength: 48 }), { when: () => S.notes.remind }),
       toggle('Also during games', 'notes.in_games', { sub: 'Otherwise it waits until you are done playing', when: () => S.notes.remind }),
-      row('Try it', button('Show now', () => attempt('say', { text: S.notes.text }).then(() => toast('Shown on the companion'))), { when: () => S.notes.remind })])] },
+      row('Try it', button('Show now', () => attempt('say', { text: S.notes.text }).then(() => toast('Shown on the screen'))), { when: () => S.notes.remind })])] },
   screen: { name: 'Screen', color: '#8e8e93', icon: '<circle cx="8" cy="8" r="2.800"/><path d="M8 1.800v1.200M8 13v1.200M1.800 8H3M13 8h1.200M3.600 3.600l.9.9M11.500 11.500l.9.9M12.400 3.600l-.9.9M4.500 11.500l-.9.9"/>', page: () => [
     h('div', { class: 'hero', style: 'padding:20px' }, h('div', { class: 'device', style: 'width:min(100%,300px)' }, h('div', { class: 'glass' }, h('canvas', { class: 'live', width: 512, height: 256 })))),
     group(null, [slider('Brightness', 'screen.brightness', 1, 100, v => v + '%'),
@@ -434,7 +436,7 @@ const PAGES = {
     updates.push(() => { const t = u().new ? u().notes || '' : ''; if (t === told) return; told = t; news.hidden = !t; news.replaceChildren(...notes(t)); });
     return [group('Updates', [row('Desktop Companion', act, { sub: () => said[u().step] || u().error || (u().new ? `Version ${u().new} is ready. You have ${u().version}` : `Version ${u().version || ''}${u().asked ? ', up to date' : ''}`) }), news]),
       group(null, [row('Start with Windows', sw, { sub: 'In the background, without this window' })],
-      'Closing this window does not stop the companion. You find it next to the clock on the taskbar.'),
+      `Closing this window does not stop ${me()}. You find the app next to the clock on the taskbar.`),
       group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. The sound of your music app is only used to find the beat, and songs are remembered on this PC only. Only the weather and checking for updates need the internet.' })]),
       group(null, [row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); toast('Everything is back to the start'); } }), 'warn')),
         row('Quit Desktop Companion', button('Quit', () => ask('Quit Desktop Companion?', 'The Pico calms down and falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];

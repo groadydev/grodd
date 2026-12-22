@@ -1,6 +1,8 @@
 # Desktop Companion
 
-A small desk companion for the Raspberry Pi Pico W and a 128x64 display.
+Meet **Grodd**, a small desk companion for the Raspberry Pi Pico W and a 128x64 display.
+Grodd is Swedish for sprout, after the one on its head. You can give yours another name
+in the app.
 
 **Status:** the design, the firmware and the Windows app are written. The firmware
 passes its tests on a PC, but has not run on a real Pico W yet.

@@ -7,6 +7,11 @@ use serde::Serialize;
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MIX: [&str; 8] = ["calm", "happy", "curious", "calm", "love", "happy", "calm", "surprised"];
+/// How it introduces itself.
+pub fn hello(s: &Settings) -> String {
+    match s.text("name").trim() { "" => "Hello!".into(), name => format!("Hi, I'm {name}!") }
+}
+
 const SCREENS: [&str; 5] = ["clock", "weather", "focus", "message", "boot"];
 const AWAY: f64 = 300.0; // seconds without input that count as a break
 
@@ -151,7 +156,7 @@ impl Engine {
         if self.note.is_some() { (scene, reason) = ("message".into(), "Showing a note".into()) }
 
         let mut info = Self::clock(s, today);
-        info.note = self.note.as_ref().map_or("Hello!".into(), |n| n.0.clone());
+        info.note = self.note.as_ref().map_or_else(|| hello(s), |n| n.0.clone());
         if let Some((celsius, sky)) = weather {
             (info.temp, info.sky) = (degrees(celsius, s.text("weather.unit") == "F"), sky);
         } else if self.pin.is_some() && scene == "weather" {
@@ -374,6 +379,14 @@ mod tests {
     }
 
     #[test]
+    fn has_a_name() {
+        let mut w = World::new("name");
+        assert_eq!(w.see().info.note, "Hi, I'm Grodd!");
+        assert_eq!(w.set(json!({"name": "Björn"})).see().info.note, "Hi, I'm Bjorn!");
+        assert_eq!(w.set(json!({"name": " "})).see().info.note, "Hello!");
+    }
+
+    #[test]
     fn notes_and_reminders() {
         let mut w = World::new("notes");
         w.e.say(&w.s, "Hi", w.now);
@@ -491,7 +504,7 @@ mod tests {
         let mut w = World::new("pico");
         w.play();
         let s = w.set(json!({"talk_seconds": 20, "screen": {"brightness": 100, "flip": true}, "games": {"gta": {"lines": ["Hi"]}}})).see();
-        assert_eq!(pico::lines(&s, w.now, 0x0220), "look\t255\t1\t0\t0\t1\ntalk\t20\tJason\tHi\ninfo\t13:05\tTue 22 Dec\t\tcloud\t00:00\t0\t\tHello!\nbeat\t0\t0\ncompanion\tgta\t3\t1\t2\tA job\n");
+        assert_eq!(pico::lines(&s, w.now, 0x0220), "look\t255\t1\t0\t0\t1\ntalk\t20\tJason\tHi\ninfo\t13:05\tTue 22 Dec\t\tcloud\t00:00\t0\t\tHi, I'm Grodd!\nbeat\t0\t0\ncompanion\tgta\t3\t1\t2\tA job\n");
         assert!(pico::lines(&World::new("quiet").see(), w.now, 0x0220).ends_with("companion\tcalm\t-\t0\t-\t\n") || w.now as i64 % 60 < 10);
     }
 
