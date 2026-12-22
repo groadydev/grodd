@@ -1,13 +1,13 @@
 [package]
-name = "desktop-companion-app"
-version = "1.6.0"
+name = "grodd-app"
+version = "1.6.1"
 edition = "2021"
 license = "MIT"
 publish = false
-description = "Helper app for the desktop companion"
+description = "Helper app for Grodd, a desktop companion"
 
 [[bin]]
-name = "Desktop-Companion"
+name = "Grodd"
 path = "src/main.rs"
 
 [dependencies]

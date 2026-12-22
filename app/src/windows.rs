@@ -201,7 +201,7 @@ pub fn fetch(host: &str, path: &str) -> Option<String> {
 /// that fails, or if it is larger than `most` bytes.
 pub fn download(host: &str, path: &str, most: usize) -> Option<Vec<u8>> {
     unsafe {
-        let open = Web(WinHttpOpen(wide("desktop-companion").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null_mut(), null_mut(), 0));
+        let open = Web(WinHttpOpen(wide("grodd").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null_mut(), null_mut(), 0));
         if open.0.is_null() { return None }
         WinHttpSetTimeouts(open.0, 10_000, 10_000, 10_000, 10_000);
         let site = Web(WinHttpConnect(open.0, wide(host).as_ptr(), 443, 0));
@@ -235,7 +235,7 @@ pub fn browse(url: &str) {
 }
 
 pub fn alert(text: &str) {
-    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Desktop Companion").as_ptr(), MB_ICONERROR); }
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Grodd").as_ptr(), MB_ICONERROR); }
 }
 
 // ------------------------------------------------------------- only one copy

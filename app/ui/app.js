@@ -215,13 +215,13 @@ function notes(text) {
   return (fresh.length ? fresh : parts).join('\n').split('\n').map(l => l.trim()).filter(Boolean).map(l =>
     /^#+ /.test(l) ? h('b', {}, plain(l.replace(/^#+ (New: *)?/i, '')).replace(/^./, c => c.toUpperCase())) : /^[-*] /.test(l) ? h('li', {}, plain(l.slice(2))) : h('p', {}, plain(l)));
 }
-const me = () => S?.name.trim() || 'Companion';
+const me = () => S?.name.trim() || 'Grodd';
 const PAGES = {
   companion: { get name() { return me(); }, page: () => {
     const title = h('b'), back = h('button', { type: 'button', class: 'link', onclick: () => hold(null) }, 'Back to automatic'), why = h('small');
     updates.push(() => {
       title.textContent = away ? 'Something went wrong' : live ? live.reason : 'Starting';
-      why.textContent = away ? 'Quit Desktop Companion and start it again' : live?.look.off ? 'The screen is off right now' : live?.device.connected ? 'Live on your Pico' : 'Preview. No Pico connected yet';
+      why.textContent = away ? 'Quit Grodd and start it again' : live?.look.off ? 'The screen is off right now' : live?.device.connected ? 'Live on your Pico' : 'Preview. No Pico connected yet';
       back.hidden = !live?.pinned || away; why.hidden = !back.hidden;
     });
     const set_ = { moods: MOODS, games: [...OUTFITS, ...PLAYS], screens: ['clock', 'weather', 'focus', 'message', 'music', 'boot'] };
@@ -430,16 +430,16 @@ const PAGES = {
       if (u().new && !u().installed) return window.open('https://github.com/groadydev/desktop-companion/releases/latest');
       attempt(u().new ? 'update' : 'check').then(() => setTimeout(poll, 60));
     });
-    updates.push(() => { act.textContent = u().new ? u().installed ? 'Update' : 'Download' : 'Check for updates'; act.setAttribute('aria-label', act.textContent + ', Desktop Companion'); act.classList.toggle('main', !!u().new); act.disabled = !!u().step || away; });
+    updates.push(() => { act.textContent = u().new ? u().installed ? 'Update' : 'Download' : 'Check for updates'; act.setAttribute('aria-label', act.textContent + ', Grodd'); act.classList.toggle('main', !!u().new); act.disabled = !!u().step || away; });
     const said = { checking: 'Checking', downloading: 'Downloading', installing: 'Installing. The app opens again by itself.' };
     const news = h('div', { class: 'row news' }); let told;
     updates.push(() => { const t = u().new ? u().notes || '' : ''; if (t === told) return; told = t; news.hidden = !t; news.replaceChildren(...notes(t)); });
-    return [group('Updates', [row('Desktop Companion', act, { sub: () => said[u().step] || u().error || (u().new ? `Version ${u().new} is ready. You have ${u().version}` : `Version ${u().version || ''}${u().asked ? ', up to date' : ''}`) }), news]),
+    return [group('Updates', [row('Grodd', act, { sub: () => said[u().step] || u().error || (u().new ? `Version ${u().new} is ready. You have ${u().version}` : `Version ${u().version || ''}${u().asked ? ', up to date' : ''}`) }), news]),
       group(null, [row('Start with Windows', sw, { sub: 'In the background, without this window' })],
       `Closing this window does not stop ${me()}. You find the app next to the clock on the taskbar.`),
       group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. The sound of your music app is only used to find the beat, and songs are remembered on this PC only. Only the weather and checking for updates need the internet.' })]),
       group(null, [row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); toast('Everything is back to the start'); } }), 'warn')),
-        row('Quit Desktop Companion', button('Quit', () => ask('Quit Desktop Companion?', 'The Pico calms down and falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
+        row('Quit Grodd', button('Quit', () => ask('Quit Grodd?', 'The Pico calms down and falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
   } }
 };
 

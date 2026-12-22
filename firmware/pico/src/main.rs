@@ -1,4 +1,4 @@
-//! Desktop companion for the Raspberry Pi Pico W.
+//! Grodd, a desktop companion for the Raspberry Pi Pico W.
 //!
 //! Display: SDA on GP4 (pin 6), SCL on GP5 (pin 7), VCC on 3V3 (pin 36), GND on
 //! pin 38. The PC talks to it over the USB cable, see app/src/pico.rs.
@@ -30,7 +30,7 @@ const FRAME: u64 = 33_000; // microseconds, about 30 pictures a second
 const LINE: usize = 192;
 const INBOX: usize = 1024;
 /// Shown in the helper app. Raise it together with FIRMWARE in app/src/pico.rs.
-const VERSION: u16 = 0x0220;
+const VERSION: u16 = 0x0221;
 
 struct Usb {
     device: UsbDevice<'static, UsbBus>,
@@ -124,8 +124,8 @@ fn main() -> ! {
     let device = UsbDeviceBuilder::new(bus, UsbVidPid(0x16c0, 0x27dd))
         .strings(&[StringDescriptors::default()
             .manufacturer("github.com/groadydev")
-            .product("Desktop Companion")
-            .serial_number("DESKTOPCOMPANION")])
+            .product("Grodd")
+            .serial_number("GRODD")])
         .unwrap()
         .device_release(VERSION)
         .device_class(usbd_serial::USB_CLASS_CDC)

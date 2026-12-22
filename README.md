@@ -1,4 +1,4 @@
-# Desktop Companion
+# Grodd
 
 Meet **Grodd**, a small desk companion for the Raspberry Pi Pico W and a 128x64 display.
 Grodd is Swedish for sprout, after the one on its head. You can give yours another name
@@ -33,7 +33,7 @@ between displays, so go by the names printed on yours.
 | SCL | GP5, pin 7 |
 | SDA | GP4, pin 6 |
 
-1. Download `Desktop Companion Setup.exe` from the
+1. Download `Grodd Setup.exe` from the
    [latest release](https://github.com/groadydev/desktop-companion/releases/latest)
    and run it. You need it for the firmware too: the app puts it on the Pico.
 2. Hold the BOOTSEL button on the Pico W while you plug it into the PC.
@@ -61,8 +61,8 @@ build the app yourself you need Rust and Node:
 node tools/app.js
 ```
 
-That makes `Desktop Companion.exe`, a single file that needs nothing else from
-this folder. For an installer, `Desktop Companion Setup.exe`, install
+That makes `Grodd.exe`, a single file that needs nothing else from
+this folder. For an installer, `Grodd Setup.exe`, install
 [Inno Setup](https://jrsoftware.org/isinfo.php) and run:
 
 ```
@@ -114,7 +114,7 @@ buttons for half and double speed, and to switch the memory off or empty it. It 
 [Open-Meteo.com](https://open-meteo.com), and only once you search for a town. Open-Meteo gets what you search for, the town's
 position and your internet address. It asks GitHub for a
 new version when it starts and when you press Check for updates. Settings are kept in
-`%LOCALAPPDATA%\Desktop Companion`.
+`%LOCALAPPDATA%\Grodd`.
 
 GTA 6 is recognised when it runs through VODKA. The launcher alone does not
 count. GTA V and GTA IV use the same outfit.
@@ -165,7 +165,7 @@ The time, weather and message in the pictures are sample data.
 | `app/src/` | The Windows app, in Rust |
 | `app/ui/` | What its window looks like |
 | `app/installer.iss` | Its installer |
-| `firmware/desktop-companion.uf2` | The finished firmware |
+| `firmware/grodd.uf2` | The finished firmware |
 | `firmware/scene/` | Drawing code, messages and display driver, in Rust |
 | `firmware/pico/` | The program that runs on the Pico W |
 | `mods/` | The game mods. The app installs them |
@@ -187,7 +187,7 @@ cd firmware/scene
 cargo test
 cd ../pico
 cargo build --release
-elf2uf2-rs target/thumbv6m-none-eabi/release/desktop-companion ../desktop-companion.uf2
+elf2uf2-rs target/thumbv6m-none-eabi/release/grodd ../grodd.uf2
 ```
 
 Then build the app again, since the firmware is inside it.

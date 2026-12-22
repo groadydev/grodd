@@ -21,12 +21,14 @@ mod watch;
 use engine::{Engine, State};
 use serde_json::{json, Value};
 use settings::{plain, Settings};
-use std::{env, path::PathBuf, sync::{atomic::{AtomicI32, Ordering}, Arc, Condvar, Mutex}, thread, time::{Duration, Instant}};
+use std::{env, fs, path::PathBuf, sync::{atomic::{AtomicI32, Ordering}, Arc, Condvar, Mutex}, thread, time::{Duration, Instant}};
 use watch::Found;
 use weather::Weather;
 use windows::Key;
 
-const NAME: &str = "Desktop Companion";
+const NAME: &str = "Grodd";
+/// What it was called up to version 1.6.0.
+const OLD_NAME: &str = "Desktop Companion";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// Counts something, and lets threads wait for the next one.
@@ -184,7 +186,7 @@ impl App {
             }
             "programs" => {
                 let mut open = windows::look().open;
-                open.retain(|p| !p.title.is_empty() && !["explorer.exe", "textinputhost.exe", "applicationframehost.exe", "desktop-companion.exe", "desktop companion.exe"].contains(&&*p.exe.to_lowercase()));
+                open.retain(|p| !p.title.is_empty() && !["explorer.exe", "textinputhost.exe", "applicationframehost.exe", "grodd.exe", "desktop companion.exe"].contains(&&*p.exe.to_lowercase()));
                 open.sort_by_key(|p| p.exe.to_lowercase());
                 open.dedup_by_key(|p| p.exe.to_lowercase());
                 return Ok(json!({"programs": open.iter().map(|p| json!({"exe": p.exe, "title": p.title})).collect::<Vec<_>>()}));
@@ -231,6 +233,38 @@ fn set_login(on: bool) -> Result<(), String> {
     if done { Ok(()) } else { Err("Windows did not allow that".into()) }
 }
 
+/// Brings the settings and songs along from the folder with the old name, and clears
+/// away what it made there itself. Anything else in there stays.
+fn move_in(old: &std::path::Path, new: &std::path::Path) {
+    if !old.is_dir() { return }
+    let _ = fs::create_dir_all(new);
+    for file in ["settings.json", "songs.json"] {
+        let (from, to) = (old.join(file), new.join(file));
+        if from.is_file() && !to.exists() && fs::rename(&from, &to).is_err() { let _ = fs::copy(&from, &to); }
+    }
+    if !new.join("settings.json").exists() && old.join("settings.json").exists() { return }
+    let _ = fs::remove_dir_all(old.join("window")); // only what the window keeps for itself
+    let _ = fs::remove_dir_all(old.join("update")); // still in use right after an update, so then the next time
+    let _ = fs::remove_dir(old);
+}
+
+#[cfg(test)]
+#[test]
+fn moves_in() {
+    let place = env::temp_dir().join(format!("grodd-move-{}", std::process::id()));
+    let (old, new) = (place.join("old"), place.join("new"));
+    let put = |f: &str, text: &str| { let f = old.join(f); fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(f, text).unwrap() };
+    move_in(&old, &new);
+    assert!(!new.exists(), "nothing to move");
+    for (f, text) in [("settings.json", "mine"), ("songs.json", "songs"), ("window/a/b", "x"), ("update/Setup.exe", "x")] { put(f, text) }
+    move_in(&old, &new);
+    assert_eq!((fs::read_to_string(new.join("settings.json")).unwrap(), fs::read_to_string(new.join("songs.json")).unwrap(), old.exists()), ("mine".into(), "songs".into(), false));
+    put("settings.json", "older"); put("my notes.txt", "keep");
+    move_in(&old, &new);
+    assert_eq!((fs::read_to_string(new.join("settings.json")).unwrap(), old.join("my notes.txt").exists()), ("mine".into(), true), "never over newer ones, and nothing of yours goes");
+    fs::remove_dir_all(place).unwrap();
+}
+
 /// Asks the running copy to close, and waits until it has.
 fn quit(show: &str, stop: &str) {
     let (stop, there) = windows::Bell::new(stop);
@@ -245,12 +279,16 @@ fn quit(show: &str, stop: &str) {
 fn main() {
     // A copy with its own settings folder, such as a test, is separate from the usual one.
     let own = env::var("COMPANION_DATA").ok();
+    // Still the old name, so that it notices and can close a copy from before it was called Grodd.
     let name = |what: &str| format!("DesktopCompanion{what}{}", own.as_deref().unwrap_or("").replace(['\\', '/', ':'], "_"));
     if env::args().any(|a| a == "--quit") { return quit(&name("Show"), &name("Quit")) }
     let Some(bell) = windows::Bell::first(&name("Show")) else { return };
     let (stop, _) = windows::Bell::new(&name("Quit"));
-    let folder = own.map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join(NAME)));
+    let place = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    if let (None, Some(place)) = (&own, &place) { move_in(&place.join(OLD_NAME), &place.join(NAME)) }
+    // The installer cannot remove the old program's folder while it is started from there.
+    if let Some(programs) = env::current_exe().ok().as_deref().and_then(|e| e.parent()?.parent()) { let _ = fs::remove_dir(programs.join(OLD_NAME)); } // only if empty
+    let folder = own.map(PathBuf::from).or_else(|| Some(place?.join(NAME)));
     let Some(folder) = folder else { return windows::alert("Windows did not say where settings are kept.") };
     let app = Arc::new(App::new(folder.clone()));
 

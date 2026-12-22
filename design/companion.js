@@ -1,4 +1,4 @@
-/* Desktop companion: the screen design, as code.
+/* Grodd, a desktop companion: the screen design, as code.
  *
  * Every frame is a 128x64, 1-bit image. This file is the source of truth:
  * the preview page and the PNGs in images/ are both generated from it.

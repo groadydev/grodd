@@ -6,8 +6,10 @@ use serde_json::{json, Value};
 use std::{env, fs, path::{Path, PathBuf}, process::Command, sync::Arc, thread::sleep, time::Duration};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const SETUP: &str = "Desktop.Companion.Setup.exe";
-const DOWNLOADS: &str = "https://github.com/groadydev/desktop-companion/releases/download/";
+const SETUP: &str = "Grodd.Setup.exe";
+/// The project by its number, which stays the same when the project gets another name.
+const LATEST: &str = "/repositories/1507105180/releases/latest";
+const DOWNLOADS: [&str; 2] = ["https://github.com/groadydev/grodd/releases/download/", "https://github.com/groadydev/desktop-companion/releases/download/"];
 const MOST: usize = 50_000_000; // bytes, far more than an installer needs
 
 /// A version on GitHub.
@@ -23,6 +25,8 @@ fn number(version: &str) -> Option<[u32; 3]> {
     parts.try_into().ok()
 }
 
+fn ours(url: &str) -> bool { DOWNLOADS.iter().any(|d| url.starts_with(d)) }
+
 /// Reads GitHub's answer. Only our own installer, with a checksum, will do.
 fn read(answer: &str) -> Option<Release> {
     let r: Value = serde_json::from_str(answer).ok()?;
@@ -31,7 +35,7 @@ fn read(answer: &str) -> Option<Release> {
     let setup = r["assets"].as_array()?.iter().find(|a| a["name"] == SETUP)?;
     let sha256 = setup["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase();
     let url = setup["browser_download_url"].as_str()?;
-    let good = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()) && url.starts_with(DOWNLOADS);
+    let good = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()) && ours(url);
     let notes = r["body"].as_str().unwrap_or("").chars().take(6000).collect();
     good.then(|| Release { version, notes, url: url.into(), sha256 })
 }
@@ -81,7 +85,7 @@ fn end(app: &App, error: Option<&str>) {
 /// does not mention it when it did not.
 pub fn check(app: &App, quiet: bool) -> bool {
     if !begin(app, "checking") { return false }
-    let answer = download("api.github.com", "/repos/groadydev/desktop-companion/releases/latest", 1_000_000);
+    let answer = download("api.github.com", LATEST, 1_000_000);
     let latest = answer.and_then(|a| read(&String::from_utf8_lossy(&a)));
     let answered = latest.is_some();
     let error = (!answered && !quiet).then_some("Can't reach GitHub right now");
@@ -114,7 +118,7 @@ pub fn install(app: Arc<App>) {
 
 fn fetch(new: &Release, folder: &Path) -> Result<PathBuf, &'static str> {
     let (host, path) = new.url.strip_prefix("https://").and_then(|u| u.split_once('/')).ok_or("The download failed")?;
-    if !new.url.starts_with(DOWNLOADS) { return Err("The download failed") }
+    if !ours(&new.url) { return Err("The download failed") }
     let file = download(host, &format!("/{path}"), MOST).ok_or("The download failed")?;
     if sha256(&file).as_deref() != Some(&*new.sha256) { return Err("The download was damaged, so it was not installed") }
     let setup = folder.join(SETUP);
@@ -132,12 +136,13 @@ mod tests {
 
     #[test]
     fn reads_only_our_own_installer() {
-        let (sum, url) = (format!("sha256:{}", "ab".repeat(32)), format!("{DOWNLOADS}v9.0.0/{SETUP}"));
+        let (sum, url) = (format!("sha256:{}", "ab".repeat(32)), format!("{}v9.0.0/{SETUP}", DOWNLOADS[0]));
         let good = read(&answer("v9.0.0", SETUP, &sum, &url)).unwrap();
         assert_eq!((&*good.version, &*good.notes), ("9.0.0", "Notes"));
+        assert!(read(&answer("v9.0.0", SETUP, &sum, &format!("{}v9.0.0/{SETUP}", DOWNLOADS[1]))).is_some(), "before the project was renamed");
         for bad in [
             answer("nightly", SETUP, &sum, &url), answer("v9.0.0", "Setup.exe", &sum, &url), answer("v9.0.0", SETUP, "", &url),
-            answer("v9.0.0", SETUP, "sha256:12", &url), answer("v9.0.0", SETUP, &sum, "https://example.com/Desktop.Companion.Setup.exe"),
+            answer("v9.0.0", SETUP, "sha256:12", &url), answer("v9.0.0", SETUP, &sum, "https://example.com/Grodd.Setup.exe"),
             r#"{"message": "Not Found"}"#.into(), "".into(),
         ] { assert_eq!(read(&bad), None, "{bad}") }
     }
@@ -165,7 +170,7 @@ mod tests {
     #[ignore]
     fn downloads_the_real_one() {
         let folder = env::temp_dir().join(format!("companion-update-{}", std::process::id()));
-        let page = download("api.github.com", "/repos/groadydev/desktop-companion/releases/latest", 1_000_000).unwrap();
+        let page = download("api.github.com", LATEST, 1_000_000).unwrap();
         let mut new = read(&String::from_utf8(page).unwrap()).unwrap();
         let setup = fetch(&new, &folder).unwrap();
         assert!(fs::read(&setup).unwrap().starts_with(b"MZ"));

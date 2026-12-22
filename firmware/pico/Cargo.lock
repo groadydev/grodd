@@ -186,22 +186,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "80a4af69c60438a1a82af89d362f4729fd38db7b73f305a237636fad31ceb2bf"
 
 [[package]]
-name = "desktop-companion"
-version = "0.1.0"
-dependencies = [
- "cortex-m",
- "cortex-m-rt",
- "critical-section",
- "embedded-hal 1.0.0",
- "panic-halt",
- "rp2040-boot2",
- "rp2040-hal",
- "scene",
- "usb-device",
- "usbd-serial",
-]
-
-[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -362,6 +346,22 @@ checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
 dependencies = [
  "typenum",
  "version_check",
+]
+
+[[package]]
+name = "grodd"
+version = "0.1.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "critical-section",
+ "embedded-hal 1.0.0",
+ "panic-halt",
+ "rp2040-boot2",
+ "rp2040-hal",
+ "scene",
+ "usb-device",
+ "usbd-serial",
 ]
 
 [[package]]

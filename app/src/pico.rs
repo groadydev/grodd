@@ -7,9 +7,10 @@ use std::{fs::{self, File, OpenOptions}, io::{self, Read, Write}, os::windows::i
 use windows_sys::Win32::Devices::Communication::{PurgeComm, SetCommTimeouts, COMMTIMEOUTS, PURGE_RXCLEAR};
 
 // The IDs, serial number and version set in firmware/pico/src/main.rs.
-const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD\DESKTOPCOMPANION";
-const FIRMWARE: u16 = 0x0220;
-const IMAGE: &[u8] = include_bytes!("../../firmware/desktop-companion.uf2");
+const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD";
+const SERIALS: [&str; 2] = ["GRODD", "DESKTOPCOMPANION"]; // the second one up to firmware 2.20
+const FIRMWARE: u16 = 0x0221;
+const IMAGE: &[u8] = include_bytes!("../../firmware/grodd.uf2");
 
 /// What to send. firmware/scene/src/companion.rs reads it.
 pub fn lines(s: &State, now: f64, version: u16) -> String {
@@ -45,8 +46,11 @@ impl Pico {
 
 /// The port and firmware version of a companion that is plugged in.
 fn find() -> Option<(String, u16)> {
-    let ids = Key::machine(DEVICE)?.text("HardwareID")?;
-    let port = Key::machine(&format!(r"{DEVICE}\Device Parameters"))?.text("PortName")?;
+    SERIALS.iter().find_map(|s| plugged_in(&format!(r"{DEVICE}\{s}")))
+}
+fn plugged_in(device: &str) -> Option<(String, u16)> {
+    let ids = Key::machine(device)?.text("HardwareID")?;
+    let port = Key::machine(&format!(r"{device}\Device Parameters"))?.text("PortName")?;
     let version = ids.lines().find_map(|l| u16::from_str_radix(l.split_once("REV_")?.1.get(..4)?, 16).ok()).unwrap_or(0);
     Key::machine(r"HARDWARE\DEVICEMAP\SERIALCOMM")?.texts().contains(&port).then_some((port, version))
 }
@@ -136,7 +140,7 @@ pub fn install(app: Arc<App>) {
         sleep(Duration::from_millis(500));
     };
     say("copying");
-    if let Err(error) = fs::write(Path::new(&target).join("desktop-companion.uf2"), IMAGE) {
+    if let Err(error) = fs::write(Path::new(&target).join("grodd.uf2"), IMAGE) {
         sleep(Duration::from_secs(1));
         // If the drive is gone, it restarted with the new firmware before the copy was closed.
         if drive().is_some() { return say(&format!("Copying failed: {error}")) }
