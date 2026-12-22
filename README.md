@@ -68,7 +68,8 @@ node tools/app.js --installer
 ```
 
 It installs for the current user, without administrator rights, on 64-bit Windows
-10 (1809) or later. Run a newer one to update. Uninstall it in Windows Settings; take
+10 (1809) or later. To update, press Check for updates under General in the
+app, or run a newer installer. Uninstall it in Windows Settings; take
 the game mods out first, under Games in the app. The installer is not signed, so
 Windows may warn about an unknown publisher.
 
@@ -91,9 +92,10 @@ In the app you can change:
   colours, including one for each game
 
 The app looks at the names of open programs and window titles, and they stay on your
-PC. It uses the internet only for the weather, from [Open-Meteo.com](https://open-meteo.com),
-and only once you search for a town. Open-Meteo gets what you search for, the town's
-position and your internet address. Settings are kept in
+PC. It uses the internet for two things. The weather comes from
+[Open-Meteo.com](https://open-meteo.com), and only once you search for a town. Open-Meteo gets what you search for, the town's
+position and your internet address. It asks GitHub for a
+new version only when you press Check for updates. Settings are kept in
 `%LOCALAPPDATA%\Desktop Companion`.
 
 GTA 6 is recognised when it runs through VODKA. The launcher alone does not

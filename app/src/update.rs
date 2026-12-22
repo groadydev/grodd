@@ -1,0 +1,169 @@
+//! Finds new versions on GitHub and installs them. It does neither by itself.
+use crate::windows::{download, sha256};
+use crate::App;
+use serde_json::{json, Value};
+use std::{env, fs, path::{Path, PathBuf}, process::Command, sync::Arc};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const SETUP: &str = "Desktop.Companion.Setup.exe";
+const DOWNLOADS: &str = "https://github.com/groadydev/desktop-companion/releases/download/";
+const MOST: usize = 50_000_000; // bytes, far more than an installer needs
+
+/// A version on GitHub.
+#[derive(Clone, PartialEq, Debug)]
+struct Release { version: String, notes: String, url: String, sha256: String }
+
+/// The last answer from GitHub, and what is going on right now.
+#[derive(Default)]
+pub struct Update { latest: Option<Release>, step: &'static str, error: Option<String> }
+
+fn number(version: &str) -> Option<[u32; 3]> {
+    let parts = version.split('.').map(|p| p.parse().ok()).collect::<Option<Vec<u32>>>()?;
+    parts.try_into().ok()
+}
+
+/// Reads GitHub's answer. Only our own installer, with a checksum, will do.
+fn read(answer: &str) -> Option<Release> {
+    let r: Value = serde_json::from_str(answer).ok()?;
+    let version = r["tag_name"].as_str()?.trim_start_matches('v').to_string();
+    number(&version)?;
+    let setup = r["assets"].as_array()?.iter().find(|a| a["name"] == SETUP)?;
+    let sha256 = setup["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase();
+    let url = setup["browser_download_url"].as_str()?;
+    let good = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()) && url.starts_with(DOWNLOADS);
+    let notes = r["body"].as_str().unwrap_or("").chars().take(6000).collect();
+    good.then(|| Release { version, notes, url: url.into(), sha256 })
+}
+
+/// The program's folder, if the installer put it there.
+fn installed() -> Option<PathBuf> {
+    let folder = env::current_exe().ok()?.parent()?.to_path_buf();
+    folder.join("unins000.exe").is_file().then_some(folder)
+}
+
+impl Update {
+    fn newer(&self) -> Option<&Release> {
+        self.latest.as_ref().filter(|r| number(&r.version) > number(VERSION))
+    }
+    pub fn status(&self) -> Value {
+        let new = self.newer();
+        json!({
+            "version": VERSION, "new": new.map(|r| &r.version), "notes": new.map(|r| &r.notes), "asked": self.latest.is_some(),
+            "step": self.step, "error": self.error, "installed": installed().is_some(),
+        })
+    }
+}
+
+/// Clears away the installer of the last update.
+pub fn tidy(app: &App) {
+    let _ = fs::remove_file(app.folder().join("update").join(SETUP));
+}
+
+/// Only one thing at a time.
+fn begin(app: &App, step: &'static str) -> bool {
+    let mut u = app.update.lock().unwrap();
+    if !u.step.is_empty() { return false }
+    (u.step, u.error) = (step, None);
+    true
+}
+fn end(app: &App, error: Option<&str>) {
+    let mut u = app.update.lock().unwrap();
+    (u.step, u.error) = ("", error.map(String::from));
+}
+
+/// Asks GitHub what the newest version is.
+pub fn check(app: &App) {
+    if !begin(app, "checking") { return }
+    let answer = download("api.github.com", "/repos/groadydev/desktop-companion/releases/latest", 1_000_000);
+    let latest = answer.and_then(|a| read(&String::from_utf8_lossy(&a)));
+    let error = latest.is_none().then_some("Can't reach GitHub right now");
+    if latest.is_some() { app.update.lock().unwrap().latest = latest }
+    end(app, error);
+}
+
+/// Downloads the new version, checks it, and lets its installer take over.
+pub fn install(app: Arc<App>) {
+    let Some(new) = app.update.lock().unwrap().newer().cloned() else { return };
+    let Some(home) = installed() else { return };
+    if !begin(&app, "downloading") { return }
+    let error = match fetch(&new, &app.folder().join("update")) {
+        Err(error) => error,
+        Ok(setup) => {
+            app.update.lock().unwrap().step = "installing";
+            #[cfg(debug_assertions)] // the test edition must not install the real one
+            let setup = env::var_os("COMPANION_SETUP").map_or(setup, PathBuf::from);
+            let started = Command::new(&setup)
+                .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/REOPEN=1"]).arg(format!("/DIR={}", home.display())).spawn();
+            match started.map(|mut s| s.wait()) {
+                Err(_) => "Windows did not let the installer start",
+                Ok(_) => "The update was not installed", // it closes this program when all is well
+            }
+        }
+    };
+    end(&app, Some(error));
+}
+
+fn fetch(new: &Release, folder: &Path) -> Result<PathBuf, &'static str> {
+    let (host, path) = new.url.strip_prefix("https://").and_then(|u| u.split_once('/')).ok_or("The download failed")?;
+    if !new.url.starts_with(DOWNLOADS) { return Err("The download failed") }
+    let file = download(host, &format!("/{path}"), MOST).ok_or("The download failed")?;
+    if sha256(&file).as_deref() != Some(&*new.sha256) { return Err("The download was damaged, so it was not installed") }
+    let setup = folder.join(SETUP);
+    fs::create_dir_all(folder).and_then(|_| fs::write(&setup, file)).map_err(|_| "The download could not be saved")?;
+    Ok(setup)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(tag: &str, name: &str, digest: &str, url: &str) -> String {
+        json!({"tag_name": tag, "body": "Notes", "assets": [{"name": "other.zip"}, {"name": name, "digest": digest, "browser_download_url": url}]}).to_string()
+    }
+
+    #[test]
+    fn reads_only_our_own_installer() {
+        let (sum, url) = (format!("sha256:{}", "ab".repeat(32)), format!("{DOWNLOADS}v9.0.0/{SETUP}"));
+        let good = read(&answer("v9.0.0", SETUP, &sum, &url)).unwrap();
+        assert_eq!((&*good.version, &*good.notes), ("9.0.0", "Notes"));
+        for bad in [
+            answer("nightly", SETUP, &sum, &url), answer("v9.0.0", "Setup.exe", &sum, &url), answer("v9.0.0", SETUP, "", &url),
+            answer("v9.0.0", SETUP, "sha256:12", &url), answer("v9.0.0", SETUP, &sum, "https://example.com/Desktop.Companion.Setup.exe"),
+            r#"{"message": "Not Found"}"#.into(), "".into(),
+        ] { assert_eq!(read(&bad), None, "{bad}") }
+    }
+
+    #[test]
+    fn knows_what_is_newer() {
+        let has = |version: &str| {
+            let latest = Some(Release { version: version.into(), notes: String::new(), url: String::new(), sha256: String::new() });
+            Update { latest, ..Update::default() }.newer().is_some()
+        };
+        let [a, b, c] = number(VERSION).unwrap();
+        assert!(!has(VERSION) && !has("0.9.99"));
+        assert!(has(&format!("{a}.{b}.{}", c + 1)) && has(&format!("{a}.{}.0", b + 10)) && has(&format!("{}.0.0", a + 1)));
+        assert!(!has("next"));
+        assert!(number("1.10.0") > number("1.9.9"));
+    }
+
+    #[test]
+    fn checksum() {
+        assert_eq!(sha256(b"abc").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    /// Uses the internet: cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn downloads_the_real_one() {
+        let folder = env::temp_dir().join(format!("companion-update-{}", std::process::id()));
+        let page = download("api.github.com", "/repos/groadydev/desktop-companion/releases/latest", 1_000_000).unwrap();
+        let mut new = read(&String::from_utf8(page).unwrap()).unwrap();
+        let setup = fetch(&new, &folder).unwrap();
+        assert!(fs::read(&setup).unwrap().starts_with(b"MZ"));
+        fs::remove_file(&setup).unwrap();
+        new.sha256 = "00".repeat(32);
+        assert_eq!(fetch(&new, &folder).unwrap_err(), "The download was damaged, so it was not installed");
+        assert!(!setup.exists());
+        fs::remove_dir(folder).unwrap();
+    }
+}

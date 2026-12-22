@@ -205,6 +205,13 @@ async function hold(scene) {
 let tab = 'moods', gameTab = 'cyberpunk';
 const redraw = () => show(current, true);
 const OUTFITS = ['cyberpunk', 'gta', 'minecraft'];
+// Release notes, as plain elements. If they have a section about what is new, only that.
+function notes(text) {
+  const parts = text.replace(/\r/g, '').split(/^(?=## )/m), fresh = parts.filter(p => /^## New\b/i.test(p));
+  const plain = s => s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|`/g, '');
+  return (fresh.length ? fresh : parts).join('\n').split('\n').map(l => l.trim()).filter(Boolean).map(l =>
+    /^#+ /.test(l) ? h('b', {}, plain(l.replace(/^#+ (New: *)?/i, '')).replace(/^./, c => c.toUpperCase())) : /^[-*] /.test(l) ? h('li', {}, plain(l.slice(2))) : h('p', {}, plain(l)));
+}
 const PAGES = {
   companion: { name: 'Companion', page: () => {
     const title = h('b'), back = h('button', { type: 'button', class: 'link', onclick: () => hold(null) }, 'Back to automatic'), why = h('small');
@@ -387,9 +394,18 @@ const PAGES = {
   general: { name: 'General', color: '#8e8e93', icon: '<circle cx="8" cy="8" r="2"/><path d="M8 1.900v1.700M8 12.400v1.700M13.300 5l-1.500.8M4.200 10.200 2.700 11M13.300 11l-1.500-.8M4.200 5.800 2.700 5"/>', page: () => {
     const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', onchange: async () => { const a = await attempt('login', { on: sw.checked }); if (a) take(a); else refresh(); } });
     updates.push(() => { sw.checked = login; });
-    return [group(null, [row('Start with Windows', sw, { sub: 'In the background, without this window' })],
+    const u = () => live?.update || {}, act = button('Check for updates', () => {
+      if (u().new && !u().installed) return window.open('https://github.com/groadydev/desktop-companion/releases/latest');
+      attempt(u().new ? 'update' : 'check').then(() => setTimeout(poll, 60));
+    });
+    updates.push(() => { act.textContent = u().new ? u().installed ? 'Update' : 'Download' : 'Check for updates'; act.setAttribute('aria-label', act.textContent + ', Desktop Companion'); act.classList.toggle('main', !!u().new); act.disabled = !!u().step || away; });
+    const said = { checking: 'Checking', downloading: 'Downloading', installing: 'Installing. The app opens again by itself.' };
+    const news = h('div', { class: 'row news' }); let told;
+    updates.push(() => { const t = u().new ? u().notes || '' : ''; if (t === told) return; told = t; news.hidden = !t; news.replaceChildren(...notes(t)); });
+    return [group('Updates', [row('Desktop Companion', act, { sub: () => said[u().step] || u().error || (u().new ? `Version ${u().new} is ready. You have ${u().version}` : `Version ${u().version || ''}${u().asked ? ', up to date' : ''}`) }), news]),
+      group(null, [row('Start with Windows', sw, { sub: 'In the background, without this window' })],
       'Closing this window does not stop the companion. You find it next to the clock on the taskbar.'),
-      group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. Only the weather needs the internet.' })]),
+      group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. Only the weather and checking for updates need the internet.' })]),
       group(null, [row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); toast('Everything is back to the start'); } }), 'warn')),
         row('Quit Desktop Companion', button('Quit', () => ask('Quit Desktop Companion?', 'The Pico calms down and falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
   } }

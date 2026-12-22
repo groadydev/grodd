@@ -2,7 +2,7 @@
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut};
 use windows_sys::core::BOOL;
 use windows_sys::Win32::{
-    Foundation::*, Networking::WinHttp::*, Storage::FileSystem::*, System::{Registry::*, SystemInformation::*, Threading::*},
+    Foundation::*, Networking::WinHttp::*, Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE}, Storage::FileSystem::*, System::{Registry::*, SystemInformation::*, Threading::*},
     UI::{Input::KeyboardAndMouse::*, Shell::ShellExecuteW, WindowsAndMessaging::*},
 };
 
@@ -126,8 +126,13 @@ impl Drop for Web {
     fn drop(&mut self) { if !self.0.is_null() { unsafe { WinHttpCloseHandle(self.0); } } }
 }
 
-/// Fetches a page over HTTPS, with the certificates and proxy Windows uses.
 pub fn fetch(host: &str, path: &str) -> Option<String> {
+    String::from_utf8(download(host, path, 1_000_000)?).ok()
+}
+
+/// Gets something over HTTPS, with the certificates and proxy Windows uses. None if
+/// that fails, or if it is larger than `most` bytes.
+pub fn download(host: &str, path: &str, most: usize) -> Option<Vec<u8>> {
     unsafe {
         let open = Web(WinHttpOpen(wide("desktop-companion").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null_mut(), null_mut(), 0));
         if open.0.is_null() { return None }
@@ -144,11 +149,17 @@ pub fn fetch(host: &str, path: &str) -> Option<String> {
         let mut out = Vec::new();
         loop {
             let (mut part, mut got) = ([0u8; 8192], 0);
-            if WinHttpReadData(ask.0, part.as_mut_ptr().cast(), part.len() as u32, &mut got) == 0 || out.len() > 1_000_000 { return None }
-            if got == 0 { return String::from_utf8(out).ok() }
+            if WinHttpReadData(ask.0, part.as_mut_ptr().cast(), part.len() as u32, &mut got) == 0 || out.len() > most { return None }
+            if got == 0 { return Some(out) }
             out.extend_from_slice(&part[..got as usize]);
         }
     }
+}
+
+pub fn sha256(data: &[u8]) -> Option<String> {
+    let mut sum = [0u8; 32];
+    let done = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null_mut(), 0, data.as_ptr() as _, data.len() as u32, sum.as_mut_ptr(), 32) };
+    (done == 0).then(|| sum.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Opens a page in the user's own browser.

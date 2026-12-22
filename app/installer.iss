@@ -1,12 +1,22 @@
 ; The installer. Build it with: node tools/app.js --installer
-#define Name "Desktop Companion"
+; A test edition has its own name and ID, so it leaves the real one alone:
+; ISCC /DTest /DBuilt=target\debug\Desktop-Companion.exe installer.iss
+#ifdef Test
+  #define Name "Desktop Companion Test"
+  #define ID "{{0B1D6A0E-52B4-4E0B-8C1E-7E57C0A4D1F2}"
+#else
+  #define Name "Desktop Companion"
+  ; Never change the ID: it is how an update finds the version before it.
+  #define ID "{{6C0E3B52-7D0A-4B7E-9A53-2F1D8C64E0B7}"
+#endif
 #define Exe "Desktop Companion.exe"
-#define Built "target\release\Desktop-Companion.exe"
+#ifndef Built
+  #define Built "target\release\Desktop-Companion.exe"
+#endif
 #define Web "https://github.com/groadydev/desktop-companion"
 
 [Setup]
-; Never change the ID: it is how an update finds the version before it.
-AppId={{6C0E3B52-7D0A-4B7E-9A53-2F1D8C64E0B7}
+AppId={#ID}
 AppName={#Name}
 AppVersion={#GetVersionNumbersString(Built)}
 AppVerName={#Name}
@@ -51,6 +61,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#Exe}"; Description: "Open {#Name}"; Flags: nowait postinstall skipifsilent
+; After an update from inside the app.
+Filename: "{app}\{#Exe}"; Flags: nowait; Check: Reopen
 
 [Code]
 const
@@ -68,6 +80,11 @@ begin
     Known := True;
   end;
   Result := Fresh;
+end;
+
+function Reopen: Boolean;
+begin
+  Result := ExpandConstant('{param:REOPEN|0}') = '1';
 end;
 
 procedure CloseApp;

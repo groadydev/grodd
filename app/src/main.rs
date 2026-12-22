@@ -9,6 +9,7 @@ mod engine;
 mod mods;
 mod pico;
 mod settings;
+mod update;
 mod weather;
 mod windows;
 mod window;
@@ -45,6 +46,7 @@ pub struct App {
     engine: Mutex<Engine>,
     weather: Mutex<Weather>,
     pub pico: Mutex<pico::Pico>,
+    pub update: Mutex<update::Update>,
     pub state: Mutex<State>,
     /// Rings when there is a new state, and when the settings changed.
     pub changed: Signal,
@@ -56,12 +58,15 @@ impl App {
         let file = folder.join("settings.json");
         App {
             settings: Mutex::new(Settings::load(&file)), file, start: Instant::now(), engine: Default::default(), weather: Default::default(),
-            pico: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
+            update: Default::default(), pico: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
         }
     }
     /// Seconds that never jump. They start high, so "long ago" fits before them.
     fn now(&self) -> f64 {
         1e6 + self.start.elapsed().as_secs_f64()
+    }
+    fn folder(&self) -> &std::path::Path {
+        self.file.parent().unwrap()
     }
     fn settings(&self) -> Settings {
         self.settings.lock().unwrap().clone()
@@ -129,6 +134,7 @@ impl App {
         match name {
             "state" => {
                 let mut out = serde_json::to_value(&*self.state.lock().unwrap()).unwrap();
+                out["update"] = self.update.lock().unwrap().status();
                 out["device"] = self.pico.lock().unwrap().status();
                 let (s, w) = (self.settings(), self.weather.lock().unwrap());
                 out["weather"] = json!({"ready": w.current(s.get("weather.town"), self.now()).is_some(), "error": w.failed.then_some("Can't reach the weather service")});
@@ -163,6 +169,14 @@ impl App {
                 let small = |key: &str, most| q[key].as_u64().filter(|n| *n <= most).map(|n| n as u8);
                 let example = Found { wanted: small("wanted", 6), profile: small("profile", 4), dead: q["dead"] == true, mission: q["mission"].as_str().map(plain) };
                 engine(&|e, _, _| e.hold(q["scene"].as_str(), example.clone()));
+            }
+            "check" => {
+                let app = self.clone();
+                thread::spawn(move || update::check(&app));
+            }
+            "update" => {
+                let app = self.clone();
+                thread::spawn(move || update::install(app));
             }
             "install" => {
                 let app = self.clone();
@@ -228,6 +242,7 @@ fn main() {
     });
     let a = app.clone();
     thread::spawn(move || pico::run(a));
+    update::tidy(&app);
 
     let hidden = env::args().any(|a| a == "--background");
     window::run(app, bell, stop, folder.join("window"), !hidden);
