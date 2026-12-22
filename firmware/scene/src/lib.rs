@@ -52,6 +52,7 @@ pub struct Data<'a> {
     /// The music: milliseconds since a beat, and between beats. 0 means unknown.
     pub beat: i64,
     pub period: i64,
+    pub goatee: bool,
     /// Milliseconds between spoken lines, 0 for never.
     pub every: i64,
     /// Who speaks and what, instead of the built-in lines.
@@ -78,7 +79,7 @@ impl Default for Data<'_> {
     fn default() -> Self {
         Data {
             wanted: None, mission: b"", mission_age: LONG_AGO, dead: false, dead_age: LONG_AGO, profile: None,
-            profile_age: LONG_AGO, beat: 0, period: 0, every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
+            profile_age: LONG_AGO, beat: 0, period: 0, goatee: false, every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
         }
     }
 }
@@ -468,7 +469,8 @@ fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
     let down = n > 2;
     sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, 64, 0, 1 + down as i32);
     let wear = Mood { h: 22, cheek: 0.55, blush: false, ..BASE };
-    face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 20, look: Some((0, 0)), ..FULL });
+    face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 20, look: Some((0, 0)), mouth: !d.goatee, ..FULL });
+    if d.goatee { f.art(GOATEE, 50, 43 + n) }
     for (x, seam) in [(13, 21), (104, 106)] {
         f.round(x, 27 + n, 11, 23, 4, true);
         f.rect(seam, 30 + n, 1, 17, false);

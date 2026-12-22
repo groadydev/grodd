@@ -11,7 +11,7 @@ fn main() {
         let d = Data {
             wanted: opt(5), dead: p[6] == "1", dead_age: int(7), profile: opt(8), profile_age: int(9),
             mission: p[10].as_bytes(), mission_age: int(11),
-            beat: int(23), period: int(24), every: int(12), who: p[13].as_bytes(), say: p[14].as_bytes(),
+            beat: int(23), period: int(24), goatee: p[25] == "1", every: int(12), who: p[13].as_bytes(), say: p[14].as_bytes(),
             info: Info {
                 time: p[15].as_bytes(), date: p[16].as_bytes(), temp: p[17].as_bytes(), sky: Sky::from_name(p[18]).unwrap(),
                 left: p[19].as_bytes(), done: int(20) as i32, round: p[21].as_bytes(), note: p[22].as_bytes(),
@@ -21,7 +21,7 @@ fn main() {
         let mut hash = 0xcbf29ce484222325u64;
         for byte in (0..8).flat_map(|i| f.page(i)) { hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3) }
         frames += 1;
-        if format!("{hash:016x}") != p[25] {
+        if format!("{hash:016x}") != p[26] {
             bad += 1;
             if bad <= 12 { println!("DIFFERENT {}", p[..23].join(" ")) }
         }

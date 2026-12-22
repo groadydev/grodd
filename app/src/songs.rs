@@ -54,9 +54,13 @@ impl Songs {
         let saved: Value = fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
         let period = |v: &Value| v.as_f64().filter(|p| (0.2..=3.0).contains(p));
         let mut out = Songs { file, off: saved["off"].as_f64().unwrap_or(0.0).clamp(0.0, 0.5), ..Songs::default() };
+        // Up to 1.6.2 it settled too quickly, so of those only the speeds you chose are kept.
+        let old = saved["version"] != 2;
+        if old { out.off = 0.0 }
         for (key, s) in saved["songs"].as_object().into_iter().flatten() {
             let Some(p) = period(&s["period"]) else { continue };
-            let parts = s["parts"].as_array().into_iter().flatten().filter_map(|b| Some((b[0].as_u64()? as u32, (b[1].as_f64()?, period(&b[2])?)))).collect();
+            if old && s["chosen"].is_null() { continue }
+            let parts = s["parts"].as_array().filter(|_| !old).into_iter().flatten().filter_map(|b| Some((b[0].as_u64()? as u32, (b[1].as_f64()?, period(&b[2])?)))).collect();
             let used = s["used"].as_u64().unwrap_or(0);
             out.clock = out.clock.max(used);
             out.all.insert(key.clone(), Song { period: p, parts, chosen: period(&s["chosen"]), used });
@@ -78,7 +82,7 @@ impl Songs {
         }))).collect();
         if let Some(folder) = self.file.parent() { let _ = fs::create_dir_all(folder); }
         let part = self.file.with_extension("tmp");
-        if fs::write(&part, json!({"off": short(self.off), "songs": songs}).to_string()).is_ok() { let _ = fs::rename(part, &self.file); }
+        if fs::write(&part, json!({"version": 2, "off": short(self.off), "songs": songs}).to_string()).is_ok() { let _ = fs::rename(part, &self.file); }
     }
 
     pub fn count(&self) -> usize { self.all.len() }
@@ -138,7 +142,7 @@ impl Guide {
 
     /// After a jump to another place in the song, what was heard no longer counts.
     pub fn jumped(&mut self) {
-        (self.heard, self.steady, self.given) = (None, 0, None);
+        (self.heard, self.steady, self.given, self.plain) = (None, 0, None, None);
     }
 
     /// Nods half or twice as often from now on, and remembers it.
@@ -153,7 +157,7 @@ impl Guide {
     /// The beat to nod to, by the app's clock. `began` is when the song would have
     /// started, had it played from its start without a break.
     pub fn next(&mut self, songs: &mut Songs, began: Option<f64>, heard: Option<Beat>, now: f64) -> Option<Beat> {
-        if self.emptied != songs.emptied { (self.emptied, self.chosen, self.shift) = (songs.emptied, None, None) }
+        if self.emptied != songs.emptied { (self.emptied, self.chosen, self.shift, self.plain) = (songs.emptied, None, None, None) }
         let place = self.key.clone().zip(began);
         let known = place.as_ref().and_then(|(key, began)| songs.near(key, now - began).map(|b| (began + b.0, b.1)));
         self.steady = match (self.heard, heard) {
@@ -163,7 +167,12 @@ impl Guide {
         self.heard = heard;
         if let Some(h) = heard.filter(|_| self.steady >= 4) {
             if let Some(k) = known.filter(|k| (k.1 / h.1 - 1.0).abs() < 0.03) {
-                let off = apart(h.0, k.0, h.1);
+                let mut off = apart(h.0, k.0, h.1);
+                // Too far for an app that is vague about the place: what it remembers is wrong.
+                if off.abs() > 0.25 * h.1 && self.shift.is_none_or(|s| apart(off, s, h.1).abs() > 0.25 * h.1) {
+                    if let Some(song) = self.key.as_ref().and_then(|k| songs.all.get_mut(k)) { song.parts.clear() }
+                    (off, self.shift) = (0.0, Some(0.0));
+                }
                 self.shift = Some(match self.shift {
                     Some(old) => old + 0.2 * apart(off, old, h.1),
                     None => { songs.off += 0.3 * (off.abs() / h.1 - songs.off); off }
@@ -179,7 +188,9 @@ impl Guide {
         let beat = heard.or_else(|| match self.shift {
             Some(shift) => known.map(|k| (k.0 + shift, k.1)),
             None => known.filter(|_| songs.off < 0.2),
-        });
+        // Once it has the beat of a song, it keeps going while it listens, also when
+        // it gets to a part it does not remember.
+        }).or(self.plain);
         self.plain = beat;
         self.given = beat.map(|b| self.paced(b));
         self.given
@@ -241,7 +252,9 @@ mod tests {
         let b = g.next(&mut s, Some(900.0), None, 900.4).expect("at once");
         assert!(on_beat(b, 900.0, 0.5));
         assert!(on_beat(g.next(&mut s, Some(870.0), None, 912.0).unwrap(), 870.0, 0.5), "after skipping ahead");
-        assert!(g.next(&mut s, Some(700.0), None, 912.0).is_none(), "a part it never heard");
+        assert!(on_beat(g.next(&mut s, Some(870.0), None, 990.0).unwrap(), 870.0, 0.5), "keeps going into a part it never heard");
+        g.jumped();
+        assert!(g.next(&mut s, Some(700.0), None, 912.0).is_none(), "skipped to a part it never heard");
         s.forget();
         assert_eq!((s.count(), s.file.exists()), (0, false));
     }

@@ -200,6 +200,8 @@ fn nods_on_the_beat() {
     assert!(c.show(5000, 0).rows == want(5000, 380, 500), "before the beat it counts from the one before");
     assert!(c.show(6700, 0).rows == want(6700, 80, 500), "it goes on by itself between messages");
     assert!(want(6700, 0, 500) != want(6700, 250, 500));
+    let with = |c: &mut Companion, line| { tell(c, line, 6000); c.show(6000, 0).rows };
+    assert!(with(&mut c, "beat\t0\t500\t1") != with(&mut c, "beat\t0\t500"), "the goatee comes and goes");
     for unknown in ["beat\t0\t0", "beat\tx\t-5", "beat\t99999999999\t99999999999"] {
         tell(&mut c, unknown, 7000);
         assert!(c.show(7100, 0).rows == want(7100, 0, 0), "{unknown}");

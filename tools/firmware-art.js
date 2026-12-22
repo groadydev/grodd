@@ -11,7 +11,7 @@ out.push(`pub const FONT: [&[u8]; ${glyphs.length}] = [${glyphs.map(g => `&[${g}
 for (const k in A.SPROUT) art(`SPROUT_${k.toUpperCase()}`, A.SPROUT[k]);
 for (const k in A.MOUTH) art(`MOUTH_${k.toUpperCase()}`, A.MOUTH[k]);
 for (const k in A.MINI_MOUTH) art(`MINI_${k.toUpperCase()}`, A.MINI_MOUTH[k]);
-for (const k of ['HEART', 'STAR', 'PISTOL', 'HELMET', 'PICKAXE', 'FLASH', 'DROP']) art(k, A[k]);
+for (const k of ['HEART', 'STAR', 'PISTOL', 'HELMET', 'PICKAXE', 'FLASH', 'DROP', 'GOATEE']) art(k, A[k]);
 A.FIRE.forEach((r, i) => art(`FIRE_${i}`, r));
 A.NOTES.forEach((r, i) => art(`NOTES_${i}`, r));
 out.push(`pub const BLOOD: [(i32, i32, i32); ${A.BLOOD.length}] = [${A.BLOOD.map(b => `(${b})`).join(', ')}];`);

@@ -31,6 +31,7 @@ pub struct State {
     /// When there was a beat, and the seconds between beats.
     #[serde(skip)]
     pub beat: Option<(f64, f64)>,
+    pub goatee: bool,
 }
 
 struct Focus { working: bool, round: i64, length: f64, left: f64, ends: Option<f64> } // no end while paused
@@ -180,7 +181,7 @@ impl Engine {
         let resting = scene == "asleep" || asleep && self.view.is_some() && self.note.is_none() && self.focus.is_none();
         let look = self.screen(s, today, resting, untouched);
         self.dark = look.off;
-        let mut out = State { reason, info, look, pinned: self.pin.as_ref().map(|p| p.0.clone()).or(self.view.and_then(|v| v.0).map(String::from)), playing, timer, announce: true, beat: seen.music.as_ref().and_then(|m| m.beat), ..State::default() };
+        let mut out = State { reason, info, look, pinned: self.pin.as_ref().map(|p| p.0.clone()).or(self.view.and_then(|v| v.0).map(String::from)), playing, timer, announce: true, beat: seen.music.as_ref().and_then(|m| m.beat), goatee: seen.music.as_ref().is_some_and(|m| m.goatee), ..State::default() };
         if OUTFITS.contains(&&*scene) {
             let on = |key: &str| s.on(&format!("games.{scene}.{key}"));
             out.wanted = found.wanted.filter(|_| on("stars"));
@@ -517,6 +518,8 @@ mod tests {
         let s = w.see();
         assert_eq!((&*s.scene, &*s.reason, s.look.off, s.playing), ("music", "Listening to Spotify", false, false));
         assert!(pico::lines(&s, w.now, 0x0220).ends_with("\nbeat\t400\t500\ncompanion\tmusic\t-\t0\t-\t\n"));
+        w.seen.music.as_mut().unwrap().goatee = true;
+        assert!(pico::lines(&w.see(), w.now, 0x0220).contains("\t500\t1\ncompanion"));
         assert!(pico::lines(&s, w.now + 30.0, 0x0220).contains("beat\t400\t500"), "always the next one");
         assert!(pico::lines(&s, w.now, 0x0210).ends_with("companion\thappy\t-\t0\t-\t\n"), "older firmware does not know music");
         w.e.press(w.now);

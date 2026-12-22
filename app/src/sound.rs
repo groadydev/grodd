@@ -16,7 +16,7 @@ const GAP: Duration = Duration::from_secs(4);
 
 /// What is playing, and when there is a beat, in seconds like App::now.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Music { pub name: String, pub title: Option<String>, pub beat: Option<(f64, f64)>, /** Heard, or only remembered. */ pub heard: bool }
+pub struct Music { pub name: String, pub title: Option<String>, pub beat: Option<(f64, f64)>, /** Heard, or only remembered. */ pub heard: bool, pub goatee: bool }
 
 struct Player { exe: String, process: u32, loud: bool, device: IMMDevice }
 
@@ -151,7 +151,13 @@ pub fn run(app: Arc<App>) {
 
 /// What a music app tells Windows about its song, for the buttons on a keyboard.
 #[derive(Clone, PartialEq, Debug)]
-struct Now { key: String, title: String, /** When it would have started, by our clock. */ began: f64 }
+struct Now { key: String, title: String, goatee: bool, /** When it would have started, by our clock. */ began: f64 }
+
+/// Some artists deserve one.
+fn goatee(artist: &str, title: &str) -> bool {
+    let (artist, title) = (artist.to_lowercase(), title.to_lowercase());
+    artist.contains("kanye") || title.contains("kanye west") || artist.split([',', '&', ';', '/']).any(|a| matches!(a.trim(), "ye" | "¥$"))
+}
 
 fn now_playing(app: &App, exe: &str) -> Result<Option<Now>> {
     let name = exe.rsplit_once('.').map_or(exe, |e| e.0).to_lowercase();
@@ -164,11 +170,12 @@ fn now_playing(app: &App, exe: &str) -> Result<Option<Now>> {
         let (length, title) = (line.EndTime()?.Duration as f64 / 1e7, about.Title()?.to_string());
         let told = line.LastUpdatedTime()?.UniversalTime;
         if length <= 0.0 || told <= 0 { return Ok(None) }
-        let Some(key) = fingerprint(&about.Artist()?.to_string(), &title, length) else { return Ok(None) };
+        let artist = about.Artist()?.to_string();
+        let Some(key) = fingerprint(&artist, &title, length) else { return Ok(None) };
         // The place it told, plus the time since then.
         let clock = unsafe { GetSystemTimePreciseAsFileTime() };
         let since = ((clock.dwHighDateTime as i64) << 32 | clock.dwLowDateTime as i64) - told;
-        return Ok(Some(Now { key, title, began: app.now() - (line.Position()?.Duration + since) as f64 / 1e7 }));
+        return Ok(Some(Now { key, goatee: goatee(&artist, &title), title, began: app.now() - (line.Position()?.Duration + since) as f64 / 1e7 }));
     }
     Ok(None)
 }
@@ -249,8 +256,14 @@ fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Op
         if let Some((at, every)) = guide.known().filter(|_| heard.is_none() && start < f64::MAX) { tracker.expect(Beat { at: (at - start) * 100.0, period: every * 100.0 }) }
         if saved.elapsed() > Duration::from_secs(20) { saved = Instant::now(); songs.save(); }
         drop(songs);
-        app.hear(Some(Music { name: name.clone(), title: song.as_ref().map(|s| s.title.clone()), beat, heard: heard.is_some() }));
+        app.hear(Some(Music { name: name.clone(), title: song.as_ref().map(|s| s.title.clone()), beat, heard: heard.is_some(), goatee: song.as_ref().is_some_and(|s| s.goatee) }));
     };
     app.songs.lock().unwrap().save();
     done
+}
+
+#[test]
+fn who_gets_a_goatee() {
+    for (artist, title) in [("Kanye West", "x"), ("JAY-Z & Kanye West", "x"), ("Ye", "x"), ("¥$, Ty Dolla $ign", "x"), ("Someone", "Song (feat. Kanye West)")] { assert!(goatee(artist, title), "{artist}") }
+    for (artist, title) in [("", ""), ("Yeah Yeah Yeahs", "Ye"), ("Yeat", "x")] { assert!(!goatee(artist, title), "{artist}") }
 }

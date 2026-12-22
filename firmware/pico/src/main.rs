@@ -30,7 +30,7 @@ const FRAME: u64 = 33_000; // microseconds, about 30 pictures a second
 const LINE: usize = 192;
 const INBOX: usize = 1024;
 /// Shown in the helper app. Raise it together with FIRMWARE in app/src/pico.rs.
-const VERSION: u16 = 0x0221;
+const VERSION: u16 = 0x0222;
 
 struct Usb {
     device: UsbDevice<'static, UsbBus>,

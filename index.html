@@ -505,6 +505,10 @@
   // in a game that has no outfit of its own.
   const NOTES = [['...##', '...##', '...#.', '...#.', '.###.', '####.', '.##..'],
     ['..######', '..#....#', '..#....#', '..#....#', '###..###', '###..###']];
+  // A solid moustache, grey hair down to the chin, and the smile between them.
+  const GOATEE = mirror(['.........####.', '.....#########', '...###########', '..######......', '.xxx..........', '.xxx..........', '.xxx..##......',
+    '.xxx...##.....', '.xxx....######', '.xxxx.....####', '..xxxx........', '..xxxxxxxxxxxx', '...xxxxxxxxxxx', '....xxxxx#####', '......xx######', '........######'])
+    .map((r, y) => r.replace(/x/g, (_, x) => (x + y) % 2 ? '#' : '.'));
   // How far the head is down: all the way on the beat, up in between. Without a
   // known beat it only sways a little.
   function nod(t, d) {
@@ -522,7 +526,8 @@
         f.rect(x, Math.round(top), 1, Math.abs(x + 0.5 - 64) > 40 ? 5 : 3);
       }
       sprout(f, n > 2 ? 'perky' : 'calm', 64, 0, n > 2 ? 2 : 1);
-      face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 20, look: { x: 0, y: 0 }, wear: { w: 24, h: 22, cheek: 0.55, blush: false, mouth: 'smile' } });
+      face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 20, look: { x: 0, y: 0 }, mouth: !d.goatee, wear: { w: 24, h: 22, cheek: 0.55, blush: false, mouth: 'smile' } });
+      if (d.goatee) f.art(GOATEE, 50, 43 + n);
       for (const x of [13, 104]) { f.round(x, 27 + n, 11, 23, 4); f.rect(x === 13 ? 21 : 106, 30 + n, 1, 17, 0); }
       for (const [i, x, o] of [[0, 8, 0], [1, 112, 0.5]]) {  // notes drift up in the corners
         const p = (t / 2600 + o) % 1;
@@ -565,7 +570,7 @@
   // --------------------------------------------------------------- screens
   const PX = 49, PW = 76;                                   // content panel
   const label = (f, s) => f.text(s, PX, 5);
-  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, beat: 0, period: 0, left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
+  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, beat: 0, period: 0, goatee: false, left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
 
   function cloud(f, x, y) {
     for (const [c, g] of [[1, 0], [0, 2]]) {
@@ -853,7 +858,7 @@
   }
 
   // Raw art and still pictures for tools/firmware-art.js.
-  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, DROP, BLOOD, LOOKS, aviators, beard, SMALL, PROFILES };
+  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, GOATEE, DROP, BLOOD, LOOKS, aviators, beard, SMALL, PROFILES };
   const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), ACTS: Object.keys(ACTS), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
   if (typeof module !== 'undefined') module.exports = api; else root.Companion = api;
 })(this);

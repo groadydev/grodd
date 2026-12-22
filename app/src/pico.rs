@@ -9,7 +9,7 @@ use windows_sys::Win32::Devices::Communication::{PurgeComm, SetCommTimeouts, COM
 // The IDs, serial number and version set in firmware/pico/src/main.rs.
 const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD";
 const SERIALS: [&str; 2] = ["GRODD", "DESKTOPCOMPANION"]; // the second one up to firmware 2.20
-const FIRMWARE: u16 = 0x0221;
+const FIRMWARE: u16 = 0x0222;
 const IMAGE: &[u8] = include_bytes!("../../firmware/grodd.uf2");
 
 /// What to send. firmware/scene/src/companion.rs reads it.
@@ -23,10 +23,10 @@ pub fn lines(s: &State, now: f64, version: u16) -> String {
         scene => scene,
     };
     let text = format!(
-        "look\t{}\t{}\t{}\t{}\t{}\ntalk\t{}\t{}\t{}\ninfo\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\nbeat\t{}\t{}\ncompanion\t{}\t{}\t{}\t{}\t{}\n",
+        "look\t{}\t{}\t{}\t{}\t{}\ntalk\t{}\t{}\t{}\ninfo\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\nbeat\t{}\t{}{}\ncompanion\t{}\t{}\t{}\t{}\t{}\n",
         look.brightness, look.flip as u8, look.invert as u8, look.off as u8, s.announce as u8,
         talk.every, talk.who, talk.say, i.time, i.date, i.temp, i.sky, i.left, i.done, i.round, i.note,
-        soon, period, scene, known(s.wanted), s.dead as u8, known(s.profile), s.mission.as_deref().unwrap_or("").get(..96).unwrap_or(s.mission.as_deref().unwrap_or("")),
+        soon, period, if s.goatee { "\t1" } else { "" }, scene, known(s.wanted), s.dead as u8, known(s.profile), s.mission.as_deref().unwrap_or("").get(..96).unwrap_or(s.mission.as_deref().unwrap_or("")),
     );
     text.chars().map(|c| if c.is_ascii() { c } else { '?' }).collect()
 }

@@ -8,14 +8,18 @@ use std::collections::VecDeque;
 pub const RATE: u32 = 44_100;
 /// Everything is measured in steps of 10 ms.
 const STEP: usize = RATE as usize / 100;
-const KEPT: usize = 1000;
-const NEEDED: usize = 350;
+const KEPT: usize = 1200;
+const FIRST_LOOK: usize = 300;
+/// How long it listens before it settles on a beat.
+const LISTEN: u64 = 1000;
 /// The steps between two nods: 130 down to 65 a minute. Any speed fits in here once,
 /// after halving or doubling it.
 const FASTEST: f32 = 46.0;
 const SLOWEST: f32 = 92.0;
 /// Speeds are compared this finely.
 const FINE: f32 = 0.25;
+const SPEEDS: usize = ((SLOWEST - FASTEST) / FINE) as usize;
+fn speed(i: usize) -> f32 { FASTEST + i as f32 * FINE }
 
 /// A beat, in steps since the start, and the steps between beats.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,8 +35,11 @@ pub struct Tracker {
     /// How much louder each step was than the one before it: where notes start.
     starts: VecDeque<f32>,
     pub steps: u64,
-    /// What it nods to, once it is sure.
+    /// What it nods to, once it is sure, and the step at which it settled on it.
     beat: Option<Beat>,
+    since: u64,
+    /// What it was the last time.
+    hint: Option<Beat>,
     /// How much speaks for each speed, over the last while.
     votes: Vec<f32>,
     /// The step it last looked, and since when another speed or place seemed better.
@@ -91,88 +98,156 @@ impl Tracker {
         if self.starts.len() > KEPT { self.starts.pop_front(); }
     }
 
-    /// Starts from a beat that is already known, for a song it remembers.
+    /// Starts from a beat that is already known, for a song it remembers. That one is
+    /// only used if the music agrees.
     pub fn expect(&mut self, beat: Beat) {
-        if self.beat.is_none() { self.beat = Some(beat) }
+        if self.beat.is_none() { self.hint = Some(beat) }
     }
 
-    /// The beat right now, or None as long as it has not found one.
+    /// The beat right now, or None as long as it has not found one. It listens for at
+    /// least ten seconds, and goes on trying until it is sure.
     pub fn beat(&mut self) -> Option<Beat> {
-        let n = self.starts.len();
-        if n < NEEDED { return None }
         let since = self.steps - self.looked;
-        if since < 20 { return self.beat }
+        if self.starts.len() < FIRST_LOOK || since < 20 { return self.beat }
         self.looked = self.steps;
         let last = (self.steps - 1) as f64;
         if let Some(b) = &mut self.beat { b.at += ((last - b.at) / b.period).floor() * b.period }
 
-        // Smoothed a little, so a drummer may be a few milliseconds off.
-        let raw: Vec<f32> = self.starts.iter().copied().collect();
-        let mean = raw.iter().sum::<f32>() / n as f32;
-        let x: Vec<f32> = (0..n).map(|i| (raw[i.saturating_sub(1)] + 2.0 * raw[i] + raw[(i + 1).min(n - 1)]) / 4.0 - mean).collect();
-        let alike: Vec<f32> = (0..=(SLOWEST as usize * 4 + 8).min(n * 2 / 3))
-            .map(|lag| (lag..n).map(|i| x[i] * x[i - lag]).sum::<f32>() / (n - lag) as f32).collect();
+        let heard = Heard::new(&self.starts);
         // Nothing to go by, as in a quiet part. Then it just keeps going.
-        if alike[0] <= 1e-6 { return self.beat }
-
-        // How well the music repeats after this long, and after more of the same. Most
-        // music also has something halfway.
-        let repeats = |p: f32| {
-            let (mut sum, mut count) = (0.4 * at(&alike, p / 2.0), 0.4);
-            for k in 1..=4 {
-                if p * k as f32 + 1.0 < alike.len() as f32 { sum += at(&alike, p * k as f32); count += 1.0 }
-            }
-            sum / count / alike[0]
-        };
-        let speeds = ((SLOWEST - FASTEST) / FINE) as usize;
-        let of = |i: usize| FASTEST + i as f32 * FINE;
+        let Some(alike) = heard.alike() else { return self.beat };
         let fade = 0.5f32.powf(since as f32 / 400.0);
-        self.votes.resize(speeds, 0.0);
-        for (i, v) in self.votes.iter_mut().enumerate() { *v = *v * fade + repeats(of(i)).max(0.0) * (1.0 - fade) }
-        let best = (0..speeds).max_by(|a, b| self.votes[*a].total_cmp(&self.votes[*b])).unwrap_or(0);
-        let near = |p: f64| (0..speeds).filter(|i| (of(*i) as f64 / comfortable(p) - 1.0).abs() < 0.03).map(|i| self.votes[i]).fold(0.0, f32::max);
+        self.votes.resize(SPEEDS, 0.0);
+        for (i, v) in self.votes.iter_mut().enumerate() { *v = *v * fade + repeats(&alike, speed(i)).max(0.0) * (1.0 - fade) }
+        let best = (0..SPEEDS).max_by(|a, b| self.votes[*a].total_cmp(&self.votes[*b])).unwrap_or(0);
+        let new = speed(best);
+        let clear = repeats(&alike, new);
+        let strong = clear > 0.12;
 
-        // Another speed has to be clearly better, and stay so for a while.
-        let new = of(best);
-        let strong = repeats(new) > 0.12;
-        let wait = match self.beat {
-            None => strong.then_some(100),
-            Some(b) => (strong && (new as f64 / comfortable(b.period) - 1.0).abs() > 0.04 && self.votes[best] > 1.35 * near(b.period)).then_some(800),
-        };
-        self.speed = wait.map(|_| self.speed.filter(|s| (s.0 / new - 1.0).abs() < 0.03).map_or((new, self.steps), |s| (new, s.1)));
-        let settled = self.speed.zip(wait).is_some_and(|(s, wait)| self.steps - s.1 >= wait);
-        let from = if settled { new as f64 } else { self.beat?.period };
-
-        // Where the beats fall, with the speed fine-tuned along the way.
-        let fall = |p: f32, back: f32| {
-            let (mut sum, mut weight, mut i) = (0.0, 1.0, n as f32 - 1.0 - back);
-            while i >= 0.0 { sum += weight * at(&x, i); weight *= 0.93; i -= p }
-            sum
-        };
-        let search = |p: f32| (0..(p * 2.0) as usize).map(|b| b as f32 / 2.0).map(|b| (fall(p, b), p, b)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, p, 0.0));
-        let (sum, period, back) = (-6..=6).map(|i| search(from as f32 * (1.0 + i as f32 * 0.0015))).max_by(|a, b| a.0.total_cmp(&b.0))?;
-        let found = last - back as f64 + 0.5;
-        if settled {
-            (self.speed, self.place) = (None, None);
-            self.beat = Some(Beat { at: found, period: period as f64 });
+        let Some(old) = self.beat else {
+            // A soft beat counts too, if it is the same speed that keeps coming up.
+            let since = self.speed.filter(|s| (s.0 / new - 1.0).abs() < 0.03).map_or(self.steps, |s| s.1);
+            self.speed = Some((new, since));
+            let same = clear > 0.04 && self.steps - since >= 600;
+            if self.steps < LISTEN || !(strong || same) { return None }
+            // The parts of what it heard have to point to the same beat. After a long
+            // while most of them will do.
+            let (sum, period, back) = heard.search(new, 1.0);
+            let found = Beat { at: last - back as f64 + 0.5, period: period as f64 };
+            let agree = heard.agree(period, back);
+            if agree < if self.steps < LISTEN * 2 { 0.75 } else { 0.5 } { return None }
+            // What it remembers says which of two equally good places it is.
+            let hint = self.hint.filter(|h| (h.period / found.period - 1.0).abs() < 0.03).map(|h| {
+                let off = apart(h.at, found.at, found.period);
+                (off, heard.near(period, (back as f64 - off).rem_euclid(found.period) as f32))
+            });
+            self.beat = Some(match hint {
+                Some((off, there)) if off.abs() > 0.12 * found.period && there > 0.85 * sum => Beat { at: found.at + off, ..found },
+                _ => found,
+            });
+            (self.hint, self.speed, self.place, self.since) = (None, None, None, self.steps);
             return self.beat;
-        }
-        let old = self.beat?;
+        };
+
+        // Another speed has to be clearly better, and stay so for a while. Shortly after
+        // it settled it is quicker to change its mind.
+        let fresh = self.steps - self.since < LISTEN;
+        let (better, wait) = if fresh { (1.2, 400) } else { (1.35, 800) };
+        let near = (0..SPEEDS).filter(|i| (speed(*i) as f64 / old.period - 1.0).abs() < 0.03).map(|i| self.votes[i]).fold(0.0, f32::max);
+        if strong && (new as f64 / comfortable(old.period) - 1.0).abs() > 0.04 && self.votes[best] > better * near {
+            let since = self.speed.filter(|s| (s.0 / new - 1.0).abs() < 0.03).map_or(self.steps, |s| s.1);
+            self.speed = Some((new, since));
+            if self.steps - since >= wait {
+                let (_, period, back) = heard.search(new, 1.0);
+                (self.speed, self.place, self.since) = (None, None, self.steps);
+                self.beat = Some(Beat { at: last - back as f64 + 0.5, period: period as f64 });
+                return self.beat;
+            }
+        } else { self.speed = None }
+
+        let (sum, period, back) = heard.search(old.period as f32, 0.6);
         if sum <= 0.0 { return self.beat }
+        let found = last - back as f64 + 0.5;
         let off = apart(found, old.at, old.period);
         if off.abs() < 0.12 * old.period {
             // Small corrections come gently, so a nod is never cut short.
             self.beat = Some(Beat { at: old.at + 0.15 * off, period: old.period + 0.1 * (period as f64 - old.period) });
             self.place = None;
+        } else if sum < better * heard.near(old.period as f32, (last + 0.5 - old.at).rem_euclid(old.period) as f32) {
+            self.place = None;
         } else {
             // Somewhere else, such as between the beats: only if it is clearly better for a while.
-            let here = (-3..=3).map(|d| fall(old.period as f32, (last + 0.5 - old.at + d as f64).rem_euclid(old.period) as f32)).fold(f32::MIN, f32::max);
-            if sum < 1.35 * here { self.place = None; return self.beat }
             let since = self.place.filter(|p| apart(found, p.0, old.period).abs() < 0.1 * old.period).map_or(self.steps, |p| p.1);
             self.place = Some((found, since));
-            if self.steps - since >= 500 { (self.beat, self.place) = (Some(Beat { at: found, period: old.period }), None) }
+            if self.steps - since >= wait * 5 / 8 { (self.beat, self.place) = (Some(Beat { at: found, period: old.period }), None) }
         }
         self.beat
+    }
+}
+
+/// What it heard lately, to look for a beat in.
+struct Heard { x: Vec<f32> }
+
+/// How well the music repeats after this long, and after more of the same. Most music
+/// also has something halfway.
+fn repeats(alike: &[f32], p: f32) -> f32 {
+    let (mut sum, mut count) = (0.4 * at(alike, p / 2.0), 0.4);
+    for k in 1..=4 {
+        if p * k as f32 + 1.0 < alike.len() as f32 { sum += at(alike, p * k as f32); count += 1.0 }
+    }
+    sum / count / alike[0]
+}
+
+impl Heard {
+    /// Smoothed a little, so a drummer may be a few milliseconds off.
+    fn new(starts: &VecDeque<f32>) -> Heard {
+        let raw: Vec<f32> = starts.iter().copied().collect();
+        let (n, mean) = (raw.len(), raw.iter().sum::<f32>() / raw.len() as f32);
+        Heard { x: (0..n).map(|i| (raw[i.saturating_sub(1)] + 2.0 * raw[i] + raw[(i + 1).min(n - 1)]) / 4.0 - mean).collect() }
+    }
+
+    /// How much the music is like itself this many steps earlier.
+    fn alike(&self) -> Option<Vec<f32>> {
+        let (x, n) = (&self.x, self.x.len());
+        let out: Vec<f32> = (0..=(SLOWEST as usize * 4 + 8).min(n * 2 / 3))
+            .map(|lag| (lag..n).map(|i| x[i] * x[i - lag]).sum::<f32>() / (n - lag) as f32).collect();
+        (out[0] > 1e-6).then_some(out)
+    }
+
+    /// How much starts on beats this far apart, the last of them `back` steps ago.
+    /// What came later counts more.
+    fn fall(&self, p: f32, back: f32) -> f32 {
+        let (mut sum, mut weight, mut i) = (0.0, 1.0, self.x.len() as f32 - 1.0 - back);
+        while i >= 0.0 { sum += weight * at(&self.x, i); weight *= 0.93; i -= p }
+        sum
+    }
+    fn near(&self, p: f32, back: f32) -> f32 {
+        (-3..=3).map(|d| self.fall(p, (back + d as f32).rem_euclid(p))).fold(f32::MIN, f32::max)
+    }
+
+    /// Where the beats fall best, with the speed fine-tuned along the way.
+    fn search(&self, p: f32, wide: f32) -> (f32, f32, f32) {
+        (-6..=6).map(|i| p * (1.0 + i as f32 * 0.0025 * wide))
+            .flat_map(|p| (0..(p * 2.0) as usize).map(move |b| (p, b as f32 / 2.0)))
+            .map(|(p, b)| (self.fall(p, b), p, b))
+            .max_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((0.0, p, 0.0))
+    }
+
+    /// How many of its parts, of some three seconds each, have their hits on these beats too.
+    fn agree(&self, p: f32, back: f32) -> f32 {
+        let (n, beats) = (self.x.len() as f32, (300.0 / p).round());
+        let (mut good, mut all) = (0.0, 0.0);
+        let mut end = n - 1.0 - back + p * 0.3;
+        while end - beats * p >= 0.0 {
+            let sum = |shift: f32| (0..beats as i32).map(|k| (-2..=2).map(|d| at(&self.x, (end - p * 0.3 - k as f32 * p + shift + d as f32).max(0.0))).fold(f32::MIN, f32::max)).sum::<f32>();
+            // Compared with places between the beats.
+            let here = sum(0.0);
+            let others = [0.25, 0.5, 0.75].map(|s| sum(-s * p)).into_iter().fold(f32::MIN, f32::max);
+            all += 1.0;
+            if here > 0.0 && here >= others { good += 1.0 }
+            end -= (beats / 2.0).ceil() * p;
+        }
+        if all < 3.0 { 0.0 } else { good / all }
     }
 }
 
@@ -205,8 +280,8 @@ mod tests {
             let mut worst = 0f64;
             for (i, part) in song(bpm, first, 20.0, loud).chunks(RATE as usize / 2).enumerate() {
                 t.feed(part.iter().copied());
-                let Some(b) = t.beat() else { assert!(i < 12, "{bpm}: nothing after {i} halves"); continue };
-                if i < 14 { continue }
+                let Some(b) = t.beat() else { assert!(i < 24, "{bpm}: nothing after {i} halves"); continue };
+                assert!(i >= 18, "{bpm}: it did not listen long enough");
                 let nods = if bpm > 131.0 { bpm / 2.0 } else { bpm };
                 assert!((6000.0 / b.period - nods as f64).abs() < 1.0, "{bpm} was heard as {}", 6000.0 / b.period);
                 let beats = (b.at / 100.0 - first as f64) * bpm as f64 / 60.0;
@@ -253,7 +328,7 @@ mod tests {
                 43..53 => slow[i],
                 _ => full[i],
             }));
-            let Some(b) = t.beat() else { assert!(found.is_none() && half < 14, "lost it after {half} halves"); continue };
+            let Some(b) = t.beat() else { assert!(found.is_none() && half < 24, "lost it after {half} halves"); continue };
             found = Some(b);
             assert!((6000.0 / b.period - bpm as f64).abs() < 1.5, "{half}: {}", 6000.0 / b.period);
             if half > 14 {
@@ -267,9 +342,9 @@ mod tests {
     fn starts_from_what_it_knows() {
         let mut t = Tracker::default();
         t.expect(Beat { at: 20.0, period: 60.0 });
-        for (half, part) in song(100.0, 0.2, 15.0, 0.5).chunks(RATE as usize / 2).enumerate() {
+        for (half, part) in song(100.0, 0.2, 18.0, 0.5).chunks(RATE as usize / 2).enumerate() {
             t.feed(part.iter().copied());
-            let Some(b) = t.beat() else { assert!(half < 8); continue };
+            let Some(b) = t.beat() else { assert!(half < 24); continue };
             assert!((b.period - 60.0).abs() < 0.5 && apart(b.at, 20.0, 60.0).abs() < 4.0, "{b:?}");
         }
     }
@@ -308,5 +383,49 @@ mod tests {
         }
         print!("{line}");
         println!("{} s, without a beat {:.0} s, at the end {:?}", v.len() / 300, none as f32 * 0.4, was.map(|b| 6000.0 / b.period));
+    }
+
+    #[test]
+    fn a_wrong_memory_does_not_last() {
+        let mut t = Tracker::default();
+        t.expect(Beat { at: 50.0, period: 60.0 }); // half a beat off
+        t.feed(song(100.0, 0.2, 15.0, 0.5).into_iter());
+        let b = t.beat().unwrap();
+        assert!(apart(b.at, 20.0, 60.0).abs() < 4.0, "{b:?}");
+        let mut t = Tracker::default();
+        t.expect(Beat { at: 20.0, period: 80.0 });
+        t.feed(song(100.0, 0.2, 15.0, 0.5).into_iter());
+        assert!((t.beat().unwrap().period - 60.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_strange_start_does_not_fool_it() {
+        // Six seconds of hits at another speed before the song gets going.
+        let (intro, main) = (song(131.0, 0.0, 6.0, 0.4), song(97.0, 0.2, 40.0, 0.5));
+        let mut t = Tracker::default();
+        t.feed(intro.into_iter());
+        for (half, part) in main.chunks(RATE as usize / 2).enumerate() {
+            t.feed(part.iter().copied());
+            let b = t.beat();
+            if half > 36 { assert!((6000.0 / b.unwrap().period - 97.0).abs() < 1.0, "{half}: {b:?}") }
+        }
+    }
+
+    #[test]
+    fn random_hits_are_no_beat() {
+        // Like talking or a film: a hit now and then, at no particular time.
+        let (mut nodding, mut all) = (0, 0);
+        for seed in 1..=12u32 {
+            let (mut t, mut r) = (Tracker::default(), seed.wrapping_mul(0x9E37_79B9));
+            let mut next = 0;
+            for i in 0..4000 {
+                r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+                if i == next { next = i + 12 + r as usize % 90 }
+                t.step(if next - i > 9 && i + 3 > next { [1.0; 3] } else { [0.01 + (r >> 20) as f32 * 1e-6; 3] });
+                if i % 40 == 0 { all += 1; if t.beat().is_some() { nodding += 1 } }
+            }
+        }
+        println!("nodding {nodding} of {all}");
+        assert!(nodding * 3 < all, "nodding {nodding} of {all}");
     }
 }
