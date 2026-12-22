@@ -10,6 +10,7 @@ mod engine;
 mod mods;
 mod pico;
 mod settings;
+mod songs;
 mod sound;
 mod update;
 mod weather;
@@ -20,7 +21,7 @@ mod watch;
 use engine::{Engine, State};
 use serde_json::{json, Value};
 use settings::{plain, Settings};
-use std::{env, path::PathBuf, sync::{Arc, Condvar, Mutex}, thread, time::{Duration, Instant}};
+use std::{env, path::PathBuf, sync::{atomic::{AtomicI32, Ordering}, Arc, Condvar, Mutex}, thread, time::{Duration, Instant}};
 use watch::Found;
 use weather::Weather;
 use windows::Key;
@@ -49,6 +50,9 @@ pub struct App {
     weather: Mutex<Weather>,
     /// What is playing, how controllers looked last, and which games Windows knows.
     music: Mutex<Option<sound::Music>>,
+    /// Songs it knows, and how much faster you just asked it to nod: -1 for half the speed.
+    pub songs: Mutex<songs::Songs>,
+    pub speed: AtomicI32,
     pads: Mutex<windows::Pads>,
     games: Mutex<(f64, Arc<Vec<String>>)>,
     pub pico: Mutex<pico::Pico>,
@@ -64,7 +68,7 @@ impl App {
         let file = folder.join("settings.json");
         App {
             settings: Mutex::new(Settings::load(&file)), file, start: Instant::now(), engine: Default::default(), weather: Default::default(),
-            music: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
+            songs: Mutex::new(songs::Songs::load(folder.join("songs.json"))), speed: Default::default(), music: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
         }
     }
     /// Seconds that never jump. They start high, so "long ago" fits before them.
@@ -155,7 +159,8 @@ impl App {
             "state" => {
                 let mut out = serde_json::to_value(&*self.state.lock().unwrap()).unwrap();
                 let music = self.music.lock().unwrap().clone();
-                out["music"] = music.map_or(Value::Null, |m| json!({"name": m.name, "period": m.beat.map(|b| (b.1 * 1000.0).round()), "next": m.beat.map(|b| (b.0 - self.now()).rem_euclid(b.1) * 1000.0)}));
+                out["music"] = music.map_or(Value::Null, |m| json!({"name": m.name, "title": m.title, "heard": m.heard, "period": m.beat.map(|b| (b.1 * 1000.0).round()), "next": m.beat.map(|b| (b.0 - self.now()).rem_euclid(b.1) * 1000.0)}));
+                out["songs"] = self.songs.lock().unwrap().count().into();
                 out["update"] = self.update.lock().unwrap().status();
                 out["device"] = self.pico.lock().unwrap().status();
                 let (s, w) = (self.settings(), self.weather.lock().unwrap());
@@ -184,6 +189,8 @@ impl App {
                 open.dedup_by_key(|p| p.exe.to_lowercase());
                 return Ok(json!({"programs": open.iter().map(|p| json!({"exe": p.exe, "title": p.title})).collect::<Vec<_>>()}));
             }
+            "speed" => { self.speed.fetch_add(if q["faster"] == true { 1 } else { -1 }, Ordering::Relaxed); }
+            "forget" => self.songs.lock().unwrap().forget(),
             "sounds" => return Ok(json!({"programs": sound::programs().iter().map(|(exe, loud)| json!({"exe": exe, "loud": loud, "known": watch::music_app(&self.settings(), exe).is_some()})).collect::<Vec<_>>()})),
             "say" => engine(&|e, s, now| e.say(s, &plain(text("text")).chars().take(48).collect::<String>(), now)),
             "focus" => engine(&|e, s, now| e.control(s, text("action"), now)),

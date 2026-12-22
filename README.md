@@ -105,8 +105,10 @@ In the app you can change:
 
 The app looks at the names of open programs and window titles, and they stay on your
 PC. To find the beat it listens to the sound of your music app, only while music plays
-(on Windows 10, to everything your speakers play). It never uses the microphone, and
-saves nothing. It uses the internet for two things. The weather comes from
+(on Windows 10, to everything your speakers play). It never uses the microphone.
+It remembers the speed and beats of each song in `songs.json` next to the settings, under
+a code instead of its name, so it is on the beat right away the next time. Music has
+buttons for half and double speed, and to switch the memory off or empty it. It uses the internet for two things. The weather comes from
 [Open-Meteo.com](https://open-meteo.com), and only once you search for a town. Open-Meteo gets what you search for, the town's
 position and your internet address. It asks GitHub for a
 new version when it starts and when you press Check for updates. Settings are kept in

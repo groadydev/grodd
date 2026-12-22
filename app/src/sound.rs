@@ -1,12 +1,13 @@
 //! Hears music, so the companion can nod along. It only listens to what the music
-//! app itself plays, only while it plays, and keeps nothing but the beat. It never
+//! app itself plays, only while it plays, and keeps nothing but the beats. It never
 //! uses the microphone.
-use crate::{beat::{Tracker, RATE}, settings::Settings, watch, windows::program_of, App};
-use std::{mem::{size_of, ManuallyDrop}, sync::{mpsc, Arc}, thread::sleep, time::{Duration, Instant}};
+use crate::{beat::{Beat, Tracker, RATE}, settings::Settings, songs::{fingerprint, Guide}, watch, windows::program_of, App};
+use std::{mem::{size_of, ManuallyDrop}, sync::{atomic::Ordering::Relaxed, mpsc, Arc, Mutex}, thread::sleep, time::{Duration, Instant}};
 use windows_core::{implement, Interface, Ref, Result};
 use windows::Win32::Media::Audio::{Endpoints::IAudioMeterInformation, *};
 use windows::Win32::System::Com::{StructuredStorage::PROPVARIANT, *};
-use windows::Win32::System::Variant::VT_BLOB;
+use windows::Win32::System::{SystemInformation::GetSystemTimePreciseAsFileTime, Variant::VT_BLOB};
+use windows::Media::Control::*;
 
 /// Quieter than this is silence.
 const SILENT: f32 = 1e-5;
@@ -15,7 +16,7 @@ const GAP: Duration = Duration::from_secs(4);
 
 /// What is playing, and when there is a beat, in seconds like App::now.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Music { pub name: String, pub beat: Option<(f64, f64)> }
+pub struct Music { pub name: String, pub title: Option<String>, pub beat: Option<(f64, f64)>, /** Heard, or only remembered. */ pub heard: bool }
 
 struct Player { exe: String, process: u32, loud: bool, device: IMMDevice }
 
@@ -129,7 +130,9 @@ impl Drop for Ear {
 }
 
 fn find(s: &Settings) -> Option<(Player, String)> {
-    players().ok()?.into_iter().filter(|p| p.loud).find_map(|p| watch::music_app(s, &p.exe).map(|name| (p, name)))
+    // Lets a test play its own music next to yours.
+    let only = if cfg!(debug_assertions) { std::env::var("COMPANION_ONLY").ok() } else { None };
+    players().ok()?.into_iter().filter(|p| p.loud && only.as_ref().is_none_or(|o| p.exe.eq_ignore_ascii_case(o))).find_map(|p| watch::music_app(s, &p.exe).map(|name| (p, name)))
 }
 
 /// Follows the music for as long as the app runs.
@@ -146,13 +149,57 @@ pub fn run(app: Arc<App>) {
     }
 }
 
-fn follow(app: &App, player: &Player, name: String, wanted: &dyn Fn() -> Option<Settings>) -> Result<()> {
-    app.hear(Some(Music { name: name.clone(), beat: None }));
+/// What a music app tells Windows about its song, for the buttons on a keyboard.
+#[derive(Clone, PartialEq, Debug)]
+struct Now { key: String, title: String, /** When it would have started, by our clock. */ began: f64 }
+
+fn now_playing(app: &App, exe: &str) -> Result<Option<Now>> {
+    let name = exe.rsplit_once('.').map_or(exe, |e| e.0).to_lowercase();
+    for s in GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?.GetSessions()? {
+        let id = s.SourceAppUserModelId()?.to_string().to_lowercase();
+        // Firefox and its relatives only give a number.
+        let ours = id.contains(&name) || !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit());
+        if !ours || s.GetPlaybackInfo()?.PlaybackStatus()? != GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing { continue }
+        let (about, line) = (s.TryGetMediaPropertiesAsync()?.join()?, s.GetTimelineProperties()?);
+        let (length, title) = (line.EndTime()?.Duration as f64 / 1e7, about.Title()?.to_string());
+        let told = line.LastUpdatedTime()?.UniversalTime;
+        if length <= 0.0 || told <= 0 { return Ok(None) }
+        let Some(key) = fingerprint(&about.Artist()?.to_string(), &title, length) else { return Ok(None) };
+        // The place it told, plus the time since then.
+        let clock = unsafe { GetSystemTimePreciseAsFileTime() };
+        let since = ((clock.dwHighDateTime as i64) << 32 | clock.dwLowDateTime as i64) - told;
+        return Ok(Some(Now { key, title, began: app.now() - (line.Position()?.Duration + since) as f64 / 1e7 }));
+    }
+    Ok(None)
+}
+
+/// Keeps asking on a thread of its own, since the answer can take a while. It stops
+/// when nobody holds the other end any more.
+fn watch_song(app: &Arc<App>, exe: &str) -> Arc<Mutex<Option<Now>>> {
+    let out = Arc::new(Mutex::new(None));
+    let (app, exe, to) = (app.clone(), exe.to_string(), Arc::downgrade(&out));
+    std::thread::spawn(move || {
+        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        while to.strong_count() > 0 {
+            let now = now_playing(&app, &exe).ok().flatten();
+            if let Some(to) = to.upgrade() { *to.lock().unwrap() = now }
+            sleep(Duration::from_millis(400));
+        }
+    });
+    out
+}
+
+fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Option<Settings>) -> Result<()> {
+    app.hear(Some(Music { name: name.clone(), ..Music::default() }));
     let (mut ear, mut tracker) = (Ear::open(player)?, Tracker::default());
-    let (mut last_loud, mut looked, mut thought) = (Instant::now(), Instant::now(), Instant::now());
+    let (mut last_loud, mut looked, mut thought, mut saved) = (Instant::now(), Instant::now(), Instant::now(), Instant::now());
     // When step 0 was, by our clock. Sound comes in lumps, so the earliest is the truest.
     let mut start = f64::MAX;
-    loop {
+    let remember = app.settings().on("music.remember");
+    let told = watch_song(app, &player.exe);
+    let (mut song, mut guide): (Option<Now>, _) = (None, Guide::default());
+    app.speed.store(0, Relaxed);
+    let done = loop {
         sleep(Duration::from_millis(10));
         ear.hear(&mut tracker)?;
         let began = app.now() - tracker.steps as f64 / 100.0;
@@ -167,14 +214,43 @@ fn follow(app: &App, player: &Player, name: String, wanted: &dyn Fn() -> Option<
         }
         if looked.elapsed() > Duration::from_secs(1) {
             looked = Instant::now();
-            let Some(s) = wanted() else { return Ok(()) };
+            let Some(s) = wanted() else { break Ok(()) };
+            if s.on("music.remember") != remember { break Ok(()) } // starts over with the new choice
             let still = players()?.into_iter().any(|p| p.loud && p.process == player.process) && watch::music_app(&s, &player.exe).as_ref() == Some(&name);
-            if still { last_loud = Instant::now() } else if last_loud.elapsed() > GAP { return Ok(()) }
+            if still { last_loud = Instant::now() } else if last_loud.elapsed() > GAP { break Ok(()) }
         }
-        if thought.elapsed() > Duration::from_millis(500) {
-            thought = Instant::now();
-            let beat = tracker.beat().map(|b| (start + b.at / 100.0, b.period / 100.0));
-            app.hear(Some(Music { name: name.clone(), beat }));
+        let faster = app.speed.swap(0, Relaxed);
+        let new = told.lock().unwrap().clone();
+        let other = new.as_ref().map(|n| &n.key) != song.as_ref().map(|n| &n.key);
+        if !other && faster == 0 && thought.elapsed() < Duration::from_millis(400) { continue }
+        thought = Instant::now();
+
+        let mut songs = app.songs.lock().unwrap();
+        if other {
+            songs.save();
+            guide = Guide::new(&songs, new.as_ref().map(|n| n.key.clone()).filter(|_| remember));
+            // What came before belongs to another song, unless this one was only just named.
+            if song.is_some() { (tracker, start) = (Tracker::default(), f64::MAX) }
+            song = new;
+        } else if let (Some(song), Some(new)) = (&mut song, new) {
+            let off = new.began - song.began;
+            if off.abs() > 0.7 { // somebody skipped to another place
+                guide.jumped();
+                (tracker, start) = (Tracker::default(), f64::MAX);
+                song.began = new.began;
+            } else {
+                song.began += 0.2 * off;
+            }
         }
-    }
+        if faster != 0 { guide.speed(&mut songs, (faster as f64).exp2()); songs.save(); }
+        let heard = tracker.beat().filter(|_| start < f64::MAX).map(|b| (start + b.at / 100.0, b.period / 100.0));
+        let beat = guide.next(&mut songs, song.as_ref().map(|s| s.began), heard, app.now());
+        // What it remembers is where the listening starts from.
+        if let Some((at, every)) = guide.known().filter(|_| heard.is_none() && start < f64::MAX) { tracker.expect(Beat { at: (at - start) * 100.0, period: every * 100.0 }) }
+        if saved.elapsed() > Duration::from_secs(20) { saved = Instant::now(); songs.save(); }
+        drop(songs);
+        app.hear(Some(Music { name: name.clone(), title: song.as_ref().map(|s| s.title.clone()), beat, heard: heard.is_some() }));
+    };
+    app.songs.lock().unwrap().save();
+    done
 }

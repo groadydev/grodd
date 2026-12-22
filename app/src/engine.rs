@@ -499,7 +499,7 @@ mod tests {
     fn music_and_other_games() {
         let mut w = World::new("music");
         w.set(json!({"clock": {"show": "off"}}));
-        w.seen.music = Some(crate::sound::Music { name: "Spotify".into(), beat: Some((w.now - 0.1, 0.5)) });
+        w.seen.music = Some(crate::sound::Music { name: "Spotify".into(), beat: Some((w.now - 0.1, 0.5)), ..Default::default() });
         w.seen.idle = 4000.0;
         let s = w.see();
         assert_eq!((&*s.scene, &*s.reason, s.look.off, s.playing), ("music", "Listening to Spotify", false, false));

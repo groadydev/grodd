@@ -22,10 +22,10 @@ const NOT_GAMES: [&str; 17] = ["*launcher*", "*crash*", "*setup*", "*install*", 
 const GAME_FILES: [&str; 1] = ["RobloxPlayerBeta.exe"]; // moves to a new folder with every update
 
 /// The music apps it knows.
-const MUSIC: [(&str, &str); 14] = [
+const MUSIC: [(&str, &str); 15] = [
     ("Spotify", "Spotify.exe"), ("Apple Music", "AppleMusic.exe"), ("iTunes", "iTunes.exe"), ("TIDAL", "TIDAL*.exe"), ("Deezer", "Deezer.exe"),
     ("YouTube Music", "YouTube Music*.exe"), ("Amazon Music", "Amazon Music*.exe"), ("Qobuz", "Qobuz.exe"), ("foobar2000", "foobar2000.exe"),
-    ("MusicBee", "MusicBee.exe"), ("AIMP", "AIMP.exe"), ("Winamp", "winamp.exe"), ("Plexamp", "Plexamp.exe"), ("Cider", "Cider*.exe"),
+    ("MusicBee", "MusicBee.exe"), ("AIMP", "AIMP.exe"), ("Winamp", "winamp.exe"), ("Plexamp", "Plexamp.exe"), ("Cider", "Cider*.exe"), ("Sonora", "sonora.exe"),
 ];
 
 /// The name of this music app, if it is one: yours first, then those it knows.
@@ -217,7 +217,7 @@ mod tests {
         let s = Settings::default().with(&serde_json::json!({"music": {"apps": [{"name": "Browser", "exe": "chrome.exe"}]}}));
         let name = |exe: &str| music_app(&s, exe);
         assert_eq!([name("spotify.exe"), name("Chrome.exe"), name("vlc.exe"), name("SpotifyLauncher.exe")], [Some("Spotify".into()), Some("Browser".into()), None, None]);
-        let mut seen = Seen { front: Some(program("Code.exe", "")), idle: 900.0, music: Some(Music { name: "Spotify".into(), beat: None }), ..Seen::default() };
+        let mut seen = Seen { front: Some(program("Code.exe", "")), idle: 900.0, music: Some(Music { name: "Spotify".into(), ..Default::default() }), ..Seen::default() };
         assert_eq!(pick(&s, &seen), Doing { scene: "music".into(), reason: "Listening to Spotify".into(), report: None });
         assert_eq!(pick(&s.with(&serde_json::json!({"music": {"on": false}})), &seen).scene, "asleep");
         seen.open = vec![program("GTA5.exe", "")];

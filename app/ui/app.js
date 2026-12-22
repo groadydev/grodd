@@ -314,6 +314,7 @@ const PAGES = {
     return [h('section', {}, list, h('p', { class: 'foot' }, 'The companion takes on this mood while the program is in front. An outfit stays on as long as the program is open.'))];
   } },
   music: { name: 'Music', color: '#fc3c44', icon: '<path d="M6 11.500V3.500l7-1.300v8M6 5.800l7-1.300"/><circle cx="4.300" cy="11.700" r="1.700"/><circle cx="11.300" cy="10.300" r="1.700"/>', page: () => {
+    const speed = async faster => { await attempt('speed', { faster }); setTimeout(poll, 150); };
     const on = () => S.music.on && S.follow, m = () => live?.music, list = h('div', { class: 'group' });
     let drawn;
     updates.push(() => {
@@ -322,12 +323,17 @@ const PAGES = {
         h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${a.name}`, onclick: () => set('music.apps', S.music.apps.filter((_, j) => j !== i)) }, '×'))),
         h('div', { class: 'row' }, h('div', { class: 'name' }, S.music.apps.length ? '' : 'None added'), button('Add a music app', addMusic)));
     });
-    const mine = h('section', {}, h('h2', {}, 'Your music apps'), list, h('p', { class: 'foot' }, 'Spotify, Apple Music, iTunes, TIDAL, Deezer, YouTube Music, Amazon Music, Qobuz, foobar2000, MusicBee, AIMP, Winamp, Plexamp and Cider already work. A browser works too, but then it nods to every sound the browser makes.'));
+    const mine = h('section', {}, h('h2', {}, 'Your music apps'), list, h('p', { class: 'foot' }, 'Spotify, Apple Music, iTunes, TIDAL, Deezer, YouTube Music, Amazon Music, Qobuz, foobar2000, MusicBee, AIMP, Winamp, Plexamp, Cider and Sonora already work. A browser works too, but then it nods to every sound the browser makes.'));
     updates.push(() => { mine.hidden = !on(); });
     return [
       group(null, [toggle('Nod along to music', 'music.on', { sub: () => S.follow ? 'Games, notes and the focus timer go first' : 'Turn on Follow what I do on the Companion page first' }),
-        row('Playing now', h('span', { class: 'sub' }), { when: on, sub: () => live?.playing ? 'Not listening during games' : !m() ? 'Nothing yet' : `${m().name}, ${m().period ? `about ${Math.round(60000 / m().period)} beats a minute` : 'finding the beat'}` })],
-        'To find the beat, it listens to the sound your music app makes, only while music plays. On Windows 10 it has to listen to everything your speakers play. It never uses the microphone, and nothing is saved or sent anywhere.'), mine];
+        row('Playing now', h('span', { class: 'sub' }), { when: on, sub: () => live?.playing ? 'Not listening during games' : !m() ? 'Nothing yet' : [m().title && m().title + ', ', m().name] }),
+        row('Nodding', [['Half speed', false], ['Double speed', true]].map(([t, f]) => Object.assign(button(t, () => speed(f)), { ariaLabel: t })), { when: () => on() && m() && !live.playing,
+          sub: () => m()?.period ? `${Math.round(60000 / m().period)} times a minute${m().heard ? '' : ', from memory'}` : 'Finding the beat' })],
+        'To find the beat, it listens to the sound your music app makes, only while music plays. On Windows 10 it has to listen to everything your speakers play. It never uses the microphone, and never sends anything anywhere.'),
+      group('Memory', [toggle('Remember songs', 'music.remember', { when: on, sub: 'To be on the beat right away the next time, at the speed you chose' }),
+        row('Songs it knows', button('Forget all', () => ask('Forget all songs?', 'It has to find their beat again, and the speeds you chose are gone.', 'Forget', async () => { await attempt('forget'); poll(); })), { when: on, sub: () => String(live?.songs || 0) })],
+        'It keeps the speed and the beats of each song, on this PC only, with a code in place of its name. This needs a music app that tells Windows what is playing, as many do.'), mine];
   } },
   clock: { name: 'Clock & Weather', color: '#0a84ff', icon: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.6V8l2.2 1.6"/>', page: () => {
     const found = h('div'), input = h('input', { type: 'text', class: 'field', placeholder: 'Search for a town', autocomplete: 'off', 'aria-label': 'Town', style: 'width:210px' });
@@ -429,7 +435,7 @@ const PAGES = {
     return [group('Updates', [row('Desktop Companion', act, { sub: () => said[u().step] || u().error || (u().new ? `Version ${u().new} is ready. You have ${u().version}` : `Version ${u().version || ''}${u().asked ? ', up to date' : ''}`) }), news]),
       group(null, [row('Start with Windows', sw, { sub: 'In the background, without this window' })],
       'Closing this window does not stop the companion. You find it next to the clock on the taskbar.'),
-      group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. The sound of your music app is only used to find the beat. Only the weather and checking for updates need the internet.' })]),
+      group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. The sound of your music app is only used to find the beat, and songs are remembered on this PC only. Only the weather and checking for updates need the internet.' })]),
       group(null, [row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); toast('Everything is back to the start'); } }), 'warn')),
         row('Quit Desktop Companion', button('Quit', () => ask('Quit Desktop Companion?', 'The Pico calms down and falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
   } }
