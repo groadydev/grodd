@@ -166,17 +166,27 @@ pub struct Bell(isize);
 impl Bell {
     /// None when another copy is running already. That one has been rung.
     pub fn first(name: &str) -> Option<Bell> {
+        let (bell, others) = Bell::new(name);
+        if !others { return Some(bell) }
+        unsafe { AllowSetForegroundWindow(ASFW_ANY); }
+        bell.ring();
+        None
+    }
+    /// The bell with this name, and whether another copy had it already.
+    pub fn new(name: &str) -> (Bell, bool) {
         unsafe {
             let bell = CreateEventW(null_mut(), 0, 0, wide(name).as_ptr());
-            if GetLastError() == ERROR_ALREADY_EXISTS {
-                AllowSetForegroundWindow(ASFW_ANY);
-                SetEvent(bell);
-                return None;
-            }
-            Some(Bell(bell as isize))
+            let others = GetLastError() == ERROR_ALREADY_EXISTS;
+            (Bell(bell as isize), others)
         }
+    }
+    pub fn ring(&self) {
+        unsafe { SetEvent(self.0 as HANDLE); }
     }
     pub fn wait(&self) {
         unsafe { WaitForSingleObject(self.0 as HANDLE, INFINITE); }
     }
+}
+impl Drop for Bell {
+    fn drop(&mut self) { unsafe { CloseHandle(self.0 as HANDLE); } }
 }

@@ -31,12 +31,12 @@ between displays, so go by the names printed on yours.
 | SCL | GP5, pin 7 |
 | SDA | GP4, pin 6 |
 
-1. Build and open the app, as described below.
+1. Download `Desktop Companion Setup.exe` from the
+   [latest release](https://github.com/groadydev/desktop-companion/releases/latest)
+   and run it. You need it for the firmware too: the app puts it on the Pico.
 2. Hold the BOOTSEL button on the Pico W while you plug it into the PC.
 3. In the app, open Pico and press Install. The Pico restarts and the companion
    wakes up. Later updates need no button.
-
-You can also copy `firmware/desktop-companion.uf2` to the RPI-RP2 drive yourself.
 
 Wi-Fi is not used. For a 1.3 inch display (SH1106), set `FIRST_COLUMN` to 2 in
 `firmware/scene/src/display.rs` and build the firmware again.
@@ -45,15 +45,29 @@ Wi-Fi is not used. For a 1.3 inch display (SH1106), set `FIRST_COLUMN` to 2 in
 
 ![Games](images/games.png)
 
-The app is a Windows program written in Rust. It needs Rust and Node to build, and
-WebView2, which is part of Windows 11, to draw its window:
+The app is a Windows program written in Rust. Its window needs WebView2, which is part
+of Windows 11. Most people should use the installer from the
+[latest release](https://github.com/groadydev/desktop-companion/releases/latest). To
+build the app yourself you need Rust and Node:
 
 ```
 node tools/app.js
 ```
 
 That makes `Desktop Companion.exe`, a single file that needs nothing else from
-this folder. Closing its window leaves it running next to the clock on the
+this folder. For an installer, `Desktop Companion Setup.exe`, install
+[Inno Setup](https://jrsoftware.org/isinfo.php) and run:
+
+```
+node tools/app.js --installer
+```
+
+It installs for the current user, without administrator rights, on 64-bit Windows
+10 (1809) or later. Run a newer one to update. Uninstall it in Windows Settings; take
+the game mods out first, under Games in the app. The installer is not signed, so
+Windows may warn about an unknown publisher.
+
+Closing its window leaves it running next to the clock on the
 taskbar. To quit, right-click the icon there.
 
 The companion dresses up while a game is open, concentrates when you are in a code
@@ -125,6 +139,7 @@ The time, weather and message in the pictures are sample data.
 | `index.html`, `images/` | Generated. Rebuild with `node tools/build.js` |
 | `app/src/` | The Windows app, in Rust |
 | `app/ui/` | What its window looks like |
+| `app/installer.iss` | Its installer |
 | `firmware/desktop-companion.uf2` | The finished firmware |
 | `firmware/scene/` | Drawing code, messages and display driver, in Rust |
 | `firmware/pico/` | The program that runs on the Pico W |

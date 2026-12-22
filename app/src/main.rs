@@ -2,6 +2,7 @@
 //! its window is only there while you use it.
 //!
 //!     --background   start without opening the window
+//!     --quit         close the copy that is running, for the installer
 #![windows_subsystem = "windows"]
 
 mod engine;
@@ -175,9 +176,25 @@ fn set_login(on: bool) -> Result<(), String> {
     if done { Ok(()) } else { Err("Windows did not allow that".into()) }
 }
 
+/// Asks the running copy to close, and waits until it has.
+fn quit(show: &str, stop: &str) {
+    let (stop, there) = windows::Bell::new(stop);
+    if !there { return }
+    stop.ring();
+    for _ in 0..100 {
+        if !windows::Bell::new(show).1 { return }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn main() {
-    let Some(bell) = windows::Bell::first("DesktopCompanionShow") else { return };
-    let folder = env::var_os("COMPANION_DATA").map(PathBuf::from)
+    // A copy with its own settings folder, such as a test, is separate from the usual one.
+    let own = env::var("COMPANION_DATA").ok();
+    let name = |what: &str| format!("DesktopCompanion{what}{}", own.as_deref().unwrap_or("").replace(['\\', '/', ':'], "_"));
+    if env::args().any(|a| a == "--quit") { return quit(&name("Show"), &name("Quit")) }
+    let Some(bell) = windows::Bell::first(&name("Show")) else { return };
+    let (stop, _) = windows::Bell::new(&name("Quit"));
+    let folder = own.map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join(NAME)));
     let Some(folder) = folder else { return windows::alert("Windows did not say where settings are kept.") };
     let app = Arc::new(App::new(folder.clone()));
@@ -202,5 +219,5 @@ fn main() {
     thread::spawn(move || pico::run(a));
 
     let hidden = env::args().any(|a| a == "--background");
-    window::run(app, bell, folder.join("window"), !hidden);
+    window::run(app, bell, stop, folder.join("window"), !hidden);
 }

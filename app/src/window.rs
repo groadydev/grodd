@@ -104,13 +104,19 @@ fn obey(o: &Open, what: &str) {
     }
 }
 
-pub fn run(app: Arc<App>, bell: Bell, folder: PathBuf, show: bool) {
+pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
     let events = EventLoopBuilder::<Ask>::with_user_event().build();
     let tell = events.create_proxy();
     let t = tell.clone();
     thread::spawn(move || loop {
         bell.wait();
         let _ = t.send_event(Ask::Show);
+    });
+
+    let t = tell.clone();
+    thread::spawn(move || {
+        stop.wait();
+        let _ = t.send_event(Ask::Quit);
     });
 
     let (menu, show_item, quit_item) = (Menu::new(), MenuItem::new(format!("Open {NAME}"), true, None), MenuItem::new("Quit", true, None));
