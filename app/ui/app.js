@@ -171,7 +171,7 @@ const mirror = {
       ...s.info, done: s.info.done / 100, note: C.wrap(s.info.note), wanted: s.wanted, mission: s.mission, dead: s.dead, profile: s.profile,
       missionAge: s.announce ? t - this.missionAt : 1e9, deadAge: t - this.deadAt, profileAge: t - this.profileAt,
       period: s.music?.period || 0, beat: s.music?.period ? ((t - this.beatAt) % s.music.period + s.music.period) % s.music.period : 0,
-      goatee: s.goatee, every: s.talk.every * 1000, who: s.talk.who, say: this.say } });
+      look: s.dress, every: s.talk.every * 1000, who: s.talk.who, say: this.say } });
   }
 };
 const hovered = { canvas: null, scene: null, since: 0 };

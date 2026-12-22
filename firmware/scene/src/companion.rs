@@ -1,6 +1,6 @@
 //! Follows the messages from the PC and decides what to show.
 use crate::words::TITLE_MAX;
-use crate::{render, Data, Frame, Info, Scene, Sky, LONG_AGO, TALK_EVERY, TALK_FIRST, TALK_LAST};
+use crate::{render, Data, Dress, Frame, Info, Scene, Sky, LONG_AGO, TALK_EVERY, TALK_FIRST, TALK_LAST};
 
 /// Every scene stays at least this long: the wake-up plays to its end, and
 /// others open their eyes before the next one.
@@ -68,7 +68,7 @@ pub struct Companion {
     mission_at: i64,
     /// When there was a beat, and the time between beats.
     beat: (i64, i64),
-    goatee: bool,
+    dress: Option<&'static Dress>,
     look: Look,
 }
 
@@ -76,7 +76,7 @@ impl Companion {
     pub fn new(now: i64) -> Self {
         Companion {
             scene: Scene::Boot, from: None, changed: now, seed: 0, heard: None, say: Text::EMPTY,
-            dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO, beat: (0, 0), goatee: false,
+            dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO, beat: (0, 0), dress: None,
             look: Look { brightness: 0x8f, flip: false, invert: false, off: false },
             now: State {
                 scene: Scene::Calm, wanted: None, dead: false, profile: None, mission: Text::EMPTY, announce: true,
@@ -114,10 +114,11 @@ impl Companion {
                 (self.now.left, self.now.done) = (Text::new(p[4]), number(p[5], 100).unwrap_or(0) as i32);
                 (self.now.round, self.now.note) = (Text::new(p[6]), Text::new(p[7]));
             }
-            // How soon the next beat is, the time between beats, and a 1 for the goatee.
+            // How soon the next beat is, the time between beats, a 1 that
+            // older firmware takes for a goatee, and what to wear.
             ("beat", 2..) => {
                 self.beat = (now + number(p[0], 5000).unwrap_or(0), number(p[1], 5000).unwrap_or(0));
-                self.goatee = p[2] == "1";
+                self.dress = Dress::from_name(p[3]);
             }
             ("companion", 5..) => {
                 let Some(scene) = Scene::from_name(p[0]) else { return };
@@ -158,7 +159,7 @@ impl Companion {
             wanted: s.wanted, mission: s.mission.get(), dead: s.dead, profile: s.profile,
             mission_age: if s.announce { now - self.mission_at } else { LONG_AGO },
             dead_age: now - self.dead_at, profile_age: now - self.profile_at,
-            beat: if self.beat.1 > 0 { (now - self.beat.0).rem_euclid(self.beat.1) } else { 0 }, period: self.beat.1, goatee: self.goatee,
+            beat: if self.beat.1 > 0 { (now - self.beat.0).rem_euclid(self.beat.1) } else { 0 }, period: self.beat.1, dress: self.dress,
             every: s.every, who: s.who.get(), say: self.say.get(),
             info: Info {
                 time: s.time.get(), date: s.date.get(), temp: s.temp.get(), sky: s.sky,

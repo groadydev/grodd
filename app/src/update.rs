@@ -81,6 +81,18 @@ fn end(app: &App, error: Option<&str>) {
     (u.step, u.error) = ("", error.map(String::from));
 }
 
+fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs()) }
+
+/// GitHub only answers so often in an hour, for everybody on the same connection
+/// together. This says when it will again, if that is the problem.
+fn busy(answer: &str, now: u64) -> Option<String> {
+    let r: Value = serde_json::from_str(answer).ok()?;
+    let core = &r["resources"]["core"];
+    if core["remaining"].as_u64()? > 0 { return None }
+    let minutes = core["reset"].as_u64()?.saturating_sub(now).div_ceil(60).clamp(1, 60);
+    Some(format!("GitHub is busy. Try again in {minutes} minute{}", if minutes == 1 { "" } else { "s" }))
+}
+
 /// Asks GitHub what the newest version is. Tells whether it answered. A quiet check
 /// does not mention it when it did not.
 pub fn check(app: &App, quiet: bool) -> bool {
@@ -88,9 +100,12 @@ pub fn check(app: &App, quiet: bool) -> bool {
     let answer = download("api.github.com", LATEST, 1_000_000);
     let latest = answer.and_then(|a| read(&String::from_utf8_lossy(&a)));
     let answered = latest.is_some();
-    let error = (!answered && !quiet).then_some("Can't reach GitHub right now");
+    let error = (!answered && !quiet).then(|| {
+        let limit = download("api.github.com", "/rate_limit", 100_000); // asking this is always allowed
+        busy(&String::from_utf8_lossy(&limit.unwrap_or_default()), now()).unwrap_or_else(|| "Can't reach GitHub right now".into())
+    });
     if latest.is_some() { app.update.lock().unwrap().latest = latest }
-    end(app, error);
+    end(app, error.as_deref());
     answered
 }
 
@@ -158,6 +173,14 @@ mod tests {
         assert!(has(&format!("{a}.{b}.{}", c + 1)) && has(&format!("{a}.{}.0", b + 10)) && has(&format!("{}.0.0", a + 1)));
         assert!(!has("next"));
         assert!(number("1.10.0") > number("1.9.9"));
+    }
+
+    #[test]
+    fn says_when_github_is_busy() {
+        let answer = |left: u32| format!(r#"{{"resources": {{"core": {{"remaining": {left}, "reset": 1000}}}}}}"#);
+        assert_eq!(busy(&answer(0), 850).unwrap(), "GitHub is busy. Try again in 3 minutes");
+        assert_eq!(busy(&answer(0), 1005).unwrap(), "GitHub is busy. Try again in 1 minute");
+        assert_eq!((busy(&answer(5), 850), busy("", 0)), (None, None));
     }
 
     #[test]

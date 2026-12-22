@@ -505,10 +505,112 @@
   // in a game that has no outfit of its own.
   const NOTES = [['...##', '...##', '...#.', '...#.', '.###.', '####.', '.##..'],
     ['..######', '..#....#', '..#....#', '..#....#', '###..###', '###..###']];
-  // A solid moustache, grey hair down to the chin, and the smile between them.
-  const GOATEE = mirror(['.........####.', '.....#########', '...###########', '..######......', '.xxx..........', '.xxx..........', '.xxx..##......',
-    '.xxx...##.....', '.xxx....######', '.xxxx.....####', '..xxxx........', '..xxxxxxxxxxxx', '...xxxxxxxxxxx', '....xxxxx#####', '......xx######', '........######'])
-    .map((r, y) => r.replace(/x/g, (_, x) => (x + y) % 2 ? '#' : '.'));
+  // Looks for some artists and albums. Each is a picture of the whole screen that
+  // moves with the head, plus what a glint may light up and what stands still.
+  const GREY = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+  const tone = (x, y, k) => k * 16 > GREY[y & 3][x & 3] + 0.5;   // k from 0 dark to 1 lit
+  const rough = (x, y) => { const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return v - Math.floor(v); };
+  const hair = rows => mirror(rows).map((r, y) => r.replace(/x/g, (_, x) => (x + y) % 2 ? '#' : '.'));
+  // A moustache, hair down to the chin, and the smile between them.
+  const GOATEE = hair(['.........####.', '.....#########', '...###########', '..######......', '.xxx..........', '.xxx..........', '.xxx..##......',
+    '.xxx...##.....', '.xxx....######', '.xxxx.....####', '..xxxx........', '..xxxxxxxxxxxx', '...xxxxxxxxxxx', '....xxxxx#####', '......xx######', '........######']);
+  const THIN = hair(['.......#####..', '....########..', '..###.........', '..#...........', '..x...........', '..x...........', '..x...##......',
+    '..x....##.....', '..x.....######', '..x.......####', '..xx..........', '...xx.........', '....xx....xxxx', '.....xxxxx####', '.......xx#####']);
+  const SHORT = hair(['.......####.', '...#########', '..####......', '.xxx..##....', '.xxx...#####', '.xxx........', '..xxxx......', '..xxxxxxxxxx', '...xxxxx####', '.....x######', '.......#####']);
+  // Fills in every point where fn says so. u is how far it is from the middle.
+  const each = (f, y0, y1, fn, c = 1) => { for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) if (fn(Math.abs(x + 0.5 - 64), y, x)) f.set(x, y, c); };
+  const arch = (d, r, p) => Math.max(0, 1 - Math.abs(d / r) ** p) ** (1 / p);
+  // Glasses: a frame, and lenses cut out of it. `inside` says what shows in a lens.
+  function glasses(f, g, y0, frame, lens, inside) {
+    each(f, y0, y0 + 18, (u, y, x) => frame(u, y - y0) && (!lens(u, y - y0) || inside(x, y - y0)));
+    each(g, y0, y0 + 18, (u, y) => frame(u, y - y0) && lens(u, y - y0));
+  }
+  const streaks = (x, j) => { const v = x - (x < 64 ? 38 : 73) + j; return (v > 13 && v < 16) || (v > 17 && v < 19); };
+  const wraparound = (f, g) => glasses(f, g, 27,
+    (u, j) => j >= 2.5 * (u / 40) ** 2 && u < 40 && j < Math.max(6, 13 * arch(u - 17, u < 17 ? 17 : 27, 2)),
+    (u, j) => u > 5 && u < 31 && j >= 2.5 * (u / 40) ** 2 + 2 && j < 11 * arch(u - 17, u < 17 ? 12.5 : 15, 2), streaks);
+  const shield = (f, g) => glasses(f, g, 26,
+    (u, j) => u < 40 && j < (u < 3 ? 6 : Math.max(u > 30 ? 6 : 0, 17 * arch(u - 19, 18, 2.6))),
+    (u, j) => u > 3 && u < 35 && j > 3 && j < 15.5 * arch(u - 19, 16, 2.6), streaks);
+  const shutters = (f, g) => glasses(f, g, 26,
+    (u, j) => (u < 40 && j > 2 && j < 6) || j < 17 * arch(u - 19, 17, 4) && j >= 8 - 8 * arch(u - 19, 17, 5),
+    (u, j) => u > 4.5 && u < 33.5 && j > 1 && j < 15 * arch(u - 19, 15, 4), (x, j) => j % 3 === 1);
+  const square = (f, g) => glasses(f, g, 26,
+    (u, j) => (u < 40 && j > 2 && j < 6) || Math.hypot(0, j) < 17 && Math.abs((u - 18) / 15.5) ** 3 + Math.abs((j - 8) / 8.6) ** 3 < 1,
+    (u, j) => Math.abs((u - 18) / 12.5) ** 3 + Math.abs((j - 8.5) / 6) ** 3 < 1, (x, j) => tone(x, j, (j - 8) / 9));
+  // A beard along the jaw. dense says how much hair there is at (u, y).
+  function jaw(f, dense, ragged) {
+    each(f, 40, 59, (u, y, x) => {
+      const low = 36 + 23 * arch(u, 37, 2.2) - (ragged ? 3 * rough(x >> 1, 7) : 0), high = u < 15 ? 43 + (u / 15) ** 2 * 2 : 45 - (u - 15) * 0.35;
+      return y < low && y >= high && tone(x, y, dense(u, y, x));
+    });
+    each(f, 47, 54, (u, y) => (u / 11) ** 2 + ((y - 50) / 3.6) ** 2 < 1, 0);
+    f.art(MOUTH.smile.slice(1), 58, 48);
+  }
+  // The shape of a head that fits between the headphones.
+  const head = (u, y, wide = 37) => y >= 21 && y < 59 && u < (y < 38 ? wide * arch(38 - y, 18, 2.3) : wide * (0.2 + 0.8 * arch(y - 38, 21.8, 2)));
+  const LOOK = {
+    kanye:  { eyes: 1, draw: f => f.art(GOATEE, 50, 43) },
+    ye:     { draw: (f, g) => { wraparound(f, g); f.art(GOATEE, 50, 43); } },
+    dropout:{ eyes: 1, draw: f => f.art(THIN, 50, 43) },
+    late:   { draw: (f, g) => { shield(f, g); f.art(THIN, 50, 44); } },
+    graduation: { draw: (f, g) => { shutters(f, g); f.art(GOATEE, 50, 43); } },
+    heartbreak: { draw: (f, g) => { jaw(f, u => 1.15 - u / 34); square(f, g); } },
+    fantasy: { calm: 1, draw(f, g, s) {
+      square(f, g); f.art(SHORT, 52, 43);
+      const top = u => 53 + Math.max(0, u - 15) ** 1.25 * 0.075, lapel = (u, y) => u - 15 + (y - 55) * 0.9;
+      each(s, 50, 64, (u, y, x) => u > 14 && u < 62 && y >= top(u) && (y < top(u) + 1.5 || tone(x, y, 0.2) || Math.abs(lapel(u, y) - 9) < 0.8));
+      each(s, 56, 64, (u, y) => u < 15 - (y - 56) * 0.9 && !(u < (y < 59 ? 3.5 - (y - 56) * 0.6 : 2 + (y - 59) * 0.5)) && Math.abs(u - 6 - (y - 56) * 0.2) > 0.6);
+      s.art(['#...#', '##.##', '#####'], 92, 60);
+    } },
+    yeezus: { bare: 1, draw(f, g) {
+      each(f, 21, 59, (u, y, x) => {
+        if (!head(u, y)) return false;
+        if (!head(u + 1.5, y) || !head(u, y - 1)) return true;
+        const dx = x + 0.5 - 64, dy = y - 44, r = Math.hypot(dx, dy * 1.15), ring = Math.floor(r / 4.6);
+        if (r > 23) return rough(x >> 1, y >> 1) > 0.42 && (x + y * 2) % 5 > 0;     // small stones
+        const n = Math.max(1, Math.round(ring * 5)), a = (Math.atan2(dy, dx) / 6.2832 + 1) * n + ring * 0.5;
+        return r < 2.6 || (r % 4.6 > 1.5 && ring > 0 && a % 1 > 0.27);              // rings of big ones
+      });
+      each(g, 21, 59, (u, y) => head(u, y));
+    } },
+    pablo:  { eyes: 1, bare: 1, cap: 1, draw(f) {
+      jaw(f, (u, y, x) => (u < 22 ? 1.1 : 2.1 - u / 22) - 0.45 * rough(x, y), true);
+      const crown = (u, y) => y >= 2 && y < 20 && u < 33 * arch(20 - y, 18.5, 2.8), peak = u => (u / 29) ** 2 * 2.5;
+      each(f, 2, 20, (u, y, x) => crown(u, y) && (!crown(u + 2, y) || !crown(u, y - 2) || tone(x, y, 0.2) || Math.abs(u - 13 * arch(20 - y, 18.5, 2)) < 0.6));
+      each(f, 13, 24, (u, y) => u < 30 && y >= 15 + peak(u), 0);                 // a shadow around the peak
+      each(f, 16, 24, (u, y) => u < 29 && y >= 16.5 + peak(u) && y < 20 + peak(u) * 0.8);
+    } },
+    donda:  { draw(f) {
+      each(f, 21, 59, (u, y, x) => {
+        if (!head(u, y)) return false;
+        if (!head(u + 1.5, y) || !head(u, y - 1.5)) return true;
+        const dx = x + 0.5 - 64, dip = (a, b, rx, ry) => Math.max(0, 1 - ((u - a) / rx) ** 2 - ((y - b) / ry) ** 2);
+        const k = 0.52 - dx / 150 - ((y - 36) / 60) ** 2 - 0.5 * dip(15, 37, 11, 6) + 0.35 * dip(0, 41, 4, 9) - 0.35 * dip(0, 51.5, 10, 2.2) - 0.25 * (u / 37) ** 4;
+        return tone(x, y, k);
+      });
+    } },
+    vultures: { draw(f, g) {
+      const holes = [[4, 27, 1.3, 1.3], [12, 28, 1.3, 1.3], [12.5, 36, 7.5, 4.6], [2.5, 44.5, 1, 1.6], [4, 49, 1.2, 1.2], [4, 52.5, 1.2, 1.2], [4, 56, 1.2, 1.2], [10, 48, 1.2, 1.2], [10, 51.5, 1.2, 1.2], [10, 55, 1.2, 1.2], [19, 46, 1.2, 1.2]];
+      each(f, 21, 59, (u, y) => head(u, y, 27) && !holes.some(([a, b, rx, ry]) => ((u - a) / rx) ** 2 + ((y + 0.5 - b) / ry) ** 2 < 1));
+      each(f, 34, 38, u => u > 26 && u < 40);
+      for (const x of [49, 74]) f.rect(x, 34, 5, 4);
+    } }
+  };
+  for (const k in LOOK) {
+    const l = LOOK[k]; l.lit = new Frame(); l.glass = new Frame(); l.still = new Frame();
+    l.draw(l.lit, l.glass, l.still);
+  }
+  // Draws a look n lower, with the same glint as on the aviators.
+  function dress(f, look, n, t) {
+    const sweep = (t % 3400) / 3400 * 150 - 3;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const d = x + y - sweep;
+      if (look.still.px[y * W + x]) f.set(x, y);
+      if (y + n < H && (look.lit.px[y * W + x] || (look.glass.px[y * W + x] && d > 0 && d < 5))) f.set(x, y + n);
+    }
+    if (look.cap) f.rect(0, 15, W, 1, 0);                    // the two colours of the panel meet here
+  }
   // How far the head is down: all the way on the beat, up in between. Without a
   // known beat it only sways a little.
   function nod(t, d) {
@@ -520,14 +622,14 @@
   function paw(f, x, y, w, h) { f.round(x - 1, y - 1, w + 2, h + 2, 5, 0); f.round(x, y, w, h, 4); }
   const ACTS = {
     music(f, t, open, d) {
-      const n = nod(t, d), y = 16 + n;
-      for (let x = 18; x < 110; x++) {                      // the headband
+      const look = LOOK[d.look], n = nod(t, d) >> (look?.calm ? 1 : 0), y = 16 + n;
+      if (!look?.cap) for (let x = 18; x < 110; x++) {                      // the headband
         const u = (x + 0.5 - 64) / 46, top = y + 24 - 24 * Math.sqrt(1 - u * u);
         f.rect(x, Math.round(top), 1, Math.abs(x + 0.5 - 64) > 40 ? 5 : 3);
       }
-      sprout(f, n > 2 ? 'perky' : 'calm', 64, 0, n > 2 ? 2 : 1);
-      face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 20, look: { x: 0, y: 0 }, mouth: !d.goatee, wear: { w: 24, h: 22, cheek: 0.55, blush: false, mouth: 'smile' } });
-      if (d.goatee) f.art(GOATEE, 50, 43 + n);
+      if (!look?.bare) sprout(f, n > 2 ? 'perky' : 'calm', 64, 0, n > 2 ? 2 : 1);
+      if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 20, look: { x: 0, y: 0 }, mouth: !look, wear: { w: 24, h: 22, cheek: 0.55, blush: false, mouth: 'smile' } });
+      if (look) dress(f, look, n, t);
       for (const x of [13, 104]) { f.round(x, 27 + n, 11, 23, 4); f.rect(x === 13 ? 21 : 106, 30 + n, 1, 17, 0); }
       for (const [i, x, o] of [[0, 8, 0], [1, 112, 0.5]]) {  // notes drift up in the corners
         const p = (t / 2600 + o) % 1;
@@ -570,7 +672,7 @@
   // --------------------------------------------------------------- screens
   const PX = 49, PW = 76;                                   // content panel
   const label = (f, s) => f.text(s, PX, 5);
-  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, beat: 0, period: 0, goatee: false, left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
+  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, beat: 0, period: 0, look: '', left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
 
   function cloud(f, x, y) {
     for (const [c, g] of [[1, 0], [0, 2]]) {
@@ -858,7 +960,7 @@
   }
 
   // Raw art and still pictures for tools/firmware-art.js.
-  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, GOATEE, DROP, BLOOD, LOOKS, aviators, beard, SMALL, PROFILES };
+  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, LOOK, DROP, BLOOD, LOOKS, aviators, beard, SMALL, PROFILES };
   const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), ACTS: Object.keys(ACTS), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
   if (typeof module !== 'undefined') module.exports = api; else root.Companion = api;
 })(this);

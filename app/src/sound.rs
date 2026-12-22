@@ -16,7 +16,7 @@ const GAP: Duration = Duration::from_secs(4);
 
 /// What is playing, and when there is a beat, in seconds like App::now.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Music { pub name: String, pub title: Option<String>, pub beat: Option<(f64, f64)>, /** Heard, or only remembered. */ pub heard: bool, pub goatee: bool }
+pub struct Music { pub name: String, pub title: Option<String>, pub beat: Option<(f64, f64)>, /** Heard, or only remembered. */ pub heard: bool, pub dress: &'static str }
 
 struct Player { exe: String, process: u32, loud: bool, device: IMMDevice }
 
@@ -151,12 +151,22 @@ pub fn run(app: Arc<App>) {
 
 /// What a music app tells Windows about its song, for the buttons on a keyboard.
 #[derive(Clone, PartialEq, Debug)]
-struct Now { key: String, title: String, goatee: bool, /** When it would have started, by our clock. */ began: f64 }
+struct Now { key: String, title: String, dress: &'static str, /** When it would have started, by our clock. */ began: f64 }
 
-/// Some artists deserve one.
-fn goatee(artist: &str, title: &str) -> bool {
-    let (artist, title) = (artist.to_lowercase(), title.to_lowercase());
-    artist.contains("kanye") || title.contains("kanye west") || artist.split([',', '&', ';', '/']).any(|a| matches!(a.trim(), "ye" | "¥$"))
+/// What to wear for this music. The names are those in design/companion.js.
+fn dress(artist: &str, title: &str, album: &str) -> &'static str {
+    let (artist, title, album) = (artist.to_lowercase(), title.to_lowercase(), album.to_lowercase());
+    let ye = artist.split([',', '&', ';', '/', '(', ')']).flat_map(|a| a.split(" feat. ")).any(|a| a.trim() == "ye");
+    let his = ye || ["kanye", "¥$", "kids see ghosts", "the throne"].iter().any(|n| artist.contains(n));
+    if !his { return if title.contains("kanye west") { "kanye" } else { "" } }
+    const ALBUMS: [(&str, &str); 12] = [
+        ("college dropout", "dropout"), ("late registration", "late"), ("graduation", "graduation"), ("808s", "heartbreak"),
+        ("dark twisted fantasy", "fantasy"), ("watch the throne", "kanye"), ("yeezus", "yeezus"), ("life of pablo", "pablo"),
+        ("kids see ghosts", "kanye"), ("donda", "donda"), ("vultures", "vultures"), ("bully", "ye"),
+    ];
+    if let Some((_, look)) = ALBUMS.iter().find(|a| album.contains(a.0)) { return look }
+    if album.split(['(', '[']).next().unwrap_or("").trim() == "ye" { return "kanye" }
+    if ye { "ye" } else { "kanye" }
 }
 
 fn now_playing(app: &App, exe: &str) -> Result<Option<Now>> {
@@ -175,7 +185,7 @@ fn now_playing(app: &App, exe: &str) -> Result<Option<Now>> {
         // The place it told, plus the time since then.
         let clock = unsafe { GetSystemTimePreciseAsFileTime() };
         let since = ((clock.dwHighDateTime as i64) << 32 | clock.dwLowDateTime as i64) - told;
-        return Ok(Some(Now { key, goatee: goatee(&artist, &title), title, began: app.now() - (line.Position()?.Duration + since) as f64 / 1e7 }));
+        return Ok(Some(Now { key, dress: dress(&artist, &title, &about.AlbumTitle()?.to_string()), title, began: app.now() - (line.Position()?.Duration + since) as f64 / 1e7 }));
     }
     Ok(None)
 }
@@ -256,14 +266,21 @@ fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Op
         if let Some((at, every)) = guide.known().filter(|_| heard.is_none() && start < f64::MAX) { tracker.expect(Beat { at: (at - start) * 100.0, period: every * 100.0 }) }
         if saved.elapsed() > Duration::from_secs(20) { saved = Instant::now(); songs.save(); }
         drop(songs);
-        app.hear(Some(Music { name: name.clone(), title: song.as_ref().map(|s| s.title.clone()), beat, heard: heard.is_some(), goatee: song.as_ref().is_some_and(|s| s.goatee) }));
+        app.hear(Some(Music { name: name.clone(), title: song.as_ref().map(|s| s.title.clone()), beat, heard: heard.is_some(), dress: song.as_ref().map_or("", |s| s.dress) }));
     };
     app.songs.lock().unwrap().save();
     done
 }
 
 #[test]
-fn who_gets_a_goatee() {
-    for (artist, title) in [("Kanye West", "x"), ("JAY-Z & Kanye West", "x"), ("Ye", "x"), ("¥$, Ty Dolla $ign", "x"), ("Someone", "Song (feat. Kanye West)")] { assert!(goatee(artist, title), "{artist}") }
-    for (artist, title) in [("", ""), ("Yeah Yeah Yeahs", "Ye"), ("Yeat", "x")] { assert!(!goatee(artist, title), "{artist}") }
+fn what_to_wear() {
+    for (artist, look) in [("Kanye West", "kanye"), ("JAY-Z & Kanye West", "kanye"), ("¥$, Ty Dolla $ign", "kanye"), ("Kids See Ghosts", "kanye"), ("Ye", "ye"),
+        ("Ye, Ty Dolla $ign", "ye"), ("Someone feat. Ye", "ye"), ("", ""), ("Yeah Yeah Yeahs", ""), ("Yeat", "")] { assert_eq!(dress(artist, "Ye", ""), look, "{artist}") }
+    assert_eq!(dress("Someone", "Song (feat. Kanye West)", "Graduation"), "kanye");
+    for (album, look) in [("The College Dropout", "dropout"), ("Late Registration (Deluxe)", "late"), ("Graduation", "graduation"), ("808s & Heartbreak", "heartbreak"),
+        ("My Beautiful Dark Twisted Fantasy", "fantasy"), ("Watch the Throne (Deluxe)", "kanye"), ("Yeezus", "yeezus"), ("The Life of Pablo", "pablo"), ("ye", "kanye"),
+        ("KIDS SEE GHOSTS", "kanye"), ("Donda (Deluxe)", "donda"), ("VULTURES 1", "vultures"), ("VULTURES 2", "vultures"), ("BULLY", "ye")] {
+        assert_eq!((dress("Kanye West", "x", album), dress("Ye", "x", album)), (look, look), "{album}");
+    }
+    assert_eq!((dress("Vitamin C", "Graduation", "Graduation"), dress("Kanye West", "x", "Jesus Is King")), ("", "kanye"));
 }

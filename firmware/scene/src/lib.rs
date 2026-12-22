@@ -52,7 +52,7 @@ pub struct Data<'a> {
     /// The music: milliseconds since a beat, and between beats. 0 means unknown.
     pub beat: i64,
     pub period: i64,
-    pub goatee: bool,
+    pub dress: Option<&'static Dress>,
     /// Milliseconds between spoken lines, 0 for never.
     pub every: i64,
     /// Who speaks and what, instead of the built-in lines.
@@ -79,7 +79,7 @@ impl Default for Data<'_> {
     fn default() -> Self {
         Data {
             wanted: None, mission: b"", mission_age: LONG_AGO, dead: false, dead_age: LONG_AGO, profile: None,
-            profile_age: LONG_AGO, beat: 0, period: 0, goatee: false, every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
+            profile_age: LONG_AGO, beat: 0, period: 0, dress: None, every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
         }
     }
 }
@@ -355,15 +355,39 @@ fn minecraft(f: &mut Frame, t: i64, open: f64) {
 
 /// The aviators with the glint that sweeps across them.
 fn aviators(f: &mut Frame, y0: i32, t: i64, opaque: bool) {
-    let sweep = (t % 3400) as f64 / 3400.0 * 150.0 - 30.0;
     for (j, y) in (0..AVIATORS.len()).zip(y0..H) {
-        // The glint covers the columns x where 0 < x + j - sweep < 5.
-        let (from, to) = (libm::floor(sweep) as i32 + 1 - j as i32, libm::ceil(sweep) as i32 + 5 - j as i32);
-        let mut glint = 0u128;
-        for x in from.max(0)..to.min(W) { glint |= 1 << x }
         let row = &mut f.rows[y as usize];
         if opaque { *row &= !GLASS[j] }
-        *row |= AVIATORS[j] | (glint & GLASS[j]);
+        *row |= AVIATORS[j] | (glint(t, -30.0, j as i32) & GLASS[j]);
+    }
+}
+
+/// The columns x of row j that the glint covers: 0 < x + j - sweep < 5.
+fn glint(t: i64, start: f64, j: i32) -> u128 {
+    let sweep = (t % 3400) as f64 / 3400.0 * 150.0 + start;
+    let (from, to) = (libm::floor(sweep) as i32 + 1 - j, libm::ceil(sweep) as i32 + 5 - j);
+    (from.max(0)..to.min(W)).fold(0, |row, x| row | 1 << x)
+}
+
+/// What it wears for some music: a picture that moves with the head, where a glint
+/// may show, and what stands still.
+pub struct Dress {
+    pub name: &'static str,
+    /// Its own eyes show, there is no sprout or headband, it wears a cap, it nods less.
+    eyes: bool, bare: bool, cap: bool, calm: bool,
+    lit: &'static [u128], glass: &'static [u128], still: &'static [u128],
+}
+
+impl Dress {
+    pub fn from_name(name: &str) -> Option<&'static Dress> {
+        DRESSES.iter().find(|d| d.name == name)
+    }
+
+    fn draw(&self, f: &mut Frame, n: i32, t: i64) {
+        f.picture(self.still, 0);
+        f.picture(self.lit, n);
+        for (glass, j) in self.glass.iter().zip(0..H - n) { f.rows[(j + n) as usize] |= glass & glint(t, -3.0, j) }
+        if self.cap { f.rows[15] = 0 } // the two colours of the panel meet here
     }
 }
 
@@ -459,18 +483,21 @@ fn paw(f: &mut Frame, x: i32, y: i32, w: i32, h: i32) {
 }
 
 fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
-    let n = nod(t, d);
-    for x in 18..110 { // the headband
+    let is = |what: fn(&Dress) -> bool| d.dress.is_some_and(what);
+    let n = nod(t, d) >> is(|l| l.calm) as i32;
+    for x in 18..if is(|l| l.cap) { 0 } else { 110 } { // the headband
         let from_middle = x as f64 + 0.5 - 64.0;
         let u = from_middle / 46.0;
         let top = (16 + n) as f64 + 24.0 - 24.0 * libm::sqrt(1.0 - u * u);
         f.rect(x, round(top), 1, if libm::fabs(from_middle) > 40.0 { 5 } else { 3 }, true);
     }
     let down = n > 2;
-    sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, 64, 0, 1 + down as i32);
-    let wear = Mood { h: 22, cheek: 0.55, blush: false, ..BASE };
-    face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 20, look: Some((0, 0)), mouth: !d.goatee, ..FULL });
-    if d.goatee { f.art(GOATEE, 50, 43 + n) }
+    if !is(|l| l.bare) { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, 64, 0, 1 + down as i32) }
+    if d.dress.is_none_or(|l| l.eyes) {
+        let wear = Mood { h: 22, cheek: 0.55, blush: false, ..BASE };
+        face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 20, look: Some((0, 0)), mouth: d.dress.is_none(), ..FULL });
+    }
+    if let Some(dress) = d.dress { dress.draw(f, n, t) }
     for (x, seam) in [(13, 21), (104, 106)] {
         f.round(x, 27 + n, 11, 23, 4, true);
         f.rect(seam, 30 + n, 1, 17, false);
