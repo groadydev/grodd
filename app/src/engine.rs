@@ -33,6 +33,12 @@ pub struct Engine {
     pin: Option<(String, Found)>,
     /// A note, and when it goes away.
     note: Option<(String, f64)>,
+    /// What the button chose, and when. No screen means the character itself.
+    view: Option<(Option<&'static str>, f64)>,
+    /// For the button: what is on the screen, whether it went dark, and whether there is weather.
+    shown: String,
+    dark: bool,
+    forecast: bool,
     focus: Option<Focus>,
     /// Since when you have been at the PC, for reminders.
     active_since: Option<f64>,
@@ -49,7 +55,23 @@ impl Engine {
         self.note = (!text.is_empty()).then(|| (text.to_string(), now + s.number("notes.seconds") as f64));
     }
 
+    /// The button: character, clock, weather, focus, and back to the character.
+    /// It goes on from what is on the screen. A note is put away first.
+    pub fn press(&mut self, now: f64) {
+        if self.note.take().is_some() { return }
+        let next = match &*self.shown {
+            _ if self.dark => Some("clock"),
+            "clock" if self.forecast => Some("weather"),
+            "clock" | "weather" => Some("focus"),
+            "focus" => None,
+            _ => Some("clock"),
+        };
+        (self.pin, self.view, self.dark) = (None, Some((next, now)), false);
+        self.shown = next.unwrap_or("calm").into();
+    }
+
     pub fn hold(&mut self, scene: Option<&str>, example: Found) {
+        self.view = None;
         self.pin = scene.filter(|s| MOODS.contains(s) || OUTFITS.contains(s) || SCREENS.contains(s)).map(|s| (s.to_string(), example));
     }
 
@@ -91,29 +113,38 @@ impl Engine {
             Doing { scene: "calm".into(), reason: "Not following your PC".into(), report: None }
         };
         let mut found = report.map(|r| watch::read(&r)).unwrap_or_default();
-        let playing = OUTFITS.contains(&&*scene);
+        let (playing, asleep) = (OUTFITS.contains(&&*scene), scene == "asleep");
 
         if self.focus.as_ref().is_some_and(|f| f.ends.is_some_and(|e| now >= e)) { self.advance(s, now) }
         self.remind(s, now, seen.idle, playing);
         if self.note.as_ref().is_some_and(|n| now >= n.1) { self.note = None }
 
-        if !playing && scene != "asleep" {
+        self.forecast = weather.is_some();
+        // After choosing the character, it is left alone for a turn, or until the timer stops.
+        let alone = match self.view {
+            Some((None, at)) => self.focus.is_some() || now - at < s.number("screens.every") as f64,
+            _ => false,
+        };
+        if !alone && matches!(self.view, Some((None, _))) || self.view.is_some_and(|v| v.0 == Some("weather")) && weather.is_none() { self.view = None }
+        if !playing && !asleep {
             let resting = scene == "calm";
             if resting {
                 scene = match s.text("mood") { "mix" => MIX[(now / 45.0) as usize % MIX.len()], mood => mood }.to_string();
-                if s.text("clock.show") == "always" { scene = "clock".into() }
+                if s.text("clock.show") == "always" && !alone { scene = "clock".into() }
             }
-            if resting || s.on("screens.while_working") {
+            if !alone && (resting || s.on("screens.while_working")) {
                 if let Some(turn) = Self::turn(s, now, weather.is_some()) { scene = turn.into() }
             }
         }
         if let Some(f) = &self.focus {
             reason = format!("{}{}", if f.working { "Focusing" } else { "On a break" }, if f.ends.is_none() { ", paused" } else { "" });
-            scene = if f.working { "focus" } else { "happy" }.into();
+            if !alone { scene = if f.working { "focus" } else { "happy" }.into() }
         }
+        if let Some((Some(screen), _)) = self.view { (scene, reason) = (screen.into(), "Showing what you picked".into()) }
         if let Some((held, example)) = &self.pin {
             (scene, found, reason) = (held.clone(), example.clone(), "Showing what you picked".into());
         }
+        self.shown = scene.clone();
         if self.note.is_some() { (scene, reason) = ("message".into(), "Showing a note".into()) }
 
         let mut info = Self::clock(s, today);
@@ -132,8 +163,16 @@ impl Engine {
             Timer { phase: if f.working { "work" } else { "rest" }, round: f.round, paused: f.ends.is_none(), left: left.round() as i64 }
         });
 
-        let look = self.screen(s, today, &scene, seen.idle);
-        let mut out = State { reason, info, look, pinned: self.pin.as_ref().map(|p| p.0.clone()), playing, timer, announce: true, ..State::default() };
+        if timer.is_none() && scene == "focus" { // what the timer would start with
+            (info.left, info.round) = (format!("{:02}:00", s.number("focus.work")), format!("1/{}", s.number("focus.rounds")));
+        }
+
+        // Pressing the button lights the screen up again, for as long as moving the mouse would.
+        let untouched = self.view.map_or(seen.idle, |v| seen.idle.min(now - v.1));
+        let resting = scene == "asleep" || asleep && self.view.is_some() && self.note.is_none() && self.focus.is_none();
+        let look = self.screen(s, today, resting, untouched);
+        self.dark = look.off;
+        let mut out = State { reason, info, look, pinned: self.pin.as_ref().map(|p| p.0.clone()).or(self.view.and_then(|v| v.0).map(String::from)), playing, timer, announce: true, ..State::default() };
         if OUTFITS.contains(&&*scene) {
             let on = |key: &str| s.on(&format!("games.{scene}.{key}"));
             out.wanted = found.wanted.filter(|_| on("stars"));
@@ -182,7 +221,7 @@ impl Engine {
         }
     }
 
-    fn screen(&self, s: &Settings, today: Today, scene: &str, idle: f64) -> Look {
+    fn screen(&self, s: &Settings, today: Today, resting: bool, idle: f64) -> Look {
         let mut level = s.number("screen.brightness");
         let time = format!("{:02}:{:02}", today.hour, today.minute);
         if s.on("screen.night") && within(&time, s.text("screen.night_from"), s.text("screen.night_to")) {
@@ -193,7 +232,7 @@ impl Engine {
             // Eyes notice changes in dim light more, so the low end gets finer steps.
             brightness: (255.0 * (level as f64 / 100.0).powi(2)).round().max(1.0) as u8, level,
             flip: s.on("screen.flip"), invert: s.on("screen.invert"),
-            off: level == 0 || (scene == "asleep" && self.pin.is_none() && after > 0.0 && idle >= after),
+            off: level == 0 || (resting && self.pin.is_none() && after > 0.0 && idle >= after),
         }
     }
 
@@ -354,6 +393,82 @@ mod tests {
         assert_eq!((&*s.scene, s.wanted, s.profile, s.pinned.as_deref()), ("gta", Some(5), Some(4), Some("gta")));
         w.e.hold(Some("nonsense"), Found::default());
         assert!(w.see().pinned.is_none());
+    }
+
+    #[test]
+    fn the_button() {
+        let mut w = World::new("button");
+        let press = |w: &mut World| { w.e.press(w.now); w.now += 1.0; let s = w.see(); (s.scene, s.pinned) };
+        let on = |s: &str| (s.to_string(), Some(s.to_string()));
+        let calm = || ("calm".to_string(), None);
+        assert_eq!([press(&mut w), press(&mut w), press(&mut w)], [on("clock"), on("focus"), calm()], "no weather, so it is skipped");
+        w.weather = Some((3.0, "sun"));
+        assert_eq!([press(&mut w), press(&mut w), press(&mut w), press(&mut w)], [on("clock"), on("weather"), on("focus"), calm()]);
+        // The character is left alone for a turn, then the screens come by again.
+        assert_eq!(w.scenes(58), ["calm"]);
+        assert!(w.scenes(60).contains(&"clock".to_string()));
+        // It goes on from a clock that came by itself.
+        while w.see().scene != "clock" { w.now += 1.0 }
+        assert_eq!(press(&mut w), on("weather"));
+        assert_eq!(w.scenes(300), ["weather"], "it stays");
+        w.weather = None;
+        assert!(w.see().pinned.is_none(), "nothing to show any more");
+        // Two quick presses both count.
+        w.e.hold(None, Found::default());
+        w.set(json!({"clock": {"show": "off"}})).see();
+        w.e.press(w.now); w.e.press(w.now);
+        let s = w.see();
+        assert_eq!((&*s.scene, &*s.info.left, &*s.info.round), ("focus", "25:00", "1/4"));
+        // Games, notes and scenes held from the window.
+        press(&mut w);
+        w.play();
+        assert_eq!([press(&mut w), press(&mut w)], [on("clock"), on("focus")]);
+        assert_eq!(press(&mut w), ("gta".to_string(), None));
+        w.seen.front = None;
+        w.e.say(&w.s, "Hi", w.now);
+        assert_eq!(w.see().scene, "message");
+        assert_eq!(press(&mut w), calm(), "the note goes first");
+        w.e.hold(Some("sad"), Found::default());
+        w.see();
+        assert_eq!(press(&mut w), on("clock"));
+        w.e.hold(Some("sad"), Found::default());
+        assert_eq!(w.see().scene, "sad");
+        w.e.hold(None, Found::default());
+        assert_eq!(w.see().scene, "calm");
+        // With "always", the character still shows up when asked for.
+        w.set(json!({"clock": {"show": "always"}}));
+        assert_eq!(w.see().scene, "clock");
+        assert_eq!([press(&mut w), press(&mut w)], [on("focus"), calm()]);
+    }
+
+    #[test]
+    fn the_button_and_a_running_timer() {
+        let mut w = World::new("button-timer");
+        w.e.control(&w.s, "start", w.now);
+        assert_eq!(w.see().scene, "focus");
+        w.e.press(w.now);
+        assert_eq!(w.scenes(200), ["calm"], "the character, and the timer goes on");
+        assert!(w.see().timer.is_some_and(|t| t.left < 1310));
+        w.e.press(w.now); assert_eq!(w.see().scene, "clock");
+        w.e.press(w.now); assert_eq!(w.see().scene, "focus");
+        assert_ne!(w.see().info.left, "25:00");
+    }
+
+    #[test]
+    fn the_button_wakes_a_dark_screen() {
+        let mut w = World::new("button-dark");
+        w.seen.idle = 4000.0;
+        assert!(w.see().look.off);
+        w.e.press(w.now);
+        let s = w.see();
+        assert_eq!((&*s.scene, s.look.off), ("clock", false));
+        w.now += 1801.0;
+        assert!(w.see().look.off, "nobody is there, so it goes dark again");
+        w.e.press(w.now);
+        assert_eq!((w.see().scene.as_str(), w.see().look.off), ("clock", false));
+        w.now += 1801.0;
+        w.seen.idle = 0.0;
+        assert_eq!((w.see().scene.as_str(), w.see().look.off), ("clock", false));
     }
 
     #[test]

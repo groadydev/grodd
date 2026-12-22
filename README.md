@@ -38,6 +38,11 @@ between displays, so go by the names printed on yours.
 3. In the app, open Pico and press Install. The Pico restarts and the companion
    wakes up. Later updates need no button.
 
+Press BOOTSEL while the companion is running to step through the character, the clock,
+the weather, the focus timer, and back to the character. If the button is hard to
+reach, connect a push button between GP6 (pin 9) and GND (pin 8). It does the same.
+The button needs the app to be running, and skips the weather until you pick a town.
+
 Wi-Fi is not used. For a 1.3 inch display (SH1106), set `FIRST_COLUMN` to 2 in
 `firmware/scene/src/display.rs` and build the firmware again.
 

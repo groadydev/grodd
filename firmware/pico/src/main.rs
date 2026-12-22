@@ -2,6 +2,9 @@
 //!
 //! Display: SDA on GP4 (pin 6), SCL on GP5 (pin 7), VCC on 3V3 (pin 36), GND on
 //! pin 38. The PC talks to it over the USB cable, see app/src/pico.rs.
+//!
+//! The BOOTSEL button changes the screen. So does a push button between GP6 (pin 9)
+//! and GND (pin 8), if there is one. The PC is told, and answers with the next screen.
 #![no_std]
 #![no_main]
 
@@ -9,6 +12,7 @@ use core::cell::RefCell;
 use critical_section::Mutex;
 use panic_halt as _;
 use rp2040_hal as hal;
+use embedded_hal::digital::InputPin;
 use hal::fugit::{ExtU32, RateExtU32};
 use hal::pac::{self, interrupt};
 use hal::usb::UsbBus;
@@ -26,7 +30,7 @@ const FRAME: u64 = 33_000; // microseconds, about 30 pictures a second
 const LINE: usize = 192;
 const INBOX: usize = 1024;
 /// Shown in the helper app. Raise it together with FIRMWARE in app/src/pico.rs.
-const VERSION: u16 = 0x0200;
+const VERSION: u16 = 0x0210;
 
 struct Usb {
     device: UsbDevice<'static, UsbBus>,
@@ -67,6 +71,38 @@ fn USBCTRL_IRQ() {
     });
 }
 
+/// Is BOOTSEL held down? It shares a wire with the flash chip the program is read
+/// from, so that has to rest for a moment (about 30 microseconds). Until it is back,
+/// everything must happen in RAM, without interrupts.
+fn bootsel() -> bool {
+    /// Lets go of the wire, waits until it settles, reads it and takes it back.
+    #[inline(never)]
+    #[link_section = ".data.bootsel"]
+    unsafe extern "C" fn read(pin: *mut u32, let_go: u32) -> u32 {
+        let status;
+        core::arch::asm!(
+            "ldr {before}, [{pin}, #4]",
+            "str {value}, [{pin}, #4]",
+            "2:",
+            "subs {value}, #8",
+            "bne 2b",
+            "ldr {value}, [{pin}, #0]",
+            "str {before}, [{pin}, #4]",
+            "dsb",
+            before = out(reg) _,
+            pin = in(reg) pin,
+            value = inlateout(reg) let_go => status,
+        );
+        status
+    }
+    const FLASH_SELECT: *mut u32 = 0x4001_8008 as _; // IO_QSPI: GPIO_QSPI_SS_STATUS, then its CTRL
+    const OUTPUT_OFF: u32 = 2 << 12; // CTRL.OEOVER; also how long to wait
+    const HIGH: u32 = 1 << 17; // STATUS.INFROMPAD
+    // Through a pointer, since RAM is too far from flash for a plain call.
+    let read = core::hint::black_box(read as unsafe extern "C" fn(*mut u32, u32) -> u32);
+    critical_section::with(|_| unsafe { read(FLASH_SELECT, OUTPUT_OFF) } & HIGH == 0)
+}
+
 #[hal::entry]
 fn main() -> ! {
     let mut pac = pac::Peripherals::take().unwrap();
@@ -104,6 +140,9 @@ fn main() -> ! {
     );
     let mut display = Display::new(i2c);
 
+    let mut button = pins.gpio6.into_pull_up_input();
+    let mut held = true; // a button held since the start is not a press
+
     let micros = || timer.get_counter().ticks();
     let mut companion = Companion::new((micros() / 1000) as i64);
     let mut next = micros();
@@ -125,6 +164,14 @@ fn main() -> ! {
             }
             companion.hear(line, now);
         }
+        // Looked at once per picture, which also skips the button's bouncing.
+        let down = button.is_low().unwrap_or(false) || bootsel();
+        if down && !held && companion.connected(now) {
+            critical_section::with(|cs| {
+                if let Some(usb) = USB.borrow_ref_mut(cs).as_mut() { let _ = usb.serial.write(b"button\n"); }
+            });
+        }
+        held = down;
         // Without a display it simply keeps looking for one.
         let _ = display.show(&companion.show(now, micros() as u32), companion.look(now));
         next = (next + FRAME).max(micros()); // a slow picture never causes a rush

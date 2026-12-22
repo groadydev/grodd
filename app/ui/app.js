@@ -223,11 +223,11 @@ const PAGES = {
     updates.push(() => { tries.hidden = !['gta', 'cyberpunk'].includes(live?.pinned); tries.children[1].hidden = live?.pinned !== 'gta'; tries.lastChild.textContent = demo.dead ? 'Come back' : 'Die'; });
     const say = h('input', { type: 'text', class: 'field wide', maxLength: 48, placeholder: 'Write a note for the screen', 'aria-label': 'Note' });
     return [
-      h('div', { class: 'hero' }, h('div', { class: 'device' }, h('div', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
+      h('div', { class: 'hero' }, h('button', { type: 'button', class: 'device', title: 'Next screen', 'aria-label': 'Next screen', onclick: async () => { await attempt('press'); poll(); } }, h('span', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
         h('div', { class: 'now' }, title, back, why)),
       h('section', {}, h('h2', {}, 'Show right now'), h('div', { class: 'group' },
         h('div', { class: 'bar' }, segment([['moods', 'Moods'], ['games', 'Games'], ['screens', 'Screens']], () => tab, v => { tab = v; redraw(); })), tiles(set_[tab]), tries),
-        h('p', { class: 'foot' }, 'Click one to keep it on the screen, and again to let go.')),
+        h('p', { class: 'foot' }, 'Click one to keep it on the screen, and again to let go. Click the picture above, or press the button on the Pico, to step through the character, clock, weather and focus timer.')),
       group(null, [h('form', { class: 'row', onsubmit: e => { e.preventDefault(); if (say.value.trim()) { attempt('say', { text: say.value }); say.value = ''; setTimeout(poll, 60); } } }, say, h('button', { class: 'btn main' }, 'Send'))]),
       group('Behaviour', [
         toggle('Follow what I do', 'follow', { sub: 'React to games, programs and breaks' }),
@@ -365,7 +365,9 @@ const PAGES = {
       row('Firmware', go, { sub: () => step[d().installing] || d().installing || (d().outdated ? 'A newer version is ready' : d().connected ? 'Up to date' : 'Puts the companion on a new Pico') })],
       'The first time, hold the BOOTSEL button on the Pico while you plug it in, then press Install. Later updates need no button.'),
       h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND, pin 38'), wire('VCC', '3V3 OUT, pin 36'), wire('SCL', 'GP5, pin 7'), wire('SDA', 'GP4, pin 6')),
-        h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins. Unplug the USB cable first, and go by the names printed on your display, since the order varies.'))];
+        h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins. Unplug the USB cable first, and go by the names printed on your display, since the order varies.')),
+      h('section', {}, h('h2', {}, 'Button'), h('div', { class: 'group' }, wire('On the Pico', 'BOOTSEL'), wire('Your own, if you like', 'Between GP6, pin 9, and GND, pin 8')),
+        h('p', { class: 'foot' }, 'Each press shows the next screen: the character, clock, weather, focus timer, and back to the character. The weather is skipped until you pick a town.'))];
   } },
   themes: { name: 'Themes', color: '#bf5af2', icon: '<path d="M8 2a6 6 0 1 0 0 12c1.300 0 1.500-.900 1.100-1.700-.500-1 .100-2 1.200-2H12a2 2 0 0 0 2-2C14 4.700 11.300 2 8 2zM5 8h.1M6.500 5h.1M10 5h.1"/>', page: () => {
     const T = () => S.theme, styles = [['macos', 'macOS'], ['windows', 'Windows'], ['material', 'Material You']];

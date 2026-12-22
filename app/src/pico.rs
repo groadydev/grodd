@@ -3,12 +3,12 @@ use crate::engine::State;
 use crate::windows::{drive_named, Key};
 use crate::App;
 use serde_json::{json, Value};
-use std::{fs::{self, File, OpenOptions}, io::{self, Write}, os::windows::io::AsRawHandle, path::Path, sync::Arc, thread::sleep, time::{Duration, Instant}};
-use windows_sys::Win32::Devices::Communication::{SetCommTimeouts, COMMTIMEOUTS};
+use std::{fs::{self, File, OpenOptions}, io::{self, Read, Write}, os::windows::io::AsRawHandle, path::Path, sync::Arc, thread::sleep, time::{Duration, Instant}};
+use windows_sys::Win32::Devices::Communication::{PurgeComm, SetCommTimeouts, COMMTIMEOUTS, PURGE_RXCLEAR};
 
 // The IDs, serial number and version set in firmware/pico/src/main.rs.
 const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD\DESKTOPCOMPANION";
-const FIRMWARE: u16 = 0x0200;
+const FIRMWARE: u16 = 0x0210;
 const IMAGE: &[u8] = include_bytes!("../../firmware/desktop-companion.uf2");
 
 /// What to send. firmware/scene/src/companion.rs reads it.
@@ -51,10 +51,12 @@ fn drive() -> Option<String> {
 }
 
 fn connect(port: &str) -> io::Result<File> {
-    let file = OpenOptions::new().write(true).open(format!(r"\\.\{port}"))?;
+    let file = OpenOptions::new().read(true).write(true).open(format!(r"\\.\{port}"))?;
     // Give up on a write after half a second, so a stuck Pico cannot hang us.
-    let limits = COMMTIMEOUTS { WriteTotalTimeoutConstant: 500, ..Default::default() };
+    // Reading only takes what is there already.
+    let limits = COMMTIMEOUTS { WriteTotalTimeoutConstant: 500, ReadIntervalTimeout: u32::MAX, ..Default::default() };
     if unsafe { SetCommTimeouts(file.as_raw_handle(), &limits) } == 0 { return Err(io::Error::last_os_error()) }
+    unsafe { PurgeComm(file.as_raw_handle(), PURGE_RXCLEAR) }; // old presses
     Ok(file)
 }
 
@@ -77,13 +79,42 @@ fn follow(app: &App, port: &str, version: u16) -> io::Result<()> {
         let mut p = app.pico.lock().unwrap();
         (p.port, p.version, p.error) = (Some(port.into()), version, None);
     }
-    let mut seen = 0;
+    let (mut seen, mut sent, mut line) = (0, None::<(u64, Instant)>, Vec::new());
     loop {
+        for _ in 0..presses(&mut pico, &mut line)? { app.press() }
+        seen = app.changed.wait(seen, Duration::from_millis(40));
+        if sent.is_some_and(|(what, at)| what == seen && at.elapsed().as_millis() < 900) { continue }
         let restart = app.pico.lock().unwrap().installing.as_deref() == Some("waiting") && version >= 0x0200;
         let message = if restart { "update\n".into() } else { lines(&app.state.lock().unwrap()) };
         pico.write_all(message.as_bytes())?;
         if restart { return Ok(()) }
-        seen = app.changed.wait(seen, Duration::from_secs(1));
+        sent = Some((seen, Instant::now()));
+    }
+}
+
+/// How often the button was pressed since the last look. `line` keeps an unfinished one.
+fn presses(from: &mut impl Read, line: &mut Vec<u8>) -> io::Result<usize> {
+    let mut bytes = [0; 64];
+    let n = from.read(&mut bytes)?;
+    let mut count = 0;
+    for b in &bytes[..n] {
+        if *b != b'\n' { if line.len() < 64 { line.push(*b) } continue }
+        if line == b"button" { count += 1 }
+        line.clear();
+    }
+    Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hears_the_button() {
+        let mut line = Vec::new();
+        for (bytes, want) in [("but", 0), ("ton\nbutton\nbu", 2), ("", 0), ("zz\n", 0), ("button\n", 1)] {
+            assert_eq!(presses(&mut bytes.as_bytes(), &mut line).unwrap(), want, "{bytes:?}");
+        }
     }
 }
 

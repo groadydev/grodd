@@ -70,8 +70,12 @@ impl App {
     fn think(&self) {
         let (s, seen, now) = (self.settings(), windows::look(), self.now());
         let weather = if s.on("weather.on") { self.weather.lock().unwrap().current(s.get("weather.town"), now) } else { None };
-        let state = self.engine.lock().unwrap().think(&s, &seen, weather, now, windows::today());
-        *self.state.lock().unwrap() = state;
+        {
+            // Kept until the state is stored, so an older one never replaces a newer one.
+            let mut engine = self.engine.lock().unwrap();
+            let state = engine.think(&s, &seen, weather, now, windows::today());
+            *self.state.lock().unwrap() = state;
+        }
         self.changed.ring();
     }
 
@@ -107,6 +111,12 @@ impl App {
 
     fn everything(&self) -> Value {
         json!({"settings": self.settings().0, "login": at_login(), "mods": mods::status()})
+    }
+
+    /// The button on the Pico, or a click on the picture in the window.
+    pub fn press(&self) {
+        self.engine.lock().unwrap().press(self.now());
+        self.think();
     }
 
     /// Answers the window. `name` is what it wants, `q` the details.
@@ -148,6 +158,7 @@ impl App {
             }
             "say" => engine(&|e, s, now| e.say(s, &plain(text("text")).chars().take(48).collect::<String>(), now)),
             "focus" => engine(&|e, s, now| e.control(s, text("action"), now)),
+            "press" => self.press(),
             "hold" => {
                 let small = |key: &str, most| q[key].as_u64().filter(|n| *n <= most).map(|n| n as u8);
                 let example = Found { wanted: small("wanted", 6), profile: small("profile", 4), dead: q["dead"] == true, mission: q["mission"].as_str().map(plain) };

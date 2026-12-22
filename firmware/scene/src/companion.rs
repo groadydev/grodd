@@ -163,6 +163,11 @@ impl Companion {
         Look { off: self.look.off || self.silent(now) > DARK, ..self.look }
     }
 
+    /// Is the PC there to hear about the button? It talks at least once a second.
+    pub fn connected(&self, now: i64) -> bool {
+        self.heard.is_some_and(|heard| now - heard < 3000)
+    }
+
     /// Never counts on its own: with no PC at all it just stays awake.
     fn silent(&self, now: i64) -> i64 {
         self.heard.map_or(0, |heard| now - heard)

@@ -178,3 +178,13 @@ fn display_shows_the_frame() {
         assert!(display.show(&frame(0), PLAIN).is_ok() && same(&frame(0)) && panel.borrow().on, "comes back by itself");
     }
 }
+
+#[test]
+fn knows_if_the_pc_hears_the_button() {
+    let mut c = Companion::new(0);
+    assert!(!c.connected(100));
+    c.hear(b"nonsense", 200);
+    assert!(!c.connected(200));
+    c.hear(b"companion\tcalm\t-\t0\t-\t", 1000);
+    assert!(c.connected(3900) && !c.connected(4000));
+}
