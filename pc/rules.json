@@ -1,0 +1,15 @@
+{
+  "idle_minutes": 5,
+  "games": [
+    { "scene": "minecraft", "name": "Minecraft", "exe": ["javaw.exe", "java.exe"], "title": ["minecraft"] },
+    { "scene": "minecraft", "name": "Minecraft", "exe": ["Minecraft.Windows.exe"] },
+    { "scene": "cyberpunk", "name": "Cyberpunk 2077", "exe": ["Cyberpunk2077.exe"],
+      "mod": "plugins/cyber_engine_tweaks/mods/companion_wanted/state.txt" },
+    { "scene": "gta", "name": "GTA", "exe": ["GTA5.exe", "GTA5_Enhanced.exe", "GTA5 Enhanced.exe", "GTAIV.exe"] },
+    { "scene": "gta", "name": "GTA 6", "exe": ["vodka.exe", "game_scarlett_master.exe"],
+      "mod": "vise.log" }
+  ],
+  "apps": [
+    { "scene": "focused", "name": "a code editor", "exe": ["Code.exe", "Cursor.exe", "devenv.exe", "idea64.exe", "pycharm64.exe", "godot*.exe", "blender.exe", "Fusion360.exe"] }
+  ]
+}

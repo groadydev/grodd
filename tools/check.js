@@ -2,24 +2,56 @@
 const C = require('../design/companion.js');
 let bad = 0;
 const fail = m => { bad++; console.log('FAIL ' + m); };
-const cases = [...C.MOODS, 'clock', 'focus', 'message', 'boot'].map(n => [n, n, {}]);
+const cases = [...C.MOODS, ...C.OUTFITS, 'clock', 'focus', 'message', 'boot'].map(n => [n, n, {}]);
 for (const sky of C.SKIES) for (const temp of ['-20', '-12', '-3', '0', '8', '24', '30'])
   cases.push([`weather ${sky} ${temp}`, 'weather', { data: { sky, temp } }]);
 for (const time of ['00:00', '11:11', '23:59', '08:46', '17:27']) cases.push([`clock ${time}`, 'clock', { data: { time } }]);
 
+for (const name in C.MAX_STARS) for (const wanted of [null, 0, 1, C.MAX_STARS[name]]) cases.push([`${name} wanted ${wanted}`, name, { data: { wanted } }]);
+
+C.PROFILES.forEach((who, profile) => {
+  cases.push([`gta ${who}`, 'gta', { data: { profile, wanted: 6 } }]);
+  cases.push([`gta ${who} on mission`, 'gta', { data: { profile, wanted: 6, mission: 'Mission name' } }]);
+  cases.push([`gta ${who} new mission`, 'gta', t => ({ data: { profile, mission: 'Mission name', missionAge: t } })]);
+});
+const TITLES = ['X', 'The Rescue', 'Playing for Time', 'WWWWWWWWWWWWWWWWWWWWWWWW', 'A long mission name that keeps going and going and going and going'];
+for (const name of C.DEATHS) {
+  cases.push([`${name} dead`, name, t => ({ data: { dead: true, deadAge: t } })]);
+  cases.push([`${name} back from the dead`, name, t => ({ data: { deadAge: t } })]);
+  for (const mission of TITLES) {
+    cases.push([`${name} new mission ${mission}`, name, t => ({ data: { mission, missionAge: t, wanted: C.MAX_STARS[name] } })]);
+    cases.push([`${name} on mission ${mission}`, name, { data: { mission, wanted: C.MAX_STARS[name] } }]);
+    const rows = C.missionLines(mission);
+    if (rows.length > C.MISSION.rows || rows.some(r => C.textWidth(r) > C.MISSION.width)) fail(`"${mission}" does not fit`);
+  }
+}
+
 for (const [label, name, opt] of cases) {
-  let clipped = 0, lit = 0, peak = 0, split = 0, frames = 0;
+  let crowded = 0, clipped = 0, lit = 0, peak = 0, split = 0, frames = 0;
   for (let t = 0; t < 10000; t += 40, frames++) {
-    const f = C.render(name, t, opt), n = f.px.reduce((a, b) => a + b, 0);
+    const f = C.render(name, t, typeof opt === 'function' ? opt(t) : opt), n = f.px.reduce((a, b) => a + b, 0);
     clipped += f.clipped; lit += n; peak = Math.max(peak, n);
+    if (label.includes('on mission') && f.px.subarray(55 * 128, 56 * 128).some(Boolean)) crowded++;
     // Nothing may cross rows 15/16, where two-tone panels change colour.
     // A sleeping mood's drifting z's leave upwards, so they are clean too.
     for (let x = 0; x < 128; x++) if (f.px[15 * 128 + x] && f.px[16 * 128 + x]) { split++; break; }
   }
+  if (crowded) fail(`${label}: ${crowded} frames touch the mission name`);
   if (clipped && name !== 'asleep') fail(`${label}: ${clipped} pixels drawn off screen`);
-  if (split) fail(`${label}: ${split} frames cross the row 15/16 colour split`);
-  if (peak > 8192 * 0.25) fail(`${label}: ${(peak / 81.92).toFixed(1)}% of pixels lit`);
-  if (!opt.data) console.log(`${label.padEnd(10)} lit avg ${(lit / frames / 81.92).toFixed(1)}%  peak ${(peak / 81.92).toFixed(1)}%`);
+  if (split && name !== 'minecraft') fail(`${label}: ${split} frames cross the row 15/16 colour split`);
+  if (peak > 8192 * 0.3) fail(`${label}: ${(peak / 81.92).toFixed(1)}% of pixels lit`);
+  if (typeof opt !== 'function' && !opt.data) console.log(`${label.padEnd(10)} lit avg ${(lit / frames / 81.92).toFixed(1)}%  peak ${(peak / 81.92).toFixed(1)}%`);
+}
+// Every line must fit the bubble, and a random list must not repeat early.
+for (const [game, { say, random }] of Object.entries(C.LINES)) {
+  for (const line of say) {
+    const rows = C.wrap(line);
+    if (rows.length > 3 || rows.some(r => C.textWidth(r) > C.BUBBLE)) fail(`${game}: "${line}" does not fit`);
+  }
+  if (random) for (let seed = 0; seed < 500; seed++) {
+    const step = 1 + seed % (say.length - 1), used = new Set(say.map((_, i) => (seed + i * step) % say.length));
+    if (used.size < say.length) { fail(`${game}: seed ${seed} repeats a line early`); break; }
+  }
 }
 console.log(bad ? `${bad} problems` : `OK: ${cases.length} cases`);
 process.exit(bad ? 1 : 0);

@@ -24,6 +24,7 @@
   .actual { display:flex; gap:16px; align-items:center; }
   .actual div { background:#050608; padding:5px; border-radius:3px; line-height:0 }
   #small { width:82px; height:41px }
+  #status { margin:0; padding:6px 4px; color:var(--soft) }
   .actual p { margin:0; color:var(--soft) }
   @media (max-width:520px) { .row { grid-template-columns:1fr; gap:4px } }
 </style>
@@ -33,8 +34,13 @@
   <h1>Desktop Companion: screen design</h1>
   <div class="device"><div class="glass"><canvas id="big" width="1024" height="512" role="img" aria-label="Simulated 128 by 64 display"></canvas></div></div>
   <div class="row"><span>Moods</span><div class="set" id="moods"></div></div>
+  <div class="row"><span>Games</span><div class="set" id="outfits"></div></div>
+  <div class="row" id="wantedrow" hidden><span>Wanted</span><div class="set" id="wanted"></div></div>
+  <div class="row" id="profilerow" hidden><span>Criminal profile</span><div class="set" id="profiles"></div></div>
+  <div class="row" id="eventrow" hidden><span>In the game</span><div class="set"><button id="mission">New mission</button><button id="die" aria-pressed="false">Die</button></div></div>
   <div class="row"><span>Screens</span><div class="set" id="screens"></div></div>
   <div class="row" id="skyrow" hidden><span>Weather</span><div class="set" id="skies"></div></div>
+  <div class="row" id="liverow" hidden><span>Your PC</span><div class="set"><button id="live" aria-pressed="true">Follow what I'm doing</button><p id="status" role="status"></p></div></div>
   <div class="row"><span>Panel</span><div class="set" id="panels"></div></div>
   <div class="row"><span>Real size</span><div class="actual"><div><canvas id="small" width="128" height="64" aria-hidden="true"></canvas></div><p>About the size of a 0.96 inch panel on most monitors.</p></div></div>
 </main>
@@ -45,6 +51,7 @@
  *
  * Layout rule: rows 0-15 hold the sprout, labels and accents.
  *              rows 16-63 hold the face or the screen's content.
+ *              Only the Minecraft helmet reaches across.
  */
 (function (root) {
   const W = 128, H = 64;
@@ -181,12 +188,21 @@
     small: ['.####.', '##..##', '##..##', '.####.'],
     frown: ['...######...', '..########..', '.##......##.', '##........##'],
     tongue:['############', '############', '......#..#..', '......#..#..', '.......##...'],
-    breath:['.##.', '####', '.##.']
+    smirk: ['............##', '...........###', '############..', '###########...'],
+    block: ['##........##', '##........##', '############', '############'],
+    breath:['.##.', '####', '.##.'],
+    poise: ['##..........##', '.############.', '...########...'],
+    flat:  ['############', '############'],
+    teeth: ['################', '#..#..#..#..#..#', '#..#..#..#..#..#', '################', '#..#..#..#..#..#', '#..#..#..#..#..#', '################'],
+    manic: mirror(['##........', '##########', '.##.###.##', '.##.###.##', '..#.###.##', '...#######']),
+    fangs: mirror(['###########', '.###.###.##', '..#...#...#', '#...#...#..', '##.###.###.', '.##########'])
   };
   const MINI_MOUTH = {
     smile: ['#....#', '##..##', '.####.'], grin: ['########', '.######.', '..####..'],
-    oh: ['.##.', '#..#', '#..#', '.##.'], small: ['.##.', '#..#', '.##.'],
-    frown: ['.####.', '##..##', '#....#'], tongue: ['######', '...##.'], breath: ['##', '##']
+    oh: ['.##.', '#..#', '#..#', '.##.'], small: ['.##.', '#..#', '.##.'], smirk: ['.....#', '#####.'],
+    frown: ['.####.', '##..##', '#....#'], tongue: ['######', '...##.'], breath: ['##', '##'],
+    poise: ['#....#', '.####.'], flat: ['######'], teeth: ['########', '#.#..#.#', '########'],
+    manic: ['########', '#.#..#.#', '.######.'], fangs: ['########', '.#.##.#.', '#.#..#.#', '########']
   };
 
   const HEART = mirror([
@@ -215,7 +231,7 @@
     const w = m.w, h = Math.max(mini ? 2 : 4, Math.round(m.h * open / 2) * 2);
     const x0 = Math.round(cx - w / 2), y0 = Math.round(cy - h / 2);
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-      if (!inRound(i, j, w, h, mini ? 4 : 10)) continue;
+      if (!inRound(i, j, w, h, m.corner ?? (mini ? 4 : 10))) continue;
       const dx = (i + 0.5 - w / 2) * side;                  // + is outward
       if (open > 0.5 && (m.top || m.slant) && j < m.top * h - dx * m.slant) continue;
       if (m.cheek && open > 0.5) {                          // cheek: a big soft disc from below
@@ -224,17 +240,18 @@
       }
       f.set(x0 + i, y0 + j);
     }
-    if (open < 0.75 || m.cheek) return;
+    if ((open < 0.75 && !(m.corner && h >= 10)) || m.cheek) return;
     const lid = m.top * h;
     if (mini) {
       const px = cx + look.x * 2, py = cy + lid / 2 + look.y;
       f.round(px - 3, py - 4, 6, 8, 3, 0); f.rect(px, py - 3, 2, 2);
       return;
     }
-    const [pw, ph] = m.pupil;
+    const pw = m.pupil[0], ph = m.corner ? Math.min(m.pupil[1], h - 6) : m.pupil[1];
     const px = Math.round(cx - pw / 2 + look.x * 0.4), py = Math.round(cy - ph / 2 + lid / 2 + look.y);
-    f.round(px, py, pw, ph, 7, 0);
+    f.round(px, py, pw, ph, m.corner ? 0 : 7, 0);
     if (pw < 10) { f.rect(px + pw - 5, py + 2, 3, 3); return; }
+    if (m.corner) { f.rect(px + pw - 6, py + 2, 4, 4); return; }
     f.disc(px + pw - 5.5, py + 4.5, 2.6);                   // the glint keeps it alive
     if (pw > 12) f.rect(px + 3, py + ph - 6, 2, 2);
   }
@@ -263,22 +280,22 @@
 
   // ------------------------------------------------------------------ face
   function face(f, name, t, opt = {}) {
-    const m = { ...MOODS[name] }, mini = !!opt.mini;
-    const cx = mini ? 21 : 64;
+    const m = { ...MOODS[name], ...opt.wear }, mini = !!opt.mini;
+    const cx = opt.at ?? (mini ? 21 : 64);
     const look = opt.look || (name === 'calm' ? gaze(t) : name === 'focused' ? { x: 0, y: 1 } : { x: 0, y: 0 });
     const open = Math.min(opt.open ?? 1, name === 'surprised' || opt.noBlink ? 1 : blink(t));
     const bob = name === 'happy' ? Math.round(Math.abs(wave(t, 900)) * -2) + 1 : name === 'asleep' ? Math.round(wave(t, 3600) * 0.9) : 0;
     const lean = name === 'curious' ? 1 : name === 'calm' ? Math.round(wave(t, 3200) * 0.8) : 0;
     const flap = name === 'happy' && t % 450 > 225;          // happy leaves clap
-    sprout(f, flap ? 'calm' : m.sprout, cx, lean);
+    if (!opt.outfit) sprout(f, flap ? 'calm' : m.sprout, cx, lean);   // hidden under a helmet
 
-    const gap = mini ? 9 : 24, ey = (mini ? 35 : 33) + bob + (mini ? Math.sign(look.y) : look.y);
+    const gap = opt.gap ?? (mini ? 9 : 24), ey = (mini ? 35 : 33) + bob + (mini ? Math.sign(look.y) : look.y);
     const ex = mini ? Math.sign(look.x) : look.x;
     for (const side of [-1, 1]) {
       const e = { ...m };
       let dy = 0;
       if (m.tilt) { dy = side * -2; if (side < 0) { e.w -= 4; e.h -= 6; e.pupil = [12, 14]; } }
-      if (mini) { e.w = 10; e.h = Math.round(e.h * 0.27) * 2; }
+      if (mini) { e.w = m.mw || 10; e.h = Math.round(e.h * 0.27) * 2; }
       const x = cx + side * gap + ex, y = ey + dy;
       if (m.eyes === 'closed') closedEye(f, x, y + (mini ? 1 : 3), mini ? 10 : 22, mini ? 3 : 7, mini ? 2 : 3);
       else if (m.eyes === 'heart' && open > 0.5) {
@@ -318,10 +335,176 @@
     }
   }
 
+  // --------------------------------------------------------------- outfits
+  // What the companion wears for a game. Each one is the calm face plus props.
+  const STAR = ['...#...', '...#...', '#######', '.#####.', '..###..', '.##.##.', '.#...#.'];
+  const PISTOL = [
+    '.##....................##.', '##########################', '#........................#', '#.#.#.#..................#',
+    '#.#.#.#..........#########', '##########################', '.#################........', '.########..#....#.........',
+    '..#######...#...#.........', '..#######....###..........', '.########.................', '.#######..................',
+    '.#######..................', '########..................', '#######...................', '#######...................'];
+
+  // The diamond helmet and pickaxe, one character per Minecraft pixel. The
+  // helmet is solid. In the pickaxe, B is the bright metal, D its dark edge,
+  // H the handle and L the handle's lit side.
+  const HELMET = ['########', '########', '########', '#..##..#', '...##...'];
+  const PICKAXE = [
+    '....DDDDD....', '...DBBBBBDHH.', '....DDDDBBHH.', '........HBBD.', '.......LHDBBD', '......HLH.DBD', '.....HLH..DBD',
+    '....HLH...DBD', '...HLH....DBD', '..HLH......D.', '.HLH.........', 'HLH..........', 'HH...........'];
+  // Colour becomes texture: solid or checkered.
+  function shade(f, tone, x, y, w, h) {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++)
+      if ('BL'.includes(tone) || (x + i + y + j) % 2 === 0) f.set(x + i, y + j);
+  }
+  function helmet(f, x, top = [1, 6, 11, 16, 23], tall = [5, 5, 5, 7, 7], w = 9) {
+    HELMET.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '#') f.rect(x + c * w, top[r], w, tall[r]); }));
+  }
+  function pickaxe(f, x, y) {
+    PICKAXE.forEach((row, r) => [...row].forEach((tone, c) => {
+      if (tone !== '.') shade(f, tone, x + c * 3, y + r * 3, 3, 3);
+    }));
+  }
+
+  // The wanted level, in the top strip. It fills from the right, like in
+  // GTA. Unlit stars are dots.
+  // null means nobody is telling us the level, so nothing is drawn.
+  const MAX_STARS = { cyberpunk: 5, gta: 6 };
+  function stars(f, game, level, step = 9) {
+    if (level == null) return;
+    const n = MAX_STARS[game];
+    for (let i = 0; i < n; i++) {
+      const x = 127 - (n - i) * step + step - 7;
+      if (i >= n - level) f.art(STAR, x, 4); else f.rect(x + 3, 7, 1, 1);
+    }
+  }
+
+  function aviators(f, cx, y0, t, opaque) {
+    const put = (x, y, c = 1) => { if (y < H) f.set(x, y, c); };   // they can fall out of view
+    // Aviators: straight brow bar, teardrop lenses, a glint that sweeps across.
+    const lens = (i, j) => {                               // i outward 0-37, j down 0-24
+      const drop = j / 24, r = 18 * Math.sqrt(Math.max(0, 1 - Math.max(0, drop - 0.3) ** 2 / 0.52));
+      const mid = 19 + drop * 3;
+      return j >= 0 && j <= 24 && Math.abs(i + 0.5 - mid) <= r - (j < 2 ? 2 - j : 0);
+    };
+    const sweep = (t % 3400) / 3400 * 150 - 30;
+    for (const side of [-1, 1]) for (let j = 0; j <= 24; j++) for (let i = -1; i < 44; i++) {
+      if (!lens(i, j)) continue;
+      const x = side < 0 ? cx - 4 - i : cx + 3 + i;
+      const edge = !lens(i - 2, j) || !lens(i + 2, j) || !lens(i, j - 2) || !lens(i, j + 2);
+      const d = x + j - sweep, still = x - (side < 0 ? 20 : 67) + j;
+      if (edge || (d > 0 && d < 5) || (still > 13 && still < 16) || (still > 18 && still < 20)) put(x, y0 + j);
+      else if (opaque) put(x, y0 + j, 0);
+    }
+    for (let i = 0; i < 32; i++) { put(cx - 8 + i % 16, y0 + (i >> 4)); if (i % 16 < 14) put(cx - 7 + i % 16, y0 + 6 + (i >> 4)); }
+  }
+  function beard(f, cx, dead) {
+    // Beard: a grey jaw, a solid moustache and chin, and a crooked smile.
+    for (let y = 44; y < 64; y++) for (let x = cx - 34; x < cx + 34; x++) {
+      const u = (x + 0.5 - cx) / 34, v = (y - 38) / 25;
+      if (u * u + v * v > 1 || y < 47 + 3 * Math.cos(u * 3) - (Math.abs(u) > 0.62 ? 6 : 0)) continue;
+      const solid = Math.abs(u) < 0.34 && y > 58;
+      if (solid || (x + y) % 2 === 0) f.set(x, y);
+    }
+    f.art(mirror(['.......####.', '...#########', '.###########', '#######.....', '###.........']), cx - 12, 48);
+    f.rect(cx - 9, 53, 18, 5, 0);
+    if (dead) { f.rect(cx - 6, 55, 12, 2); return; }
+    f.rect(cx - 6, 55, 11, 2); f.rect(cx + 5, 54, 3, 2);
+  }
+
+  // Moves everything below the top strip up, to free the bottom line.
+  function lift(f, n) {
+    f.px.copyWithin(16 * W, (16 + n) * W);
+    f.px.fill(0, (H - n) * W);
+  }
+
+  // GTA 6's Criminal Profile: calm and collected at first, worse at every step.
+  // shots: how many per volley, every: ms between volleys.
+  const PROFILES = [
+    { name: 'Professional', silencer: true, wear: { top: 0.36, slant: 0, pupil: [12, 14], mouth: 'poise' } },
+    { name: 'Hardened', wear: { top: 0.34, slant: 0.2, pupil: [12, 14], mouth: 'flat' } },
+    { name: 'Violent', shots: 1, every: 2400, blood: 5, wear: { top: 0.32, slant: 0.45, pupil: [10, 12], mouth: 'teeth' } },
+    { name: 'Psycho', shots: 3, every: 2000, blood: 9, wear: { h: 28, top: 0.08, slant: 0.3, pupil: [8, 10], tilt: 1, mouth: 'manic' } },
+    { name: 'Irredeemable', shots: 1, every: 400, blood: 14, fire: true, wear: { top: 0.3, slant: 0.7, cheek: 0.01, mouth: 'fangs' } }
+  ];
+  const BLOOD = [[79, 45, 3], [4, 27, 3], [84, 24, 1], [9, 50, 1], [77, 51, 1], [2, 37, 2], [82, 19, 2], [5, 43, 3], [87, 28, 1],
+    [38, 21, 3], [79, 33, 2], [47, 27, 1], [11, 21, 2], [1, 51, 2]];
+  const DROP = ['.#.', '###', '###', '.#.'];
+  // The sprout burns: two frames, and the mirrored pair, make four.
+  const FIRE = [
+    ['.......#.......', '.......##......', '..#....##......', '..##..####...#.', '..##..#####.##.', '.####.#####.##.', '.#############.',
+      '.######.######.', '.#####...#####.', '.####..#..####.', '..###.###.###..', '...##.###.##...'],
+    ['.....#.........', '.....##....#...', '.....###...##..', '.#...###...##..', '.##.#####.###..', '.##.#####.####.', '.#############.',
+      '.######.######.', '.####....#####.', '.####.##..####.', '..###.###.###..', '...##.###.##...']];
+  function fire(f, cx, t) {
+    const n = Math.floor(t / 130) % 4, art = FIRE[n % 2];
+    f.art(n < 2 ? art : art.map(r => [...r].reverse().join('')), cx - 7, 3);
+  }
+  const FLASH = ['.#...#.', '..#.#..', '#..#..#', '.#####.', '#..#..#', '..#.#..', '.#...#.'];
+  function menace(f, t, open, p) {
+    const twitch = p.fire ? (Math.floor(t / 90) % 2) : p.wear.tilt && t % 1700 < 240 ? Math.floor(t / 60) % 2 * 2 - 1 : 0;
+    const cx = 44 + twitch, q = p.shots ? t % p.every : Infinity, shot = q < p.shots * 330 && q % 330 < 80;
+    const bob = Math.round(wave(t, 2400) * 0.9), gx = shot ? 90 : 93, gy = 32 + bob - (shot ? 1 : 0);
+    if (p.fire) fire(f, cx, t);
+    face(f, 'calm', t, { open, at: cx, gap: 20, outfit: p.fire, look: { x: 2, y: 0 }, wear: { w: 22, blush: false, ...p.wear } });
+    for (const [x, y, r] of BLOOD.slice(0, p.blood || 0)) r > 2 ? f.art(DROP, x, y) : f.rect(x, y, r, r);
+    f.art(PISTOL, gx, gy);
+    f.round(gx - 4, gy + 9, 13, 12, 5, 0); f.round(gx - 3, gy + 10, 11, 10, 4);
+    for (const y of [13, 16]) f.rect(gx + 3, gy + y, 5, 1, 0);
+    if (p.silencer) f.rect(gx + 26, gy + 1, 8, 4);
+    if (shot) f.art(FLASH, gx + 28, gy);
+  }
+
+  const OUTFITS = {
+    minecraft(f, t, open) {
+      const cx = 40, st = t % 1100;                           // wind up, strike, rest
+      const k = st < 450 ? -ease(st / 450) : st < 540 ? -1 + 2 * (st - 450) / 90 : 1 - ease((st - 700) / 300);
+      const hit = st > 540 && st < 900;
+      helmet(f, cx - 36);
+      face(f, 'calm', t, { open, at: cx, gap: 18, outfit: true, look: { x: hit ? 1 : 0, y: 1 }, wear: { w: 16, h: 20, pupil: [12, 14], corner: 2, blush: false, mouth: 'block' } });
+      pickaxe(f, Math.round(84 + k * 3), Math.round(20 + k * 3));
+      if (hit) { const p = (st - 540) / 360; [[-6, 3], [3, -7], [7, 1]].forEach(([x, y]) => f.rect(118 + x * p, 53 + y * p + 6 * p * p, 2, 2)); }
+    },
+    cyberpunk(f, t, open, wanted, raised) {
+      const cx = 64, y0 = 20;
+      stars(f, 'cyberpunk', wanted);
+      sprout(f, 'calm', cx, Math.round(wave(t, 3200) * 0.8));
+      if (raised) { beard(f, cx); lift(f, 10); aviators(f, cx, 16, t, true); }   // closer together
+      else { aviators(f, cx, y0, t); beard(f, cx); }
+      glitch(f, t);
+    },
+    gta(f, t, open, wanted, raised, profile) {
+      if (PROFILES[profile]) {
+        menace(f, t, open, PROFILES[profile]);
+        stars(f, 'gta', wanted);
+        if (raised) lift(f, 3);
+        return;
+      }
+      const cx = 44, bob = Math.round(wave(t, 2400) * 0.9);
+      face(f, 'calm', t, { open, at: cx, gap: 20, look: { x: 2, y: 0 }, wear: { top: 0.3, w: 22, pupil: [12, 14], blush: false, mouth: 'smirk' } });
+      stars(f, 'gta', wanted);
+      f.art(PISTOL, 94, 32 + bob);
+      f.round(90, 41 + bob, 13, 12, 5, 0); f.round(91, 42 + bob, 11, 10, 4);   // the hand
+      for (const y of [45, 48]) f.rect(97, y + bob, 5, 1, 0);
+      if (raised) lift(f, 3);
+    }
+  };
+  // Night City interference: for a moment, bands of the picture slip sideways.
+  function glitch(f, t) {
+    const p = t % 4200;
+    if (p >= 3900 && Math.floor(p / 60) % 2 === 0) tear(f, Math.floor(p / 60));
+  }
+  function tear(f, seed) {
+    const src = f.px.slice();
+    for (let y = 16; y < H; y++) {
+      const s = [0, 4, 0, -5, 0, 3][(Math.floor(y / 5) + seed) % 6];
+      for (let x = 0; x < W; x++) f.px[y * W + x] = src[y * W + ((x - s + W) % W)];
+    }
+  }
+
   // --------------------------------------------------------------- screens
   const PX = 49, PW = 76;                                   // content panel
   const label = (f, s) => f.text(s, PX, 5);
-  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
+  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
 
   function cloud(f, x, y) {
     for (const [c, g] of [[1, 0], [0, 2]]) {
@@ -379,14 +562,194 @@
     message(f, t, d) {
       face(f, 'happy', t, { mini: true });
       label(f, 'Hey!');
-      f.round(PX, 20, PW, 36, 5); f.round(PX + 1, 21, PW - 2, 34, 4, 0);
-      f.rect(PX, 33, 1, 7, 0);
-      for (let i = 0; i < 4; i++) { f.set(PX - 1 - i, 33 + i); f.set(PX - 1 - i, 39 - i); }
+      bubble(f);
       const y0 = 38 - (d.note.length * 10 - 3) / 2;
       let budget = Math.floor(t / 55);                       // types itself in
       d.note.forEach((line, i) => { f.text(line.slice(0, Math.max(0, budget)), PX + 7, Math.round(y0) + i * 11 - 1); budget -= line.length; });
     }
   };
+
+  // ---------------------------------------------------------------- speech
+  // What it says during a game. Short words are drawn at double size.
+  const LINES = {
+    cyberpunk: { who: 'Johnny', say: ['Wake up, samurai.', 'We have a city to burn.'] },
+    gta: { who: 'Jason', say: ['Okay', 'Cool', 'Yeah'] },
+    minecraft: { who: 'Minecraft', random: true, say: [                 // splash texts from the title screen
+      'Also try Terraria!', 'Awesome!', '100% pure!', 'Made in Sweden!', 'Punching wood!', 'Never dig down!',
+      'Ride the pig!', "That's no moon!", 'Exploding creepers!', 'Buckets of lava!', 'Falling off cliffs!',
+      'Spiders everywhere!', 'Now in 3D!', '90% bug free!', 'Call your mother!', 'Random splash!', 'Holy cow, man!',
+      'Fat free!', '1% sugar!', 'Pixels!', 'Music by C418!', "It's a game!", 'Full of stars!', 'Wow!',
+      'Whoa, dude!', 'Larger than Earth!', 'Take frequent breaks!', 'Try it!', 'Survive!', 'Create!', "Let's danec!"] }
+  };
+  const TALK = { first: 2500, last: 5000, every: 30000 };   // ms: when it starts, how long, how often
+  const BUBBLE = 64;                                        // widest line that fits, in pixels
+  function wrap(text) {
+    const lines = [''];
+    for (const word of text.split(' ')) {
+      const i = lines.length - 1, joined = lines[i] ? lines[i] + ' ' + word : word;
+      if (textWidth(joined) <= BUBBLE || !lines[i]) lines[i] = joined; else lines.push(word);
+    }
+    return lines;
+  }
+  // Random lines step through the list by a prime-friendly stride picked from
+  // the seed, so nothing repeats until every line has been used.
+  function lineFor(game, turn, seed) {
+    const { say, random } = LINES[game], n = say.length;
+    return say[random ? (seed + turn * (1 + seed % (n - 1))) % n : turn % n];
+  }
+  function bubble(f) {
+    f.round(PX, 20, PW, 36, 5); f.round(PX + 1, 21, PW - 2, 34, 4, 0);
+    f.rect(PX, 33, 1, 7, 0);
+    for (let i = 0; i < 4; i++) { f.set(PX - 1 - i, 33 + i); f.set(PX - 1 - i, 39 - i); }
+  }
+
+  const SHADES = mirror([
+    '.####################', '.#..#.#.........#....', '.#.#.#..........#.###', '.##.#...........#....', '.##.............#....',
+    '..##...........##....', '...##.........##.....', '....###.....###......', '......#######........']);
+  const SMALL = {
+    minecraft(f, t, open, mouth) {
+      helmet(f, 5, [8, 13, 18, 23, 28], [5, 5, 5, 5, 5], 4);
+      face(f, 'calm', t, { open, mini: true, outfit: true, look: { x: 0, y: 1 }, wear: { mw: 8, mouth: mouth || 'smile' } });
+    },
+    cyberpunk(f, t, open, mouth, wanted) {
+      stars(f, 'cyberpunk', wanted, 8);
+      sprout(f, 'calm', 21, 0);
+      f.art(SHADES, 0, 28);
+      for (let y = 39; y < 55; y++) for (let x = 5; x < 37; x++) {
+        const u = (x + 0.5 - 21) / 16, v = (y - 36) / 18;
+        if (u * u + v * v <= 1 && y >= 41 - Math.abs(u) * 5 && ((x + y) % 2 === 0 || y > 51)) f.set(x, y);
+      }
+      f.rect(16, 42, 10, 2); f.rect(14, 43, 14, 2);
+      f.rect(16, 45, 10, 5, 0);
+      if (mouth) f.art(MINI_MOUTH.small, 18, 46); else f.rect(18, 47, 6, 1);
+    },
+    gta(f, t, open, mouth, wanted, profile) {
+      const p = PROFILES[profile];
+      if (p && p.fire) fire(f, 21, t);
+      const wear = p ? { top: p.wear.top * 0.6, slant: p.wear.slant, cheek: p.wear.cheek || 0, mouth: p.wear.mouth } : { top: 0.15, mouth: 'smirk' };
+      face(f, 'calm', t, { open, mini: true, outfit: p && p.fire, look: { x: 0, y: 0 }, wear: { ...wear, ...(mouth && { mouth }) } });
+      stars(f, 'gta', wanted, 8);
+    }
+  };
+  function speak(f, game, t, open, text, wanted, raised, profile) {
+    const lines = wrap(text), typed = Math.floor(t / 70), talking = typed < text.length && Math.floor(t / 140) % 2 === 0;
+    SMALL[game](f, t, open, talking ? 'small' : null, wanted, profile);
+    label(f, LINES[game].who);
+    bubble(f);
+    const big = lines.length === 1 && textWidth(text) * 2 <= BUBBLE;
+    if (big) f.text(text.slice(0, typed), PX + Math.floor((PW - textWidth(text) * 2) / 2), 31, 2);
+    let left = typed;
+    if (!big) lines.forEach((line, i) => {
+      f.text(line.slice(0, Math.max(0, left)), PX + 6, Math.round(38 - (lines.length * 10 - 3) / 2) + i * 10);
+      left -= line.length + 1;
+    });
+    if (raised) lift(f, 2);
+  }
+  // --------------------------------------------------------------- mission
+  // The current mission: announced when it changes, then always at the bottom
+  // right, under the stars. A name too long for the line scrolls.
+  const MISSION = { announce: 6000, width: 70, rows: 4, line: 56, hold: 2500, speed: 40 };
+  const MISSION_NAME = { cyberpunk: 'Job', gta: 'Job' };    // short, to leave room for the stars
+  function missionLines(title) {
+    const lines = [], fits = s => textWidth(s) <= MISSION.width;
+    const cut = s => { while (!fits(s + '...')) s = s.slice(0, -1); return s.trimEnd() + '...'; };
+    for (const word of title.split(/\s+/).filter(Boolean)) {
+      const i = lines.length - 1, joined = i < 0 ? word : lines[i] + ' ' + word;
+      if (i >= 0 && fits(joined)) lines[i] = joined; else lines.push(fits(word) ? word : cut(word));
+    }
+    return lines.length > MISSION.rows ? [...lines.slice(0, MISSION.rows - 1), cut(lines.slice(MISSION.rows - 1).join(' '))] : lines;
+  }
+  function mission(f, name, t, open, d) {
+    SMALL[name](f, t, open, null, d.wanted, d.profile);
+    label(f, MISSION_NAME[name]);
+    const lines = missionLines(d.mission), h = lines.length * 11 - 4, y = Math.round(39 - h / 2);
+    const k = ease(t / 300);                                // the bar grows, then the title types in
+    f.rect(PX, Math.round(39 - (h / 2 + 3) * k), 2, Math.round((h + 6) * k));
+    let left = Math.floor((t - 200) / 35);
+    lines.forEach((line, i) => { f.text(line.slice(0, Math.max(0, left)), PX + 6, y + i * 11); left -= line.length; });
+  }
+
+  function missionBar(f, title, t) {
+    const width = textWidth(title), extra = Math.max(0, width - (W - 2));
+    const p = t % (MISSION.hold * 2 + extra * MISSION.speed);   // wait, scroll, wait, start over
+    let x = W - 1 - Math.min(width, W - 2) - Math.min(extra, Math.max(0, Math.floor((p - MISSION.hold) / MISSION.speed)));
+    for (const ch of title) {
+      const g = glyph(ch);
+      g.forEach((bits, i) => { if (x + i >= 0 && x + i < W) for (let j = 0; j < 8; j++) if (bits >> j & 1) f.set(x + i, MISSION.line + j); });
+      x += g.length + 1;
+    }
+  }
+
+  // ----------------------------------------------------------------- death
+  // Plays once when you die and holds its last picture until you are back.
+  function crossEye(f, x, y, r) {
+    for (let i = -r; i <= r; i++) { f.rect(x + i - 2, y + i, 4, 1); f.rect(x - i - 2, y + i, 4, 1); }
+  }
+  function flatline(x) {                                 // height of the pulse at x
+    const p = x % 40;
+    return x > 78 || p < 14 || p > 27 ? 0 : [0, -2, -3, -2, 0, 3, -12, -5, 7, 3, 0, -2, -3, -1][p - 14];
+  }
+  const DEATHS = {
+    // The picture tears, the aviators fall off, and the pulse goes flat.
+    cyberpunk(f, a) {
+      if (a < 2400) {
+        const fall = Math.max(0, (a - 600) / 600);
+        sprout(f, a < 600 ? 'calm' : 'droop', 64, 0);
+        beard(f, 64, true);
+        if (a >= 600) for (const x of [43, 85]) crossEye(f, x, 31, 6);
+        if (fall < 1) aviators(f, 64, 20 + Math.round(44 * fall * fall), 0);
+        if (a < 600 || (a > 1500 && a < 1800) || a > 2200) tear(f, Math.floor(a / 60));
+        return;
+      }
+      const t = a - 2400, head = Math.min(127, Math.floor(t / 14));
+      sprout(f, 'droop', 64, 0);
+      f.text('FLATLINED'.slice(0, Math.floor(t / 90)), 64 - textWidth('FLATLINED'), 20, 2);
+      for (let x = 0; x <= head; x++) {
+        const y0 = 50 + flatline(Math.max(0, x - 1)), y1 = 50 + flatline(x);
+        f.rect(x, Math.min(y0, y1), 1, Math.abs(y1 - y0) + 2);
+      }
+      if (head < 127 || a % 1000 < 500) f.rect(Math.min(head, 124), 48 + flatline(head), 4, 6);
+    },
+    // Hit, eyes cross, the gun drops and bounces, then the word slams in.
+    gta(f, a) {
+      if (a < 2200) {
+        const cx = 44 + (a < 300 ? (Math.floor(a / 50) % 2 ? 2 : -2) : 0), hurt = a >= 300;
+        sprout(f, hurt ? 'droop' : 'perky', cx, 0);
+        for (const side of [-1, 1]) {
+          if (hurt) crossEye(f, cx + side * 20, 33, 7);
+          else eye(f, cx + side * 20, 33, side, { ...base, w: 22, h: 26, pupil: [8, 10] }, 1, { x: 0, y: 0 });
+        }
+        if (hurt) f.rect(cx - 7, 54, 14, 2); else f.art(MOUTH.small, cx - 3, 53);
+        const p = Math.max(0, a - 300) / 450, land = 48;
+        const y = p < 1 ? 32 + (land - 32) * p * p : land - Math.round(5 * Math.max(0, 1 - ((p - 1.4) / 0.4) ** 2));
+        f.art(PISTOL, 94, Math.round(y));
+        return;
+      }
+      const t = a - 2200, k = ease(t / 180), shake = t > 180 && t < 480 ? (Math.floor(t / 50) % 2 ? 1 : -1) : 0;
+      sprout(f, 'droop', 64, 0);
+      const w = textWidth('WASTED') * 3, x = Math.floor(64 - w / 2) + shake;
+      const half = Math.round(56 * k);
+      f.rect(64 - half, 20, half * 2, 2); f.rect(64 - half, 58, half * 2, 2);
+      if (t > 90) f.text('WASTED', x, 29, 3);
+    }
+  };
+
+  // A game scene: the full outfit, the mission's name, and a spoken line now
+  // and then. It blinks between them, like every other change of scene.
+  function game(f, name, t, open, seed, d) {
+    if (d.dead && DEATHS[name]) { DEATHS[name](f, d.deadAge === Infinity ? 1e6 : d.deadAge); return; }
+    const p = t % TALK.every, has = d.mission && MISSION_NAME[name], fresh = has && d.missionAge < MISSION.announce;
+    let edges = [Math.abs(p - TALK.first), Math.abs(p - TALK.first - TALK.last)];
+    if (fresh) edges = [d.missionAge, MISSION.announce - d.missionAge];
+    else if (has) edges.push(d.missionAge - MISSION.announce);
+    edges.push(d.profileAge);                               // so does a new profile
+    edges.push(d.deadAge);                                  // eyes open again after a death
+    const lids = Math.min(open, ...edges.map(e => e / CUT));
+    if (fresh) { mission(f, name, d.missionAge, lids, d); return; }
+    if (p >= TALK.first && p < TALK.first + TALK.last) speak(f, name, p - TALK.first, lids, lineFor(name, Math.floor(t / TALK.every), seed), d.wanted, has, d.profile);
+    else OUTFITS[name](f, t, lids, d.wanted, has, d.profile);
+    if (has) missionBar(f, d.mission, t);
+  }
 
   // Seed, bud, sprout, then the eyes open.
   function boot(f, t) {
@@ -403,6 +766,7 @@
     const draw = (n, tt, open) => {
       if (n === 'boot') boot(f, tt);
       else if (SCREENS[n]) SCREENS[n](f, tt, d);
+      else if (OUTFITS[n]) game(f, n, tt, open < 1 ? open : blink(tt), o.seed ?? 0, d);
       else face(f, n, tt, { open, noBlink: open < 1 });
     };
     const since = o.since ?? Infinity;
@@ -411,7 +775,7 @@
     return f;
   }
 
-  const api = { W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
+  const api = { W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
   if (typeof module !== 'undefined') module.exports = api; else root.Companion = api;
 })(this);
 </script>
@@ -419,18 +783,33 @@
 const C = Companion, $ = id => document.getElementById(id);
 const PANELS = { White: () => [232,244,255], Blue: () => [80,180,255], 'Yellow and blue': y => y < 16 ? [255,214,60] : [80,180,255] };
 const TEMPS = { sun:'24', cloud:'12', rain:'8', snow:'-3' };
-let now = 'boot', from = null, changed = performance.now(), panel = 'White', sky = 'snow', auto = true;
+let seed = Math.floor(Math.random() * 1e6), now = 'boot', from = null, changed = performance.now(), panel = 'White', sky = 'snow', auto = true;
 
-function go(name) { from = now === name || name === 'boot' ? null : now; now = name; changed = performance.now(); sync(); }
+function go(name) { from = now === name || name === 'boot' ? null : now; now = name; seed = Math.floor(Math.random() * 1e6); changed = performance.now(); sync(); }
 function buttons(box, names, pick, label = n => n[0].toUpperCase() + n.slice(1)) {
   names.forEach(n => { const b = document.createElement('button'); b.textContent = label(n); b.dataset.v = n; b.onclick = () => { pick(n); sync(); }; $(box).append(b); });
 }
-buttons('moods', C.MOODS, n => { auto = false; go(n); });
-buttons('screens', ['boot', ...C.SCREENS], n => { auto = n === 'boot'; go(n); }, n => n === 'boot' ? 'Wake up' : n[0].toUpperCase() + n.slice(1));
+let live = false, wanted = '3', liveWanted = null;
+const SAMPLE = { cyberpunk: ['The Rescue', 'Playing for Time'], gta: ['Mission name', 'A longer mission name'] };
+const fresh = () => ({ mission: null, missionAt: -Infinity, dead: false, deadAt: -Infinity, profile: null, profileAt: -Infinity });
+let tier = 0;
+let manual = fresh(), played = fresh(), samples = 1;
+const pick = n => { live = false; auto = n === 'boot'; manual = { ...fresh(), mission: SAMPLE[n]?.[0] ?? null, profile: tier }; go(n); };
+buttons('moods', C.MOODS, pick);
+buttons('outfits', C.OUTFITS, pick, n => ({ minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA' })[n]);
+buttons('screens', ['boot', ...C.SCREENS], pick, n => n === 'boot' ? 'Wake up' : n[0].toUpperCase() + n.slice(1));
+buttons('wanted', ['0', '1', '2', '3', '4', '5', '6'], n => { live = false; wanted = n; });
+buttons('profiles', C.PROFILES, n => act(at => { manual.profile = tier = C.PROFILES.indexOf(n); manual.profileAt = at; manual.dead = false; }));
 buttons('skies', C.SKIES, n => { sky = n; });
 buttons('panels', Object.keys(PANELS), n => { panel = n; });
 function sync() {
-  const cur = { moods: now, screens: now, skies: sky, panels: panel };
+  $('live').setAttribute('aria-pressed', live);
+  const max = C.MAX_STARS[now];
+  $('wantedrow').hidden = $('eventrow').hidden = !max;
+  $('profilerow').hidden = now !== 'gta';
+  $('die').setAttribute('aria-pressed', (live ? played : manual).dead);
+  for (const b of $('wanted').children) b.hidden = +b.dataset.v > max;
+  const cur = { profiles: C.PROFILES[(live ? played : manual).profile], wanted: live ? String(liveWanted) : String(Math.min(+wanted, max || 6)), moods: now, outfits: now, screens: now, skies: sky, panels: panel };
   for (const id in cur) for (const b of $(id).children) b.setAttribute('aria-pressed', b.dataset.v === cur[id]);
   $('skyrow').hidden = now !== 'weather';
 }
@@ -439,7 +818,10 @@ const big = $('big').getContext('2d'), small = $('small').getContext('2d'), img 
 function tick(t) {
   const since = t - changed;
   if (now === 'boot' && auto && since > 3400) go('calm');
-  const f = C.render(now, t, { from, since: Math.max(0, since), local: Math.max(0, since), data: { sky, temp: TEMPS[sky] } });
+  const s = live ? played : manual;
+  const f = C.render(now, t, { from, seed, since: Math.max(0, since), local: Math.max(0, since), data: { sky, temp: TEMPS[sky], wanted: live ? liveWanted : +wanted,
+    mission: s.mission, missionAge: t - s.missionAt, dead: s.dead, deadAge: Math.max(0, t - s.deadAt),
+    profile: s.profile, profileAge: Math.max(0, t - s.profileAt) } });
   big.fillStyle = '#050608'; big.fillRect(0, 0, 1024, 512);
   for (let y = 0; y < 64; y++) {
     const c = PANELS[panel](y); big.fillStyle = `rgb(${c})`;
@@ -453,6 +835,29 @@ function tick(t) {
   small.putImageData(img, 0, 0);
   requestAnimationFrame(tick);
 }
+// Served by pc/watch.py, the preview can follow the PC.
+let playing = null;
+async function follow() {
+  try {
+    const a = await (await fetch('/activity')).json();
+    if ($('liverow').hidden) { $('liverow').hidden = false; live = true; sync(); }
+    if (a.wanted !== liveWanted) { liveWanted = a.wanted; sync(); }
+    // A mission already running when the game appears is not news.
+    const at = performance.now();
+    if (a.scene !== playing) { playing = a.scene; played = { ...fresh(), mission: a.mission, profile: a.profile }; sync(); }
+    if (a.mission !== played.mission) { played.mission = a.mission; played.missionAt = at; }
+    if (a.profile !== played.profile) { played.profile = a.profile; played.profileAt = at; sync(); }
+    if (a.dead !== played.dead) { played.dead = a.dead; played.deadAt = at; sync(); }
+    $('status').textContent = a.reason + (a.wanted == null ? '' : `, wanted level ${a.wanted}`) + (a.mission ? `, on "${a.mission}"` : '') + (a.profile == null ? '' : `, ${C.PROFILES[a.profile]}`) + (a.dead ? ', dead' : '');
+    if (live && a.scene !== now && performance.now() - changed > 3400) { auto = false; go(a.scene); }
+  } catch { $('status').textContent = 'The watcher has stopped.'; }
+  setTimeout(follow, 500);
+}
+function act(change) { const at = performance.now(); if (live) { live = false; manual = { ...played }; } change(at); sync(); }
+$('mission').onclick = () => act(at => { manual.mission = SAMPLE[now][samples++ % 2]; manual.missionAt = at; manual.dead = false; });
+$('die').onclick = () => act(at => { manual.dead = !manual.dead; manual.deadAt = at; });
+$('live').onclick = () => { live = !live; sync(); };
+if (location.protocol === 'http:') follow();
 sync(); requestAnimationFrame(tick);
 </script>
 </body>
