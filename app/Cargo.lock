@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "grodd-app"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "scene",
  "serde",

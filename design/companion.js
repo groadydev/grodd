@@ -532,6 +532,7 @@
   // 42 wide, drawn once and used both alone and next to the clock. d is how far right
   // of the middle a point is. A part answers 1 for lit, 0 for dark, nothing to leave it.
   const HEAD = [[16, 12], [22, 13.6], [34, 13.8], [41, 12.8], [47, 11.6], [52, 9], [55.5, 6], [57, 3]];
+  const SHORT = [[16, 12.4], [22, 13.4], [35, 13.4], [41, 12.6], [46, 10.8], [50, 7.8], [52.5, 4.8], [53.5, 3]];
   const along = (pts, y) => { for (let i = 1; i < pts.length; i++) if (y < pts[i][0]) { const [a, b] = [pts[i - 1], pts[i]]; return y < a[0] ? 0 : a[1] + (b[1] - a[1]) * (y - a[0]) / (b[0] - a[0]); } return 0; };
   // Half of a drawing, from the middle outwards: # is dark, o is lit.
   const half = (f, art, y0) => art.forEach((row, j) => [...row].forEach((c, i) => { if (c !== '.') for (const x of [21 + i, 20 - i]) f.set(x, y0 + j, +(c === 'o')); }));
@@ -573,6 +574,7 @@
     line:     (u, y, w) => (u > w - 2.2 && y > 32) || (y > 41 && y < 43 && u < 8.4) || (u > 7.2 && u < 9.4 && y > 41 && y < 51) || (y > 50.4),
     goatee:   (u, y) => (y > 41 && y < 43 && u < 8.4 && u > 0.6) || (u > 7.4 && u < 9.2 && y >= 42 && y < 51) || (y > 50.6 && u < 8.5),
     chin:     (u, y) => (y > 41 && y < 42.6 && u < 7.4 && u > 1) || (y > 51 && u < 4.6),
+    wisp:     (u, y) => y > 49 && y < 51 && u < 2,
     none:     () => false
   };
   const locksOf = (step, light) => (u, y) => +(((u % step) + step) % step < step * light && Math.floor(y + Math.floor(u / step) * 2.7) % 6 > 0);
@@ -654,11 +656,17 @@
       const u = Math.abs(d), k = Math.floor((d + 60) / 3.4), end = [27, 34, 24, 39, 26, 31, 36, 25][((k % 8) + 8) % 8];
       if (y > 17 && u < 13 && y < end && (d + 60) % 3.4 < 3) return +((d + 60) % 3.4 > 0.8 && (d + 60) % 3.4 < 2 && Math.floor(y + k * 2) % 5 > 0);
     }, cap(3, 18, 16.4, (u, y) => DARK(u + (18 - y) * 0.5, y)), drop(18, 64, 12.4, 20.6, DARK)) },
-    von:    { eye: 'stern', brow: 'flat', nose: 'wide', mouth: 'closed', beard: 'chin', hair: layers((d, y) => {                  // a beanie, and short dreads with bright ends
-      const u = Math.abs(d), e = 15.6 * arch(24 - y, 21, 2.6);
-      if (y >= 16 && y < 23 && u < 15.8) return +(y < 17 || y >= 22 || u > 14.8 || (u < 3 && y > 18 && y < 21 && u > 1));
-      if (y < 16 && u < e) return +(u > e - 1.2 || y < 4.4 || Math.floor(d + 60) % 4 === 0 && y > 7);
-    }, (d, y) => { const u = Math.abs(d), k = Math.floor(u / 3), end = [0, 0, 0, 28, 43, 48, 44][k]; if (y >= 23 && u < 20.4 && y < end && u > 9) return +(u % 3 > 0.7 && (y > end - 5 || u % 3 < 1.7)); }) },
+    von:    { shape: SHORT, up: 1, eye: 'heavy', brow: 'flat', nose: 'wide', mouth: 'full', beard: 'wisp', hair: layers((d, y) => {   // a fitted cap, backwards, low on the forehead
+      const u = Math.abs(d), e = 14.6 * arch(25 - y, 19.5, 2.7), edge = 21.4 + (u / 14) ** 2 * 2.6;
+      if (y >= edge && y < edge + 1.2 && u < 14.6) return 0;                     // its shadow
+      if (y >= edge || u >= e) return;
+      if (u < 4 && y >= 13 && y < 17) return +!(y >= 14 && y < 16 && Math.floor(d) === 15 - Math.floor(y));   // the league's badge on the back
+      return +(u > e - 1.2 || y < 6.9 || y >= edge - 1.2);
+    }, (d, y) => {                                                               // long twisted dreads, dark and blond
+      const u = Math.abs(d) - 11 - Math.max(0, 27 - y) * 0.3, k = Math.floor(u / 3.6), v = u - k * 3.6;
+      if (y < 22 || u < 0 || k > 2 || y > [49, 58, 53][k]) return;
+      return +(v > 0.9 && (y + v * 1.2 + k * 2) % 5 < (k === 1 ? 1.8 : 3.4));
+    }) },
     travis: { eye: 'heavy', brow: 'flat', nose: 'broad', mouth: 'full', beard: 'goatee', hair: layers((d, y) => {                   // braids that hang to all sides
       const u = Math.abs(d), k = Math.floor((d + 60) / 4), end = [25, 22, 28, 23, 30][k % 5];
       if (y > 15 && u < 13 && y < end) return +((d + 60) % 4 < 2.6 && Math.floor(y + ((d + 60) % 4 > 1.3 ? 1.5 : 0)) % 3 > 0);
@@ -700,13 +708,13 @@
     all((d, y, x) => { const u = Math.abs(d); if (y > 48 && u < 7) return +((x + y) % 2 === 0); });  // the neck
     all((d, y) => { const u = Math.abs(d), w = along(shape, y); if (u < w + 1 && y < chin + 1 && y > 24) return +(u < w); if (u < w) return 1; });
     all((d, y) => { const u = Math.abs(d); if (y > 28 && y < 38 && u >= 14 && u < 16.4 - Math.abs(y - 32) * 0.2) return +(u > 14.6); });
-    half(f, NOSE[p.nose], 36);
+    half(f, NOSE[p.nose], 36 - (p.up || 0));
     all((d, y, x) => {
       const u = Math.abs(d), w = along(shape, y);
       if (p.beard === 'long') { const low = 63 - (u / 15) ** 2 * 9; return y > 41 - Math.max(0, u - 7) * 0.8 && u < 17 && y < low && !(u < 8.4 && y > 43.4 && y < 49) ? +(rough(x, y) > (u > w - 1 || y > low - 1.6 ? 0.35 : 0.8)) : undefined; }
       if (u < w && BEARD[p.beard](u, y, w)) return +(u > w - 1 || y > chin - 2 ? 1 : rough(x, y) > 1 - (p.light ?? 0.16) && y > 43);
     });
-    half(f, MOUTH_OF[p.mouth], 44);
+    half(f, MOUTH_OF[p.mouth], 44 - (p.up || 0) * 2);
     if (!p.glasses) { half(f, BROW[p.brow], 25); half(f, EYE[p.eye], 29); if (p.eye !== 'smile') for (const x of [15, 26]) f.rect(x, p.eye === 'calm' || p.eye === 'big' ? 30 : 31, 2, 2); }
     if (p.glasses) all((d, y) => p.glasses(d, y));
     all((d, y, x) => p.hair(d, y, x));
