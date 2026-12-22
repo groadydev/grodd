@@ -221,7 +221,7 @@ const PAGES = {
     const title = h('b'), back = h('button', { type: 'button', class: 'link', onclick: () => hold(null) }, 'Back to automatic'), why = h('small');
     updates.push(() => {
       title.textContent = away ? 'Something went wrong' : live ? live.reason : 'Starting';
-      why.textContent = away ? 'Quit Grodd and start it again' : live?.look.off ? 'The screen is off right now' : live?.device.connected ? 'Live on your Pico' : 'Preview. No Pico connected yet';
+      why.textContent = away ? 'Quit Grodd and start it again' : live?.look.off ? 'The screen is off right now' : live?.device.connected ? 'Live on your Pico' : live?.arduino?.connected ? 'Live on your Arduino' : 'Preview. No Pico or Arduino connected yet';
       back.hidden = !live?.pinned || away; why.hidden = !back.hidden;
     });
     const set_ = { moods: MOODS, games: [...OUTFITS, ...PLAYS], screens: ['clock', 'weather', 'focus', 'message', 'music', 'boot'] };
@@ -238,7 +238,7 @@ const PAGES = {
         h('div', { class: 'now' }, title, back, why)),
       h('section', {}, h('h2', {}, 'Show right now'), h('div', { class: 'group' },
         h('div', { class: 'bar' }, segment([['moods', 'Moods'], ['games', 'Games'], ['screens', 'Screens and music']], () => tab, v => { tab = v; redraw(); })), tiles(set_[tab]), tries),
-        h('p', { class: 'foot' }, 'Click one to keep it on the screen, and again to let go. Click the picture above, or press the button on the Pico, to step through the character, clock, weather and focus timer.')),
+        h('p', { class: 'foot' }, 'Click one to keep it on the screen, and again to let go. Click the picture above, or press the button on the Pico or Arduino, to step through the character, clock, weather and focus timer.')),
       group(null, [h('form', { class: 'row', onsubmit: e => { e.preventDefault(); if (say.value.trim()) { attempt('say', { text: say.value }); say.value = ''; setTimeout(poll, 60); } } }, say, h('button', { class: 'btn main' }, 'Send'))]),
       group('Behaviour', [
         row('Name', field(() => S.name, async v => { await set('name', v.trim() || 'Grodd'); redraw(); attempt('say', { text: `Hi, I'm ${me()}!` }); setTimeout(poll, 60); }, { maxLength: 16 }), { sub: 'It says hello with its new name' }),
@@ -408,6 +408,32 @@ const PAGES = {
       h('section', {}, h('h2', {}, 'Button'), h('div', { class: 'group' }, wire('On the Pico', 'BOOTSEL'), wire('Your own, if you like', 'Between GP6, pin 9, and GND, pin 8')),
         h('p', { class: 'foot' }, 'Each press shows the next screen: the character, clock, weather, focus timer, and back to the character. The weather is skipped until you pick a town.'))];
   } },
+  arduino: { name: 'Arduino', color: '#00979d', icon: '<path d="M8 8C6.900 6.300 5.900 5.300 4.600 5.300a2.700 2.700 0 0 0 0 5.400C5.900 10.700 6.900 9.700 8 8zM8 8c1.100-1.700 2.100-2.700 3.400-2.700a2.700 2.700 0 0 1 0 5.400C10.100 10.700 9.100 9.700 8 8zM3.700 8h1.800M10.500 8h1.800M11.400 7.100v1.800"/>', page: () => {
+    const d = () => live?.arduino || { ports: [] }, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install_arduino'), 'main');
+    const busy = () => /^(waiting|copying)/.test(d().installing || ''), port = () => S.arduino.port, there = () => d().ports.some(p => p.port === port());
+    const pick = h('select', { 'aria-label': 'Port', onchange: () => set('arduino.port', pick.value) });
+    let shown = null;
+    updates.push(() => {
+      const list = [['', d().ports.length ? 'Choose' : 'None found'], ...d().ports.map(p => [p.port, `${p.port} (${p.name})`])];
+      if (port() && !there()) list.push([port(), `${port()} (unplugged)`]);
+      if (shown !== JSON.stringify(list)) { shown = JSON.stringify(list); pick.replaceChildren(...list.map(([v, text]) => h('option', { value: v }, text))); }
+      pick.value = port(); pick.disabled = busy();
+      dot.className = 'dot' + (d().connected && d().display ? ' on' : d().connected || d().error ? ' warn' : '');
+      say.textContent = busy() ? 'Installing' : d().connected ? d().display ? 'Connected' : 'No display found' : d().error ? 'Not answering' : 'Not connected';
+      go.textContent = d().connected ? d().outdated ? 'Update' : 'Install again' : 'Install'; go.disabled = busy() || !there();
+      go.classList.toggle('main', !d().connected || d().outdated);
+    });
+    const step = () => { const i = d().installing; return !i ? '' : i === 'waiting' ? 'Getting ready' : i.startsWith('copying') ? `Copying, ${i.slice(8)}%. Leave it plugged in.` : i === 'done' ? d().connected ? '' : 'Installed. It is waking up.' : i; };
+    const wire = (a, b) => h('div', { class: 'row' }, h('div', { class: 'name' }, a), h('span', { class: 'sub' }, b));
+    return [group(null, [row('Uno R3 or Nano', h('span', {}, dot, say), { sub: () => busy() ? '' : d().connected ? d().display ? `Program ${d().version} on ${port()}` : 'Check the four wires below' : d().error || (port() ? 'Plug it in with a USB cable' : 'Plug it in with a USB cable, then pick its port') }),
+      row('Port', pick, { sub: 'The one that appears when you plug it in' }),
+      row('Program', go, { sub: () => step() || (d().outdated ? 'A newer version is ready' : d().connected ? 'Up to date' : 'Puts Grodd on your Arduino') })],
+      'Installing replaces the program that is on the Arduino now. Close the Arduino IDE first, since only one program can use the port.'),
+      h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND'), wire('VCC', '5V'), wire('SCL', 'A5'), wire('SDA', 'A4')),
+        h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins that takes 5 volts, which most do. If yours only says 3.3V, do not connect it: the Arduino sends 5 volts. Unplug the USB cable first, and go by the names printed on your display.')),
+      h('section', {}, h('h2', {}, 'Button'), h('div', { class: 'group' }, wire('If you like', 'Between D2 and GND')),
+        h('p', { class: 'foot' }, 'Each press shows the next screen, like on the Pico. The Arduino is too small to draw Grodd itself, so this PC draws. When the PC is off, Grodd sleeps.'))];
+  } },
   themes: { name: 'Themes', color: '#bf5af2', icon: '<path d="M8 2a6 6 0 1 0 0 12c1.300 0 1.500-.900 1.100-1.700-.500-1 .100-2 1.200-2H12a2 2 0 0 0 2-2C14 4.700 11.300 2 8 2zM5 8h.1M6.500 5h.1M10 5h.1"/>', page: () => {
     const T = () => S.theme, styles = [['macos', 'macOS'], ['windows', 'Windows'], ['material', 'Material You']];
     const press = (el, on) => { updates.push(() => el.setAttribute('aria-pressed', on())); return el; };
@@ -439,7 +465,7 @@ const PAGES = {
       `Closing this window does not stop ${me()}. You find the app next to the clock on the taskbar.`),
       group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. The sound of your music app is only used to find the beat, and songs are remembered on this PC only. Only the weather and checking for updates need the internet.' })]),
       group(null, [row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); toast('Everything is back to the start'); } }), 'warn')),
-        row('Quit Grodd', button('Quit', () => ask('Quit Grodd?', 'The Pico calms down and falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
+        row('Quit Grodd', button('Quit', () => ask('Quit Grodd?', 'The one on your desk falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
   } }
 };
 
@@ -470,7 +496,7 @@ async function addMusic() {
 
 // -------------------------------------------------------------- navigation
 let current = 'companion', index = [];
-const ORDER = [['games', 'music', 'programs'], ['clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'general']];
+const ORDER = [['games', 'music', 'programs'], ['clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'arduino', 'general']];
 function show(id, keep) {
   const top = keep ? $('main').scrollTop : 0;
   current = id; updates = [];

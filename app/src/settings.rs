@@ -120,6 +120,7 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("music.apps", json!([]), Apps),
         ("games.other.on", json!(true), Switch),
         ("screen.brightness", json!(60), Number(1, 100)),
+        ("arduino.port", json!(""), Text(16)),
         ("screen.flip", json!(false), Switch),
         ("screen.invert", json!(false), Switch),
         ("screen.off_minutes", json!(30), Number(0, 240)),

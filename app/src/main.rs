@@ -5,6 +5,7 @@
 //!     --quit         close the copy that is running, for the installer
 #![windows_subsystem = "windows"]
 
+mod arduino;
 mod beat;
 mod engine;
 mod mods;
@@ -12,6 +13,8 @@ mod pico;
 mod settings;
 mod songs;
 mod sound;
+#[cfg(test)]
+mod uno;
 mod update;
 mod weather;
 mod windows;
@@ -58,6 +61,7 @@ pub struct App {
     pads: Mutex<windows::Pads>,
     games: Mutex<(f64, Arc<Vec<String>>)>,
     pub pico: Mutex<pico::Pico>,
+    pub arduino: Mutex<arduino::Arduino>,
     pub update: Mutex<update::Update>,
     pub state: Mutex<State>,
     /// Rings when there is a new state, and when the settings changed.
@@ -70,7 +74,7 @@ impl App {
         let file = folder.join("settings.json");
         App {
             settings: Mutex::new(Settings::load(&file)), file, start: Instant::now(), engine: Default::default(), weather: Default::default(),
-            songs: Mutex::new(songs::Songs::load(folder.join("songs.json"))), speed: Default::default(), music: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
+            songs: Mutex::new(songs::Songs::load(folder.join("songs.json"))), speed: Default::default(), music: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), arduino: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
         }
     }
     /// Seconds that never jump. They start high, so "long ago" fits before them.
@@ -144,7 +148,7 @@ impl App {
         json!({"settings": self.settings().0, "login": at_login(), "mods": mods::status()})
     }
 
-    /// The button on the Pico, or a click on the picture in the window.
+    /// The button on the Pico or Arduino, or a click on the picture in the window.
     pub fn press(&self) {
         self.engine.lock().unwrap().press(self.now());
         self.think();
@@ -165,6 +169,7 @@ impl App {
                 out["songs"] = self.songs.lock().unwrap().count().into();
                 out["update"] = self.update.lock().unwrap().status();
                 out["device"] = self.pico.lock().unwrap().status();
+                out["arduino"] = self.arduino.lock().unwrap().status();
                 let (s, w) = (self.settings(), self.weather.lock().unwrap());
                 out["weather"] = json!({"ready": w.current(s.get("weather.town"), self.now()).is_some(), "error": w.failed.then_some("Can't reach the weather service")});
                 return Ok(out);
@@ -214,6 +219,7 @@ impl App {
                 let app = self.clone();
                 thread::spawn(move || pico::install(app));
             }
+            "install_arduino" => arduino::install(self),
             _ => return Err("Unknown request".into()),
         }
         Ok(json!({}))
@@ -318,6 +324,8 @@ fn main() {
     thread::spawn(move || sound::run(a));
     let a = app.clone();
     thread::spawn(move || pico::run(a));
+    let a = app.clone();
+    thread::spawn(move || arduino::run(a));
     let a = app.clone();
     thread::spawn(move || update::at_start(&a));
 

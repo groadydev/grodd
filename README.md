@@ -1,11 +1,12 @@
 # Grodd
 
-Meet **Grodd**, a small desk companion for the Raspberry Pi Pico W and a 128x64 display.
+Meet **Grodd**, a small desk companion for a 128x64 display and a Raspberry Pi Pico W,
+or an Arduino Uno R3 or Nano.
 Grodd is Swedish for sprout, after the one on its head. You can give yours another name
 in the app.
 
 **Status:** the design, the firmware and the Windows app are written. The firmware
-passes its tests on a PC, but has not run on a real Pico W yet.
+passes its tests on a PC, but has not run on a real Pico W or Arduino yet.
 
 ![Waking up](images/wake-up.gif)
 
@@ -45,7 +46,25 @@ the weather, the focus timer, and back to the character. If the button is hard t
 reach, connect a push button between GP6 (pin 9) and GND (pin 8). It does the same.
 The button needs the app to be running, and skips the weather until you pick a town.
 
-Wi-Fi is not used. For a 1.3 inch display (SH1106), set `FIRST_COLUMN` to 2 in
+### With an Arduino
+
+An Uno R3 or a Nano (ATmega328P) works too, copies included. All of Grodd does not
+fit in one, so the PC draws and the Arduino shows it. When the PC is off, Grodd sleeps.
+
+| Display | Uno R3 or Nano |
+| --- | --- |
+| GND | GND |
+| VCC | 5V |
+| SCL | A5 |
+| SDA | A4 |
+
+The display must take 5 volts, which most of these do. Then open Arduino in the app,
+pick the port and press Install. That replaces the program that is on the Arduino.
+A push button between D2 and GND changes the screen.
+
+### Other displays
+
+Wi-Fi is not used. On the Pico, for a 1.3 inch display (SH1106), set `FIRST_COLUMN` to 2 in
 `firmware/scene/src/display.rs` and build the firmware again.
 
 ## It reacts to your PC
@@ -168,6 +187,8 @@ The time, weather and message in the pictures are sample data.
 | `firmware/grodd.uf2` | The finished firmware |
 | `firmware/scene/` | Drawing code, messages and display driver, in Rust |
 | `firmware/pico/` | The program that runs on the Pico W |
+| `firmware/arduino/` | The program that runs on the Arduino |
+| `firmware/grodd-arduino.bin` | The same, finished |
 | `mods/` | The game mods. The app installs them |
 | `tools/check.js` | Checks the rules above. Run `node tools/check.js` |
 
@@ -188,6 +209,14 @@ cargo test
 cd ../pico
 cargo build --release
 elf2uf2-rs target/thumbv6m-none-eabi/release/grodd ../grodd.uf2
+```
+
+The Arduino's program needs [arduino-cli](https://arduino.github.io/arduino-cli/) with
+the `arduino:avr` boards. `cargo test` in `app` runs the result on a simulated Uno.
+
+```
+arduino-cli core install arduino:avr
+node tools/arduino.js
 ```
 
 Then build the app again, since the firmware is inside it.
