@@ -23,7 +23,7 @@ use words::{mission_lines, wrap};
 pub const LONG_AGO: i64 = 1 << 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Clock, Weather, Focus, Message }
+pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Music, Controller, Keyboard, Clock, Weather, Focus, Message }
 
 impl Scene {
     pub fn from_name(name: &str) -> Option<Scene> {
@@ -32,6 +32,7 @@ impl Scene {
             "boot" => Boot, "calm" => Calm, "happy" => Happy, "curious" => Curious, "surprised" => Surprised,
             "love" => Love, "sad" => Sad, "focused" => Focused, "asleep" => Asleep,
             "minecraft" => Minecraft, "cyberpunk" => Cyberpunk, "gta" => Gta,
+            "music" => Music, "controller" => Controller, "keyboard" => Keyboard,
             "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message,
             _ => return None,
         })
@@ -48,6 +49,9 @@ pub struct Data<'a> {
     pub dead_age: i64,
     pub profile: Option<u8>,
     pub profile_age: i64,
+    /// The music: milliseconds since a beat, and between beats. 0 means unknown.
+    pub beat: i64,
+    pub period: i64,
     /// Milliseconds between spoken lines, 0 for never.
     pub every: i64,
     /// Who speaks and what, instead of the built-in lines.
@@ -74,7 +78,7 @@ impl Default for Data<'_> {
     fn default() -> Self {
         Data {
             wanted: None, mission: b"", mission_age: LONG_AGO, dead: false, dead_age: LONG_AGO, profile: None,
-            profile_age: LONG_AGO, every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
+            profile_age: LONG_AGO, beat: 0, period: 0, every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
         }
     }
 }
@@ -146,13 +150,16 @@ fn mood(scene: Scene) -> Mood {
     }
 }
 
-struct Pose { mini: bool, at: i32, gap: i32, look: Option<(i32, i32)>, open: f64, no_blink: bool, outfit: bool, mouth: bool }
-const FULL: Pose = Pose { mini: false, at: 64, gap: 24, look: None, open: 1.0, no_blink: false, outfit: false, mouth: true };
+struct Pose { mini: bool, at: i32, gap: i32, look: Option<(i32, i32)>, open: f64, no_blink: bool, outfit: bool, mouth: bool, dy: i32 }
+const FULL: Pose = Pose { mini: false, at: 64, gap: 24, look: None, open: 1.0, no_blink: false, outfit: false, mouth: true, dy: 0 };
 const MINI: Pose = Pose { mini: true, at: 21, gap: 9, ..FULL };
 
 fn sprout(f: &mut Frame, art: Art, cx: i32, lean: i32) {
-    f.art(&art[..7], cx - 11 + lean, 3); // leaves sway, roots stay put
-    f.art(&art[7..], cx - 11, 10);
+    sprout_at(f, art, cx, lean, 3);
+}
+fn sprout_at(f: &mut Frame, art: Art, cx: i32, lean: i32, y: i32) {
+    f.art(&art[..7], cx - 11 + lean, y); // leaves sway, roots stay put
+    f.art(&art[7..], cx - 11, y + 7);
 }
 
 /// side is -1 (left) or 1 (right). open from 0 to 1 squashes the eye for blinks.
@@ -214,7 +221,7 @@ fn face(f: &mut Frame, name: Scene, t: i64, m: Mood, pose: Pose) {
     let bob = match name {
         Scene::Happy => round(libm::fabs(wave(t, 900)) * -2.0) + 1,
         Scene::Asleep => sway(t, 3600, 0.9),
-        _ => 0,
+        _ => pose.dy,
     };
     let lean = match name {
         Scene::Curious => 1,
@@ -435,6 +442,95 @@ fn gta(f: &mut Frame, t: i64, open: f64, open_line: bool, d: &Data) {
     if open_line { f.lift(3) }
 }
 
+// ---------------------------------------------------------------------- acts
+/// How far the head is down: all the way on the beat, up in between. Without a
+/// known beat it only sways a little.
+fn nod(t: i64, d: &Data) -> i32 {
+    let period = if d.period > 0 { d.period } else { 1400 };
+    let p = (if d.period > 0 { d.beat } else { t }).rem_euclid(period) as f64 / period as f64;
+    let k = if p < 0.35 { 1.0 - ease(p / 0.35) } else if p > 0.8 { ease((p - 0.8) / 0.2) } else { 0.0 };
+    round(k * if d.period > 0 { 5.0 } else { 2.0 })
+}
+
+fn paw(f: &mut Frame, x: i32, y: i32, w: i32, h: i32) {
+    f.round(x - 1, y - 1, w + 2, h + 2, 5, false);
+    f.round(x, y, w, h, 4, true);
+}
+
+fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
+    let n = nod(t, d);
+    for x in 18..110 { // the headband
+        let from_middle = x as f64 + 0.5 - 64.0;
+        let u = from_middle / 46.0;
+        let top = (16 + n) as f64 + 24.0 - 24.0 * libm::sqrt(1.0 - u * u);
+        f.rect(x, round(top), 1, if libm::fabs(from_middle) > 40.0 { 5 } else { 3 }, true);
+    }
+    let down = n > 2;
+    sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, 64, 0, 1 + down as i32);
+    let wear = Mood { h: 22, cheek: 0.55, blush: false, ..BASE };
+    face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 20, look: Some((0, 0)), ..FULL });
+    for (x, seam) in [(13, 21), (104, 106)] {
+        f.round(x, 27 + n, 11, 23, 4, true);
+        f.rect(seam, 30 + n, 1, 17, false);
+    }
+    for (art, x, offset) in [(NOTES_0, 8, 0.0), (NOTES_1, 112, 0.5)] { // notes drift up in the corners
+        let p = (t as f64 / 2600.0 + offset) % 1.0;
+        if p < 0.8 { f.art(art, x + sway(t, 1300, 1.5), round(7.0 - p * 8.0)) }
+    }
+}
+
+/// The face above whatever it plays with. `keen` narrows its eyes.
+fn player(f: &mut Frame, t: i64, open: f64, look: i32, keen: bool) {
+    let (top, slant) = if keen { (0.26, 0.22) } else { (0.1, 0.0) };
+    let wear = Mood { h: 22, top, slant, pupil: (12, 14), blush: false, ..BASE };
+    face(f, Scene::Calm, t, wear, Pose { open, dy: -4, gap: 22, look: Some((look, 1)), mouth: false, ..FULL });
+    f.art(if keen { MOUTH_FLAT } else { MOUTH_TONGUE }, 58, if keen { 41 } else { 39 });
+}
+
+fn controller(f: &mut Frame, t: i64, open: f64) {
+    const PATH: [(f64, f64); 8] = [(0.0, 0.0), (2.0, 0.0), (2.0, -1.0), (0.0, 0.0), (-2.0, 0.0), (-2.0, 1.0), (0.0, 1.0), (0.0, -1.0)];
+    let (i, k) = ((t / 420) as usize, ease((t % 420) as f64 / 120.0));
+    let (a, b) = (PATH[(i + 7) % 8], PATH[i % 8]);
+    let (sx, sy) = (round(a.0 + (b.0 - a.0) * k), round(a.1 + (b.1 - a.1) * k));
+    let (mash, tap, x) = (t % 5200 > 3700, (t / 110 % 2) as i32, sx.signum());
+    player(f, t, open, sx * 2, mash);
+    for (g, on) in [(0, true), (2, false)] { // the outline, then its inside
+        f.round(33 + x + g, 46 + g, 62 - 2 * g, 13 - 2 * g, 6 - g, on);
+        for cx in [40.5, 86.5] { f.disc(cx + x as f64, 55.5, (8 - g) as f64, on) }
+    }
+    f.rect(42 + x, 51, 6, 2, true);
+    f.rect(44 + x, 49, 2, 6, true);
+    f.disc(55.5 + (x + sx) as f64, 53.5 + sy as f64, 2.5, true);
+    f.disc(71.5 + (x - sx) as f64, 53.5 - sy as f64, 2.5, true);
+    for ((bx, by), b) in [(82, 48), (85, 51), (82, 54), (79, 51)].into_iter().zip(0..) {
+        if !mash || (b + tap) % 2 == 1 { f.rect(bx + x, by, 2, 2, true) }
+    }
+    paw(f, 26 + x, 50 - if mash { tap } else { 0 }, 10, 11);
+    paw(f, 92 + x, 50 - if mash { 1 - tap } else { 0 }, 10, 11);
+}
+
+fn keyboard(f: &mut Frame, t: i64, open: f64) {
+    let step = t / 170;
+    let (tap, aim, mx, key) = ((step % 2) as i32, t % 4600 > 3300, sway(t, 1900, 3.0), (step * 7 % 24) as i32);
+    player(f, t, open, mx, aim);
+    f.round(18, 46, 66, 17, 3, true);
+    f.round(19, 47, 64, 15, 2, false);
+    for r in 0..3 {
+        for c in 0..8 {
+            let (x, y) = (22 + c * 7 + r * 2, 49 + r * 4);
+            if r * 8 + c == key { f.set(x + 2, y + 1, true) } else { f.rect(x, y, 5, 2, true) }
+        }
+    }
+    f.rect(38, 57, 25, 3, false);
+    f.rect(39, 58, 23, 2, true); // the space bar
+    paw(f, 28 + [0, 0, 5, 5, 2][(t / 510 % 5) as usize], 50 + tap, 12, 10);
+    f.round(97 + mx, 45, 15, 18, 6, true);
+    f.round(98 + mx, 46, 13, 16, 5, false);
+    f.rect(104 + mx, 48, 1, 4, true);
+    if aim && tap == 1 { f.rect(100 + mx, 48, 3, 4, true) }
+    paw(f, 99 + mx, 54, 13, 9);
+}
+
 // -------------------------------------------------------------------- speech
 const PX: i32 = 49; // the panel to the right of the small face
 const PW: i32 = 76;
@@ -643,10 +739,18 @@ fn boot(f: &mut Frame, t: i64) {
     face(f, name, t, mood(name), Pose { open, look: Some((0, 0)), mouth: t > 1900, no_blink: true, ..FULL });
 }
 
+/// How open the eyes are: blinking, unless the scene is changing.
+fn lids(open: f64, t: i64) -> f64 {
+    if open < 1.0 { open } else { blink(t) }
+}
+
 fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
     match scene {
         Scene::Boot => boot(f, t),
-        Scene::Minecraft | Scene::Cyberpunk | Scene::Gta => game(f, scene, t, if open < 1.0 { open } else { blink(t) }, seed, d),
+        Scene::Minecraft | Scene::Cyberpunk | Scene::Gta => game(f, scene, t, lids(open, t), seed, d),
+        Scene::Music => music(f, t, lids(open, t), d),
+        Scene::Controller => controller(f, t, lids(open, t)),
+        Scene::Keyboard => keyboard(f, t, lids(open, t)),
         Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message => screens::screen(f, scene, t, &d.info),
         _ => face(f, scene, t, mood(scene), Pose { open, no_blink: open < 1.0, ..FULL }),
     }

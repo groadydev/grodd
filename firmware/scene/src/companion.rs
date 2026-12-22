@@ -66,6 +66,8 @@ pub struct Companion {
     dead_at: i64,
     profile_at: i64,
     mission_at: i64,
+    /// When there was a beat, and the time between beats.
+    beat: (i64, i64),
     look: Look,
 }
 
@@ -73,7 +75,7 @@ impl Companion {
     pub fn new(now: i64) -> Self {
         Companion {
             scene: Scene::Boot, from: None, changed: now, seed: 0, heard: None, say: Text::EMPTY,
-            dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO,
+            dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO, beat: (0, 0),
             look: Look { brightness: 0x8f, flip: false, invert: false, off: false },
             now: State {
                 scene: Scene::Calm, wanted: None, dead: false, profile: None, mission: Text::EMPTY, announce: true,
@@ -111,6 +113,8 @@ impl Companion {
                 (self.now.left, self.now.done) = (Text::new(p[4]), number(p[5], 100).unwrap_or(0) as i32);
                 (self.now.round, self.now.note) = (Text::new(p[6]), Text::new(p[7]));
             }
+            // How soon the next beat is, and the time between beats.
+            ("beat", 2..) => self.beat = (now + number(p[0], 5000).unwrap_or(0), number(p[1], 5000).unwrap_or(0)),
             ("companion", 5..) => {
                 let Some(scene) = Scene::from_name(p[0]) else { return };
                 let mission = Text::new(p[4]);
@@ -150,6 +154,7 @@ impl Companion {
             wanted: s.wanted, mission: s.mission.get(), dead: s.dead, profile: s.profile,
             mission_age: if s.announce { now - self.mission_at } else { LONG_AGO },
             dead_age: now - self.dead_at, profile_age: now - self.profile_at,
+            beat: if self.beat.1 > 0 { (now - self.beat.0).rem_euclid(self.beat.1) } else { 0 }, period: self.beat.1,
             every: s.every, who: s.who.get(), say: self.say.get(),
             info: Info {
                 time: s.time.get(), date: s.date.get(), temp: s.temp.get(), sky: s.sky,

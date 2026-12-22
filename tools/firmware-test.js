@@ -14,10 +14,10 @@ function hash(f) {                                         // FNV-1a over the di
 }
 function add(scene, t, since, o = {}) {
   const d = { wanted: null, dead: false, deadAge: FAR, profile: null, profileAge: FAR, mission: '', missionAge: FAR, every: 30000, who: '', say: '',
-    time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', left: '18:42', pct: 25, round: '2/4', note: 'Time for a stretch?', ...o.data };
+    time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', left: '18:42', pct: 25, round: '2/4', note: 'Time for a stretch?', beat: 0, period: 0, ...o.data };
   const f = C.render(scene, t, { from: o.from, since, local: since, seed: o.seed ?? 0, data: { ...d, mission: d.mission || null, done: d.pct / 100, note: C.wrap(d.note) } });
   lines.push([scene, o.from ?? '-', t, since, o.seed ?? 0, d.wanted ?? '-', +d.dead, d.deadAge, d.profile ?? '-', d.profileAge, d.mission, d.missionAge, d.every, d.who, d.say,
-    d.time, d.date, d.temp, d.sky, d.left, d.pct, d.round, d.note, hash(f)].join('\t'));
+    d.time, d.date, d.temp, d.sky, d.left, d.pct, d.round, d.note, d.beat, d.period, hash(f)].join('\t'));
 }
 const TITLES = ['X', 'The Rescue', 'Nocturne Op55N1', 'WWWWWWWWWWWWWWWWWWWWWWWW', 'A long mission name that keeps going and going and going and going', 'One Wwwwwwwwwwwwwwwwwww two Mmmmmmmmmmmmmmmmmmmmmm three four'];
 for (const s of ['boot', ...C.MOODS]) for (let t = 0; t < 13000; t += 37) add(s, t, t);
@@ -48,6 +48,10 @@ for (const sky of C.SKIES) for (const temp of ['-12', '-1', '0', '7', '19', '104
 for (const time of ['01:23', '14:56', ' 7:08', ' 9:49', '20:37']) for (const t of [0, 700]) add('clock', t, t, { data: { time } });
 for (let pct = 0; pct <= 100; pct++) add('focus', 0, pct * 60, { data: { pct, left: '05:00' } });
 for (const note of ['Hi', 'one two three four five six seven eight nine ten', 'Wwwwwwwwwwwwwwwwwwwwwwwwwwwwwww']) for (let t = 0; t < 4000; t += 60) add('message', t, t, { data: { note } });
+for (const s of C.ACTS) for (let t = 0; t < 14000; t += 29) add(s, t, t);
+for (const period of [340, 500, 857]) for (let t = 0; t < 6000; t += 23) add('music', t, t, { data: { beat: t + 77, period } });
+for (const [from, to] of [['calm', 'music'], ['music', 'controller'], ['controller', 'keyboard'], ['keyboard', 'clock']])
+  for (let s = 0; s < 400; s += 7) add(to, 5000 + s, s, { from, data: { beat: s, period: 500 } });
 const run = spawnSync('cargo', ['run', '--release', '--quiet', '--example', 'compare'], { cwd: path.join(__dirname, '../firmware/scene'), input: lines.join('\n') + '\n', encoding: 'utf8' });
 process.stdout.write(run.stdout || ''); process.stderr.write(run.stderr || String(run.error || ''));
 process.exit(run.status ?? 1);

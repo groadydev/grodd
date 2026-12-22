@@ -135,7 +135,7 @@ const seconds = list => list.map(n => [n, n < 60 ? `${n} seconds` : n === 60 ? '
 
 // ---------------------------------------------------------------- the face
 const cap = s => s[0].toUpperCase() + s.slice(1);
-const NAMES = { minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', asleep: 'Asleep', boot: 'Wake up', message: 'Note', focus: 'Focus' };
+const NAMES = { minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', asleep: 'Asleep', boot: 'Wake up', message: 'Note', focus: 'Focus', controller: 'Controller', keyboard: 'Keyboard and mouse', other: 'Other games' };
 const label = s => NAMES[s] || cap(s);
 const MOODS = [...C.MOODS];
 function paint(canvas, frame, { level = 100, off = false, invert = false } = {}) {
@@ -149,12 +149,13 @@ function paint(canvas, frame, { level = 100, off = false, invert = false } = {})
 }
 // Follows the state like the Pico does, see firmware/scene/src/companion.rs.
 const mirror = {
-  scene: 'boot', from: null, changed: performance.now(), seed: 0, say: '', deadAt: -1e9, profileAt: -1e9, missionAt: -1e9, now: null,
+  scene: 'boot', from: null, changed: performance.now(), seed: 0, say: '', deadAt: -1e9, profileAt: -1e9, missionAt: -1e9, beatAt: 0, now: null,
   hear(s) {
     const t = performance.now(), old = this.now, came = !old || s.scene !== old.scene, when = came ? -1e9 : t;
     if (came || s.mission !== old.mission) this.missionAt = when;
     if (came || s.dead !== old.dead) this.deadAt = when;
     if (came || s.profile !== old.profile) this.profileAt = when;
+    if (s.music?.period) this.beatAt = t + s.music.next;
     this.now = s;
   },
   frame() {
@@ -169,6 +170,7 @@ const mirror = {
     return C.render(this.scene, t, { from: this.from, since, local: since, seed: this.seed, data: {
       ...s.info, done: s.info.done / 100, note: C.wrap(s.info.note), wanted: s.wanted, mission: s.mission, dead: s.dead, profile: s.profile,
       missionAge: s.announce ? t - this.missionAt : 1e9, deadAge: t - this.deadAt, profileAge: t - this.profileAt,
+      period: s.music?.period || 0, beat: s.music?.period ? ((t - this.beatAt) % s.music.period + s.music.period) % s.music.period : 0,
       every: s.talk.every * 1000, who: s.talk.who, say: this.say } });
   }
 };
@@ -181,7 +183,7 @@ function loop(t) {
   lastFrame = t;
   const f = mirror.frame(), look = live?.look;
   for (const c of document.querySelectorAll('canvas.live, #card canvas')) if (c.offsetParent) paint(c, f, look);
-  if (hovered.canvas?.isConnected) paint(hovered.canvas, C.render(hovered.scene, t - hovered.since + 1500, {}));
+  if (hovered.canvas?.isConnected) paint(hovered.canvas, C.render(hovered.scene, t - hovered.since + 1500, { data: { beat: t - hovered.since, period: 560 } }));
 }
 const EXAMPLE = { sky: 'sun', temp: '21', done: 0.4, note: ['Hello!'], date: 'Tue 22 Dec' };
 function tiles(scenes) {
@@ -205,7 +207,7 @@ async function hold(scene) {
 // ------------------------------------------------------------------- pages
 let tab = 'moods', gameTab = 'cyberpunk';
 const redraw = () => show(current, true);
-const OUTFITS = ['cyberpunk', 'gta', 'minecraft'];
+const OUTFITS = ['cyberpunk', 'gta', 'minecraft'], PLAYS = ['controller', 'keyboard'];
 // Release notes, as plain elements. If they have a section about what is new, only that.
 function notes(text) {
   const parts = text.replace(/\r/g, '').split(/^(?=## )/m), fresh = parts.filter(p => /^## New\b/i.test(p));
@@ -221,7 +223,7 @@ const PAGES = {
       why.textContent = away ? 'Quit Desktop Companion and start it again' : live?.look.off ? 'The screen is off right now' : live?.device.connected ? 'Live on your Pico' : 'Preview. No Pico connected yet';
       back.hidden = !live?.pinned || away; why.hidden = !back.hidden;
     });
-    const set_ = { moods: MOODS, games: OUTFITS, screens: ['clock', 'weather', 'focus', 'message', 'boot'] };
+    const set_ = { moods: MOODS, games: [...OUTFITS, ...PLAYS], screens: ['clock', 'weather', 'focus', 'message', 'music', 'boot'] };
     const pick = k => v => { demo[k] = v; hold(live.pinned); };
     const tries = h('div', { class: 'try' },
       h('label', {}, 'Stars', menu([0, 1, 2, 3, 4, 5, 6].map(n => [n, String(n)]), () => demo.wanted, pick('wanted'))),
@@ -234,23 +236,28 @@ const PAGES = {
       h('div', { class: 'hero' }, h('button', { type: 'button', class: 'device', title: 'Next screen', 'aria-label': 'Next screen', onclick: async () => { await attempt('press'); poll(); } }, h('span', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
         h('div', { class: 'now' }, title, back, why)),
       h('section', {}, h('h2', {}, 'Show right now'), h('div', { class: 'group' },
-        h('div', { class: 'bar' }, segment([['moods', 'Moods'], ['games', 'Games'], ['screens', 'Screens']], () => tab, v => { tab = v; redraw(); })), tiles(set_[tab]), tries),
+        h('div', { class: 'bar' }, segment([['moods', 'Moods'], ['games', 'Games'], ['screens', 'Screens and music']], () => tab, v => { tab = v; redraw(); })), tiles(set_[tab]), tries),
         h('p', { class: 'foot' }, 'Click one to keep it on the screen, and again to let go. Click the picture above, or press the button on the Pico, to step through the character, clock, weather and focus timer.')),
       group(null, [h('form', { class: 'row', onsubmit: e => { e.preventDefault(); if (say.value.trim()) { attempt('say', { text: say.value }); say.value = ''; setTimeout(poll, 60); } } }, say, h('button', { class: 'btn main' }, 'Send'))]),
       group('Behaviour', [
-        toggle('Follow what I do', 'follow', { sub: 'React to games, programs and breaks' }),
+        toggle('Follow what I do', 'follow', { sub: 'React to games, music, programs and breaks' }),
         popup('When nothing is open', 'mood', [['mix', 'A mix of moods'], ...MOODS.map(m => [m, label(m)])]),
         popup('Fall asleep after', 'sleep_minutes', minutes([1, 2, 5, 10, 15, 30, 60, 0], 'Never'), { sub: 'Without keyboard or mouse, outside games', when: () => S.follow })])];
   } },
   games: { name: 'Games', color: '#ff375f', icon: '<path d="M5.5 5h5a3.5 3.5 0 0 1 3.4 4.3l-.5 2.2c-.4 1.6-2 1.7-2.8.6L9.5 11h-3l-1.1 1.1c-.8 1.1-2.4 1-2.8-.6l-.5-2.2A3.5 3.5 0 0 1 5.5 5zM5.7 7v2M4.7 8h2M10.6 8h.1"/>', page: () => {
     const g = gameTab, p = 'games.' + g, on = () => at(S, p).on, mod = { cyberpunk: 'Cyberpunk 2077', gta: 'GTA 6' }[g];
+    const tabs = h('div', { class: 'bar', style: 'padding:0 0 16px' }, segment([...OUTFITS, 'other'].map(o => [o, NAMES[o]]), () => gameTab, v => { gameTab = v; redraw(); }));
+    if (g === 'other') return [tabs,
+      group(null, [toggle('Play along in other games', p + '.on', { sub: 'With a controller, or a keyboard and mouse, whichever you use' })], 'For every game without an outfit of its own. Games from Steam, Epic and other shops are found by themselves, and so are those Windows knows.'),
+      h('section', {}, h('div', { class: 'group' }, tiles(PLAYS))),
+      group(null, [row('Is a game missing?', button('Open Programs', () => open('programs')), { sub: 'Add it there and choose Other game. Choose a mood instead for a program that is no game' })])];
     const rows = [toggle('Dress up while I play', p + '.on')];
     if (mod) {
       rows.push(toggle('Wanted stars', p + '.stars', { when: on }));
       if (g === 'gta') rows.push(toggle('Criminal Profile', p + '.profile', { sub: 'Calmer as a Professional, wilder at every step down', when: on }));
       rows.push(toggle('Job name', p + '.mission', { when: on }), toggle('Announce new jobs', p + '.announce', { when: () => on() && at(S, p).mission }), toggle('Die when I die', p + '.death', { when: on }));
     }
-    const out = [h('div', { class: 'bar', style: 'padding:0 0 16px' }, segment(OUTFITS.map(o => [o, NAMES[o]]), () => gameTab, v => { gameTab = v; redraw(); })), group(null, rows)];
+    const out = [tabs, group(null, rows)];
     if (mod) {
       const act = h('span', { class: 'end' }), m = () => mods.find(x => x.name === mod) || {};
       const change = on_ => async () => { const a = await attempt('mod', { name: mod, on: on_ }); if (a) { take(a); toast(on_ ? 'Installed. It works from the next time you start the game.' : 'Removed'); } };
@@ -293,7 +300,7 @@ const PAGES = {
     return out;
   } },
   programs: { name: 'Programs', color: '#5e5ce6', icon: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 6h12M4 4.5h.1M6 4.5h.1"/>', page: () => {
-    const scenes = [...MOODS.map(m => [m, label(m)]), ...OUTFITS.map(o => [o, NAMES[o] + ' outfit'])], list = h('div', { class: 'group' });
+    const scenes = [...MOODS.map(m => [m, label(m)]), ...OUTFITS.map(o => [o, NAMES[o] + ' outfit']), ['game', 'Other game']], list = h('div', { class: 'group' });
     let drawn;
     updates.push(() => {
       const key = JSON.stringify(S.programs.map(p => p.exe)); if (key === drawn) return; drawn = key;
@@ -305,6 +312,22 @@ const PAGES = {
       }), h('div', { class: 'row' }, h('div', { class: 'name' }, S.programs.length ? '' : 'No programs yet'), button('Add a program', addProgram)));
     });
     return [h('section', {}, list, h('p', { class: 'foot' }, 'The companion takes on this mood while the program is in front. An outfit stays on as long as the program is open.'))];
+  } },
+  music: { name: 'Music', color: '#fc3c44', icon: '<path d="M6 11.500V3.500l7-1.300v8M6 5.800l7-1.300"/><circle cx="4.300" cy="11.700" r="1.700"/><circle cx="11.300" cy="10.300" r="1.700"/>', page: () => {
+    const on = () => S.music.on && S.follow, m = () => live?.music, list = h('div', { class: 'group' });
+    let drawn;
+    updates.push(() => {
+      const key = JSON.stringify(S.music.apps); if (key === drawn) return; drawn = key;
+      list.replaceChildren(...S.music.apps.map((a, i) => h('div', { class: 'row' }, h('div', { class: 'name' }, a.name, h('span', { class: 'sub' }, a.exe)),
+        h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${a.name}`, onclick: () => set('music.apps', S.music.apps.filter((_, j) => j !== i)) }, '×'))),
+        h('div', { class: 'row' }, h('div', { class: 'name' }, S.music.apps.length ? '' : 'None added'), button('Add a music app', addMusic)));
+    });
+    const mine = h('section', {}, h('h2', {}, 'Your music apps'), list, h('p', { class: 'foot' }, 'Spotify, Apple Music, iTunes, TIDAL, Deezer, YouTube Music, Amazon Music, Qobuz, foobar2000, MusicBee, AIMP, Winamp, Plexamp and Cider already work. A browser works too, but then it nods to every sound the browser makes.'));
+    updates.push(() => { mine.hidden = !on(); });
+    return [
+      group(null, [toggle('Nod along to music', 'music.on', { sub: () => S.follow ? 'Games, notes and the focus timer go first' : 'Turn on Follow what I do on the Companion page first' }),
+        row('Playing now', h('span', { class: 'sub' }), { when: on, sub: () => live?.playing ? 'Not listening during games' : !m() ? 'Nothing yet' : `${m().name}, ${m().period ? `about ${Math.round(60000 / m().period)} beats a minute` : 'finding the beat'}` })],
+        'To find the beat, it listens to the sound your music app makes, only while music plays. On Windows 10 it has to listen to everything your speakers play. It never uses the microphone, and nothing is saved or sent anywhere.'), mine];
   } },
   clock: { name: 'Clock & Weather', color: '#0a84ff', icon: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.6V8l2.2 1.6"/>', page: () => {
     const found = h('div'), input = h('input', { type: 'text', class: 'field', placeholder: 'Search for a town', autocomplete: 'off', 'aria-label': 'Town', style: 'width:210px' });
@@ -406,7 +429,7 @@ const PAGES = {
     return [group('Updates', [row('Desktop Companion', act, { sub: () => said[u().step] || u().error || (u().new ? `Version ${u().new} is ready. You have ${u().version}` : `Version ${u().version || ''}${u().asked ? ', up to date' : ''}`) }), news]),
       group(null, [row('Start with Windows', sw, { sub: 'In the background, without this window' })],
       'Closing this window does not stop the companion. You find it next to the clock on the taskbar.'),
-      group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. Only the weather and checking for updates need the internet.' })]),
+      group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. The sound of your music app is only used to find the beat. Only the weather and checking for updates need the internet.' })]),
       group(null, [row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); toast('Everything is back to the start'); } }), 'warn')),
         row('Quit Desktop Companion', button('Quit', () => ask('Quit Desktop Companion?', 'The Pico calms down and falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
   } }
@@ -427,9 +450,19 @@ async function addProgram() {
   sheet('Add a program', 'These are open right now.', [h('div', { class: 'list' }, h('div', { class: 'group' }, a.programs.map(p => h('button', { type: 'button', class: 'row pick', onclick: () => add(p.exe, cap(p.exe.replace(/\.exe$/i, ''))) }, h('div', { class: 'name' }, cap(p.exe.replace(/\.exe$/i, '')), h('span', { class: 'sub' }, p.title)))))), type]);
 }
 
+async function addMusic() {
+  const a = await attempt('sounds'); if (!a) return;
+  const add = (exe, name) => { $('sheet').close(); if (S.music.apps.some(p => p.exe.toLowerCase() === exe.toLowerCase())) return toast('That one is already in the list'); set('music.apps', [...S.music.apps, { name, exe }]); };
+  const name = exe => cap(exe.replace(/\.exe$/i, '')), fresh = a.programs.filter(p => !p.known);
+  const own = h('input', { type: 'text', class: 'field wide', placeholder: 'Or type a file name, like app.exe', 'aria-label': 'File name' });
+  const type = h('form', { style: 'padding:12px 18px 0;display:flex;gap:8px', onsubmit: e => { e.preventDefault(); const v = own.value.trim(); if (v) add(/[.*]/.test(v) ? v : v + '.exe', name(v)); } }, own, h('button', { class: 'btn' }, 'Add'));
+  sheet('Add a music app', fresh.length ? 'These use sound right now.' : 'Nothing else uses sound right now. Start your music and try again.', [fresh.length > 0 && h('div', { class: 'list' }, h('div', { class: 'group' }, fresh.map(p =>
+    h('button', { type: 'button', class: 'row pick', onclick: () => add(p.exe, name(p.exe)) }, h('div', { class: 'name' }, name(p.exe), h('span', { class: 'sub' }, p.loud ? 'Making sound now' : 'Quiet')))))), type]);
+}
+
 // -------------------------------------------------------------- navigation
 let current = 'companion', index = [];
-const ORDER = [['games', 'programs'], ['clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'general']];
+const ORDER = [['games', 'music', 'programs'], ['clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'general']];
 function show(id, keep) {
   const top = keep ? $('main').scrollTop : 0;
   current = id; updates = [];
@@ -454,7 +487,7 @@ function open(id, name) {
 }
 function learn() {                                         // what the search knows, read off the pages themselves
   const seen = new Set(), was = gameTab;
-  for (const [id, p] of Object.entries(PAGES)) for (const g of id === 'games' ? OUTFITS : [null]) {
+  for (const [id, p] of Object.entries(PAGES)) for (const g of id === 'games' ? [...OUTFITS, 'other'] : [null]) {
     if (g) gameTab = g;
     updates = []; const el = h('div', {}, p.page()); updates.forEach(u => u());
     for (const r of el.querySelectorAll('.row[data-name]')) {

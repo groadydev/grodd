@@ -8,18 +8,24 @@ use windows_sys::Win32::Devices::Communication::{PurgeComm, SetCommTimeouts, COM
 
 // The IDs, serial number and version set in firmware/pico/src/main.rs.
 const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD\DESKTOPCOMPANION";
-const FIRMWARE: u16 = 0x0210;
+const FIRMWARE: u16 = 0x0220;
 const IMAGE: &[u8] = include_bytes!("../../firmware/desktop-companion.uf2");
 
 /// What to send. firmware/scene/src/companion.rs reads it.
-pub fn lines(s: &State) -> String {
+pub fn lines(s: &State, now: f64, version: u16) -> String {
     let (look, talk, i) = (&s.look, &s.talk, &s.info);
     let known = |n: Option<u8>| n.map_or("-".into(), |n| n.to_string());
+    let (soon, period) = s.beat.map_or((0, 0), |(at, every)| (((at - now).rem_euclid(every) * 1000.0) as i64, (every * 1000.0).round() as i64));
+    let scene = match &*s.scene { // what older firmware does not know yet
+        "music" if version < 0x0220 => "happy",
+        "controller" | "keyboard" if version < 0x0220 => "focused",
+        scene => scene,
+    };
     let text = format!(
-        "look\t{}\t{}\t{}\t{}\t{}\ntalk\t{}\t{}\t{}\ninfo\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\ncompanion\t{}\t{}\t{}\t{}\t{}\n",
+        "look\t{}\t{}\t{}\t{}\t{}\ntalk\t{}\t{}\t{}\ninfo\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\nbeat\t{}\t{}\ncompanion\t{}\t{}\t{}\t{}\t{}\n",
         look.brightness, look.flip as u8, look.invert as u8, look.off as u8, s.announce as u8,
         talk.every, talk.who, talk.say, i.time, i.date, i.temp, i.sky, i.left, i.done, i.round, i.note,
-        s.scene, known(s.wanted), s.dead as u8, known(s.profile), s.mission.as_deref().unwrap_or("").get(..96).unwrap_or(s.mission.as_deref().unwrap_or("")),
+        soon, period, scene, known(s.wanted), s.dead as u8, known(s.profile), s.mission.as_deref().unwrap_or("").get(..96).unwrap_or(s.mission.as_deref().unwrap_or("")),
     );
     text.chars().map(|c| if c.is_ascii() { c } else { '?' }).collect()
 }
@@ -85,7 +91,7 @@ fn follow(app: &App, port: &str, version: u16) -> io::Result<()> {
         seen = app.changed.wait(seen, Duration::from_millis(40));
         if sent.is_some_and(|(what, at)| what == seen && at.elapsed().as_millis() < 900) { continue }
         let restart = app.pico.lock().unwrap().installing.as_deref() == Some("waiting") && version >= 0x0200;
-        let message = if restart { "update\n".into() } else { lines(&app.state.lock().unwrap()) };
+        let message = if restart { "update\n".into() } else { lines(&app.state.lock().unwrap(), app.now(), version) };
         pico.write_all(message.as_bytes())?;
         if restart { return Ok(()) }
         sent = Some((seen, Instant::now()));

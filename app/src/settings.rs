@@ -5,6 +5,9 @@ use unicode_normalization::UnicodeNormalization;
 
 pub const MOODS: [&str; 8] = ["calm", "happy", "curious", "surprised", "love", "sad", "focused", "asleep"];
 pub const OUTFITS: [&str; 3] = ["minecraft", "cyberpunk", "gta"];
+/// The two general ways to play, for games without an outfit. In the settings both
+/// are "game", since the companion sees for itself which one it is.
+pub const PLAYS: [&str; 2] = ["controller", "keyboard"];
 const COLORS: [&str; 12] = ["blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "graphite", "nightcity", "vice", "overworld"];
 const EDITORS: [(&str, &str); 8] = [
     ("VS Code", "Code.exe"), ("Cursor", "Cursor.exe"), ("Visual Studio", "devenv.exe"), ("IntelliJ IDEA", "idea64.exe"),
@@ -52,6 +55,7 @@ enum Rule {
     Text(usize),
     Lines,
     Programs,
+    Apps,
     Town,
 }
 
@@ -81,8 +85,13 @@ impl Rule {
             Rule::Programs => v.as_array()?.iter().take(100).map(|p| {
                 let get = |key: &str, most| Some(cut(tidy(p.get(key)?.as_str()?), most));
                 let (name, exe, scene) = (get("name", 40)?, get("exe", 80)?, p.get("scene")?.as_str()?);
-                let known = MOODS.contains(&scene) || OUTFITS.contains(&scene);
+                let known = MOODS.contains(&scene) || OUTFITS.contains(&scene) || scene == "game";
                 (known && !exe.is_empty()).then(|| json!({"name": if name.is_empty() { exe.clone() } else { name }, "exe": exe, "scene": scene}))
+            }).collect::<Option<Vec<_>>>().map(Value::from),
+            Rule::Apps => v.as_array()?.iter().take(100).map(|p| {
+                let get = |key: &str, most| Some(cut(tidy(p.get(key)?.as_str()?), most));
+                let (name, exe) = (get("name", 40)?, get("exe", 80)?);
+                (!exe.is_empty()).then(|| json!({"name": if name.is_empty() { exe.clone() } else { name }, "exe": exe}))
             }).collect::<Option<Vec<_>>>().map(Value::from),
             Rule::Town if v.is_null() => Some(Value::Null),
             Rule::Town => {
@@ -105,6 +114,9 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("mood", json!("calm"), Mood),
         ("sleep_minutes", json!(5), Number(0, 240)),
         ("programs", EDITORS.map(|(name, exe)| json!({"name": name, "exe": exe, "scene": "focused"})).to_vec().into(), Programs),
+        ("music.on", json!(true), Switch),
+        ("music.apps", json!([]), Apps),
+        ("games.other.on", json!(true), Switch),
         ("screen.brightness", json!(60), Number(1, 100)),
         ("screen.flip", json!(false), Switch),
         ("screen.invert", json!(false), Switch),

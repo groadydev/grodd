@@ -1,5 +1,5 @@
 //! Decides what the companion shows. The preview and the Pico both get the result.
-use crate::settings::{Settings, MOODS, OUTFITS};
+use crate::settings::{Settings, MOODS, OUTFITS, PLAYS};
 use crate::watch::{self, Doing, Found};
 use crate::windows::{Seen, Today};
 use serde::Serialize;
@@ -23,6 +23,9 @@ pub struct Timer { pub phase: &'static str, pub round: i64, pub paused: bool, pu
 pub struct State {
     pub scene: String, pub reason: String, pub wanted: Option<u8>, pub dead: bool, pub mission: Option<String>, pub profile: Option<u8>,
     pub announce: bool, pub info: Info, pub talk: Talk, pub look: Look, pub pinned: Option<String>, pub playing: bool, pub timer: Option<Timer>,
+    /// When there was a beat, and the seconds between beats.
+    #[serde(skip)]
+    pub beat: Option<(f64, f64)>,
 }
 
 struct Focus { working: bool, round: i64, length: f64, left: f64, ends: Option<f64> } // no end while paused
@@ -72,7 +75,7 @@ impl Engine {
 
     pub fn hold(&mut self, scene: Option<&str>, example: Found) {
         self.view = None;
-        self.pin = scene.filter(|s| MOODS.contains(s) || OUTFITS.contains(s) || SCREENS.contains(s)).map(|s| (s.to_string(), example));
+        self.pin = scene.filter(|s| MOODS.contains(s) || OUTFITS.contains(s) || PLAYS.contains(s) || SCREENS.contains(s) || *s == "music").map(|s| (s.to_string(), example));
     }
 
     pub fn control(&mut self, s: &Settings, action: &str, now: f64) {
@@ -113,7 +116,7 @@ impl Engine {
             Doing { scene: "calm".into(), reason: "Not following your PC".into(), report: None }
         };
         let mut found = report.map(|r| watch::read(&r)).unwrap_or_default();
-        let (playing, asleep) = (OUTFITS.contains(&&*scene), scene == "asleep");
+        let (playing, asleep) = (OUTFITS.contains(&&*scene) || PLAYS.contains(&&*scene), scene == "asleep");
 
         if self.focus.as_ref().is_some_and(|f| f.ends.is_some_and(|e| now >= e)) { self.advance(s, now) }
         self.remind(s, now, seen.idle, playing);
@@ -172,7 +175,7 @@ impl Engine {
         let resting = scene == "asleep" || asleep && self.view.is_some() && self.note.is_none() && self.focus.is_none();
         let look = self.screen(s, today, resting, untouched);
         self.dark = look.off;
-        let mut out = State { reason, info, look, pinned: self.pin.as_ref().map(|p| p.0.clone()).or(self.view.and_then(|v| v.0).map(String::from)), playing, timer, announce: true, ..State::default() };
+        let mut out = State { reason, info, look, pinned: self.pin.as_ref().map(|p| p.0.clone()).or(self.view.and_then(|v| v.0).map(String::from)), playing, timer, announce: true, beat: seen.music.as_ref().and_then(|m| m.beat), ..State::default() };
         if OUTFITS.contains(&&*scene) {
             let on = |key: &str| s.on(&format!("games.{scene}.{key}"));
             out.wanted = found.wanted.filter(|_| on("stars"));
@@ -488,8 +491,32 @@ mod tests {
         let mut w = World::new("pico");
         w.play();
         let s = w.set(json!({"talk_seconds": 20, "screen": {"brightness": 100, "flip": true}, "games": {"gta": {"lines": ["Hi"]}}})).see();
-        assert_eq!(pico::lines(&s), "look\t255\t1\t0\t0\t1\ntalk\t20\tJason\tHi\ninfo\t13:05\tTue 22 Dec\t\tcloud\t00:00\t0\t\tHello!\ncompanion\tgta\t3\t1\t2\tA job\n");
-        assert!(pico::lines(&World::new("quiet").see()).ends_with("companion\tcalm\t-\t0\t-\t\n") || w.now as i64 % 60 < 10);
+        assert_eq!(pico::lines(&s, w.now, 0x0220), "look\t255\t1\t0\t0\t1\ntalk\t20\tJason\tHi\ninfo\t13:05\tTue 22 Dec\t\tcloud\t00:00\t0\t\tHello!\nbeat\t0\t0\ncompanion\tgta\t3\t1\t2\tA job\n");
+        assert!(pico::lines(&World::new("quiet").see(), w.now, 0x0220).ends_with("companion\tcalm\t-\t0\t-\t\n") || w.now as i64 % 60 < 10);
+    }
+
+    #[test]
+    fn music_and_other_games() {
+        let mut w = World::new("music");
+        w.set(json!({"clock": {"show": "off"}}));
+        w.seen.music = Some(crate::sound::Music { name: "Spotify".into(), beat: Some((w.now - 0.1, 0.5)) });
+        w.seen.idle = 4000.0;
+        let s = w.see();
+        assert_eq!((&*s.scene, &*s.reason, s.look.off, s.playing), ("music", "Listening to Spotify", false, false));
+        assert!(pico::lines(&s, w.now, 0x0220).ends_with("\nbeat\t400\t500\ncompanion\tmusic\t-\t0\t-\t\n"));
+        assert!(pico::lines(&s, w.now + 30.0, 0x0220).contains("beat\t400\t500"), "always the next one");
+        assert!(pico::lines(&s, w.now, 0x0210).ends_with("companion\thappy\t-\t0\t-\t\n"), "older firmware does not know music");
+        w.e.press(w.now);
+        assert_eq!(w.see().scene, "clock");
+        w.e.control(&w.s, "start", w.now);
+        w.e.hold(None, Found::default());
+        assert_eq!(w.see().scene, "focus", "the timer goes first");
+        w.e.control(&w.s, "stop", w.now);
+        w.seen.front = Some(Program { exe: "fm.exe".into(), title: "FM".into(), folder: r"C:\steamapps\common\fm".into() });
+        let s = w.set(json!({"clock": {"show": "always"}})).see();
+        assert_eq!((&*s.scene, s.playing, s.talk.every), ("keyboard", true, 0));
+        w.seen = Seen::default();
+        for scene in ["music", "controller", "keyboard"] { w.e.hold(Some(scene), Found::default()); assert_eq!(w.see().scene, scene) }
     }
 
     #[test]
@@ -498,7 +525,7 @@ mod tests {
         assert_eq!(s, s.with(&s.0), "every default is allowed");
         for bad in [json!({"screen": {"brightness": 500, "flip": 1, "night_from": "25:00"}}), json!({"screen": null}), json!({"mood": ["calm"]}),
             json!({"what": 1}), json!({"programs": "x"}), json!({"programs": [{"name": "a"}]}), json!({"weather": {"town": {"name": "x"}}}),
-            json!({"talk_seconds": true}), json!({"focus": 5}), json!({"theme": {"color": "red;}", "style": "beos"}}), json!([1])] {
+            json!({"talk_seconds": true}), json!({"focus": 5}), json!({"music": {"apps": [{"name": "x"}]}}), json!({"theme": {"color": "red;}", "style": "beos"}}), json!([1])] {
             assert_eq!(s, s.with(&bad), "{bad}");
         }
         let w = World::new("file");

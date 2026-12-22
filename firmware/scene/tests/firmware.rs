@@ -102,7 +102,7 @@ fn calms_down_when_the_pc_goes_quiet() {
 #[test]
 fn draws_anything_without_crashing() {
     let title = |n: usize| "Ww i. ~!".bytes().cycle().take(n).map(char::from).collect::<String>();
-    for scene in ["gta", "cyberpunk", "minecraft", "love", "clock", "weather", "focus", "message"] {
+    for scene in ["gta", "cyberpunk", "minecraft", "love", "music", "controller", "keyboard", "clock", "weather", "focus", "message"] {
         for n in 0..=100 {
             let mut c = Companion::new(0);
             c.show(3400, n as u32);
@@ -187,4 +187,21 @@ fn knows_if_the_pc_hears_the_button() {
     assert!(!c.connected(200));
     c.hear(b"companion\tcalm\t-\t0\t-\t", 1000);
     assert!(c.connected(3900) && !c.connected(4000));
+}
+
+#[test]
+fn nods_on_the_beat() {
+    let mut c = Companion::new(0);
+    tell(&mut c, "companion\tmusic\t-\t0\t-\t", 100);
+    c.show(3400, 0);
+    tell(&mut c, "beat\t120\t500", 5000);
+    let want = |t, beat, period| render(Scene::Music, None, t, t - 3400, 0, &Data { beat, period, ..Data::default() }).rows;
+    assert!(c.show(5120, 0).rows == want(5120, 0, 500));
+    assert!(c.show(5000, 0).rows == want(5000, 380, 500), "before the beat it counts from the one before");
+    assert!(c.show(6700, 0).rows == want(6700, 80, 500), "it goes on by itself between messages");
+    assert!(want(6700, 0, 500) != want(6700, 250, 500));
+    for unknown in ["beat\t0\t0", "beat\tx\t-5", "beat\t99999999999\t99999999999"] {
+        tell(&mut c, unknown, 7000);
+        assert!(c.show(7100, 0).rows == want(7100, 0, 0), "{unknown}");
+    }
 }

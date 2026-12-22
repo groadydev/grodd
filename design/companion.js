@@ -127,10 +127,10 @@
       '...........', '...........', '...........', '...........', '...........', '...........',
       '...........', '...........', '...........', '...........', '.........##', '......#####'])
   };
-  function sprout(f, name, cx, lean) {
+  function sprout(f, name, cx, lean, y = 3) {
     SPROUT[name].forEach((row, j) => {
       const s = j < 7 ? lean : 0;                          // leaves sway, roots stay put
-      f.art([row], cx - 11 + s, 3 + j);
+      f.art([row], cx - 11 + s, y + j);
     });
   }
 
@@ -238,7 +238,7 @@
     const cx = opt.at ?? (mini ? 21 : 64);
     const look = opt.look || (name === 'calm' ? gaze(t) : name === 'focused' ? { x: 0, y: 1 } : { x: 0, y: 0 });
     const open = Math.min(opt.open ?? 1, name === 'surprised' || opt.noBlink ? 1 : blink(t));
-    const bob = name === 'happy' ? Math.round(Math.abs(wave(t, 900)) * -2) + 1 : name === 'asleep' ? Math.round(wave(t, 3600) * 0.9) : 0;
+    const bob = name === 'happy' ? Math.round(Math.abs(wave(t, 900)) * -2) + 1 : name === 'asleep' ? Math.round(wave(t, 3600) * 0.9) : opt.dy ?? 0;
     const lean = name === 'curious' ? 1 : name === 'calm' ? Math.round(wave(t, 3200) * 0.8) : 0;
     const flap = name === 'happy' && t % 450 > 225;          // happy leaves clap
     if (!opt.outfit) sprout(f, flap ? 'calm' : m.sprout, cx, lean);   // hidden under a helmet
@@ -455,10 +455,72 @@
     }
   }
 
+  // ------------------------------------------------------------------ acts
+  // What it does with its hands and head: nodding to music, and playing along
+  // in a game that has no outfit of its own.
+  const NOTES = [['...##', '...##', '...#.', '...#.', '.###.', '####.', '.##..'],
+    ['..######', '..#....#', '..#....#', '..#....#', '###..###', '###..###']];
+  // How far the head is down: all the way on the beat, up in between. Without a
+  // known beat it only sways a little.
+  function nod(t, d) {
+    const period = d.period || 1400, p = ((d.period ? d.beat : t) % period) / period;
+    const k = p < 0.35 ? 1 - ease(p / 0.35) : p > 0.8 ? ease((p - 0.8) / 0.2) : 0;
+    return Math.round(k * (d.period ? 5 : 2));
+  }
+  const PAD_PATH = [[0, 0], [2, 0], [2, -1], [0, 0], [-2, 0], [-2, 1], [0, 1], [0, -1]];
+  function paw(f, x, y, w, h) { f.round(x - 1, y - 1, w + 2, h + 2, 5, 0); f.round(x, y, w, h, 4); }
+  const ACTS = {
+    music(f, t, open, d) {
+      const n = nod(t, d), y = 16 + n;
+      for (let x = 18; x < 110; x++) {                      // the headband
+        const u = (x + 0.5 - 64) / 46, top = y + 24 - 24 * Math.sqrt(1 - u * u);
+        f.rect(x, Math.round(top), 1, Math.abs(x + 0.5 - 64) > 40 ? 5 : 3);
+      }
+      sprout(f, n > 2 ? 'perky' : 'calm', 64, 0, n > 2 ? 2 : 1);
+      face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 20, look: { x: 0, y: 0 }, wear: { w: 24, h: 22, cheek: 0.55, blush: false, mouth: 'smile' } });
+      for (const x of [13, 104]) { f.round(x, 27 + n, 11, 23, 4); f.rect(x === 13 ? 21 : 106, 30 + n, 1, 17, 0); }
+      for (const [i, x, o] of [[0, 8, 0], [1, 112, 0.5]]) {  // notes drift up in the corners
+        const p = (t / 2600 + o) % 1;
+        if (p < 0.8) f.art(NOTES[i], x + Math.round(wave(t, 1300) * 1.5), Math.round(7 - p * 8));
+      }
+    },
+    controller(f, t, open) {
+      const i = Math.floor(t / 420), k = ease((t % 420) / 120), at = n => PAD_PATH[(i + n) % PAD_PATH.length];
+      const sx = Math.round(at(7)[0] + (at(0)[0] - at(7)[0]) * k), sy = Math.round(at(7)[1] + (at(0)[1] - at(7)[1]) * k);
+      const mash = t % 5200 > 3700, tap = Math.floor(t / 110) % 2, x = sx > 0 ? 1 : sx < 0 ? -1 : 0;
+      face(f, 'calm', t, { open, dy: -4, gap: 22, look: { x: sx * 2, y: 1 }, mouth: false, wear: { h: 22, top: mash ? 0.26 : 0.1, slant: mash ? 0.22 : 0, pupil: [12, 14], blush: false } });
+      f.art(MOUTH[mash ? 'flat' : 'tongue'], 58, mash ? 41 : 39);
+      for (const c of [1, 0]) {                               // the outline, then its inside
+        const g = c ? 0 : 2;
+        f.round(33 + x + g, 46 + g, 62 - 2 * g, 13 - 2 * g, 6 - g, c);
+        for (const cx of [40.5, 86.5]) f.disc(cx + x, 55.5, 8 - g, 8 - g, c);
+      }
+      f.rect(42 + x, 51, 6, 2); f.rect(44 + x, 49, 2, 6);
+      f.disc(55.5 + x + sx, 53.5 + sy, 2.5); f.disc(71.5 + x - sx, 53.5 - sy, 2.5);
+      [[82, 48], [85, 51], [82, 54], [79, 51]].forEach(([bx, by], b) => { if (!mash || (b + tap) % 2) f.rect(bx + x, by, 2, 2); });
+      paw(f, 26 + x, 50 - (mash ? tap : 0), 10, 11); paw(f, 92 + x, 50 - (mash ? 1 - tap : 0), 10, 11);
+    },
+    keyboard(f, t, open) {
+      const step = Math.floor(t / 170), tap = step % 2, aim = t % 4600 > 3300, mx = Math.round(wave(t, 1900) * 3), key = (step * 7) % 24;
+      face(f, 'calm', t, { open, dy: -4, gap: 22, look: { x: mx, y: 1 }, mouth: false, wear: { h: 22, top: aim ? 0.26 : 0.1, slant: aim ? 0.22 : 0, pupil: [12, 14], blush: false } });
+      f.art(MOUTH[aim ? 'flat' : 'tongue'], 58, aim ? 41 : 39);
+      f.round(18, 46, 66, 17, 3); f.round(19, 47, 64, 15, 2, 0);
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 8; c++) {
+        const x = 22 + c * 7 + r * 2, y = 49 + r * 4;
+        if (r * 8 + c === key) f.set(x + 2, y + 1); else f.rect(x, y, 5, 2);
+      }
+      f.rect(38, 57, 25, 3, 0); f.rect(39, 58, 23, 2);         // the space bar
+      paw(f, 28 + [0, 0, 5, 5, 2][Math.floor(t / 510) % 5], 50 + tap, 12, 10);
+      f.round(97 + mx, 45, 15, 18, 6); f.round(98 + mx, 46, 13, 16, 5, 0); f.rect(104 + mx, 48, 1, 4);
+      if (aim && tap) f.rect(100 + mx, 48, 3, 4);
+      paw(f, 99 + mx, 54, 13, 9);
+    }
+  };
+
   // --------------------------------------------------------------- screens
   const PX = 49, PW = 76;                                   // content panel
   const label = (f, s) => f.text(s, PX, 5);
-  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
+  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, beat: 0, period: 0, left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
 
   function cloud(f, x, y) {
     for (const [c, g] of [[1, 0], [0, 2]]) {
@@ -735,6 +797,7 @@
     const draw = (n, tt, open) => {
       if (n === 'boot') boot(f, tt);
       else if (SCREENS[n]) SCREENS[n](f, tt, d);
+      else if (ACTS[n]) ACTS[n](f, tt, open < 1 ? open : blink(tt), d);
       else if (OUTFITS[n]) game(f, n, tt, open < 1 ? open : blink(tt), o.seed ?? 0, d);
       else face(f, n, tt, { open, noBlink: open < 1 });
     };
@@ -745,7 +808,7 @@
   }
 
   // Raw art and still pictures for tools/firmware-art.js.
-  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, DROP, BLOOD, LOOKS, aviators, beard, SMALL, PROFILES };
-  const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
+  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, DROP, BLOOD, LOOKS, aviators, beard, SMALL, PROFILES };
+  const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), ACTS: Object.keys(ACTS), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
   if (typeof module !== 'undefined') module.exports = api; else root.Companion = api;
 })(this);

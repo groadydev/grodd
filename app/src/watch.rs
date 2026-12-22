@@ -1,5 +1,5 @@
 //! Works out what you are doing, and reads what the game mods report.
-use crate::settings::{plain, Settings, MOODS, OUTFITS};
+use crate::settings::{plain, Settings, MOODS, OUTFITS, PLAYS};
 use crate::windows::{Program, Seen};
 use std::{fs::File, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}};
 
@@ -14,6 +14,44 @@ const GAMES: [Game; 5] = [
     Game { scene: "gta", name: "GTA", exe: &["GTA5.exe", "GTA5_Enhanced.exe", "GTA5 Enhanced.exe", "GTAIV.exe"], title: "", report: "" },
     Game { scene: "gta", name: "GTA 6", exe: &["vodka.exe", "game_scarlett_master.exe"], title: "", report: "vise.log" },
 ];
+
+/// Where the shops put their games, and what is in there without being one.
+const SHOPS: [&str; 7] = [r"\steamapps\common\", r"\epic games\", r"\xboxgames\", r"\gog galaxy\games\", r"\riot games\", r"\ubisoft game launcher\games\", r"\ea games\"];
+const NOT_GAMES: [&str; 17] = ["*launcher*", "*crash*", "*setup*", "*install*", "*helper*", "*server*", "*editor*", "*studio*", "*webhelper*", "*overlay*",
+    "riot client*", "wallpaper*", "ui32.exe", "*anticheat*", "steamvr*", "vr*.exe", "sound*pad*.exe"];
+const GAME_FILES: [&str; 1] = ["RobloxPlayerBeta.exe"]; // moves to a new folder with every update
+
+/// The music apps it knows.
+const MUSIC: [(&str, &str); 14] = [
+    ("Spotify", "Spotify.exe"), ("Apple Music", "AppleMusic.exe"), ("iTunes", "iTunes.exe"), ("TIDAL", "TIDAL*.exe"), ("Deezer", "Deezer.exe"),
+    ("YouTube Music", "YouTube Music*.exe"), ("Amazon Music", "Amazon Music*.exe"), ("Qobuz", "Qobuz.exe"), ("foobar2000", "foobar2000.exe"),
+    ("MusicBee", "MusicBee.exe"), ("AIMP", "AIMP.exe"), ("Winamp", "winamp.exe"), ("Plexamp", "Plexamp.exe"), ("Cider", "Cider*.exe"),
+];
+
+/// The name of this music app, if it is one: yours first, then those it knows.
+pub fn music_app(s: &Settings, exe: &str) -> Option<String> {
+    let known = |pattern: &str| fits(pattern.as_bytes(), exe.as_bytes());
+    s.list("music.apps").iter().find(|a| known(a["exe"].as_str().unwrap_or(""))).map(|a| a["name"].as_str().unwrap_or("").to_string())
+        .or_else(|| MUSIC.iter().find(|m| known(m.1)).map(|m| m.0.to_string()))
+}
+
+/// The name of an open game that has no outfit of its own.
+pub fn other_game(s: &Settings, seen: &Seen) -> Option<String> {
+    if !s.on("games.other.on") { return None }
+    seen.front.iter().chain(&seen.open).find_map(|w| {
+        let known = |pattern: &str| fits(pattern.as_bytes(), w.exe.as_bytes());
+        // What you say about a program goes before what it looks like.
+        if let Some(p) = s.list("programs").iter().find(|p| known(p["exe"].as_str().unwrap_or(""))) {
+            return (p["scene"] == "game").then(|| p["name"].as_str().unwrap_or("").to_string());
+        }
+        if GAMES.iter().any(|g| g.exe.iter().any(|e| known(e))) || NOT_GAMES.iter().any(|e| known(e)) { return None }
+        let folder = format!("{}\\", w.folder.to_lowercase());
+        let is = GAME_FILES.iter().any(|e| known(e)) || SHOPS.iter().any(|shop| folder.contains(shop))
+            || seen.games.iter().any(|g| g.eq_ignore_ascii_case(&format!("{}\\{}", w.folder, w.exe)));
+        let title = w.title.trim();
+        is.then(|| if title.is_empty() || title.chars().count() > 40 { w.exe.rsplit_once('.').map_or(&*w.exe, |e| e.0) } else { title }.to_string())
+    })
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Doing { pub scene: String, pub reason: String, pub report: Option<PathBuf> }
@@ -48,6 +86,12 @@ pub fn pick(s: &Settings, seen: &Seen) -> Doing {
             return doing(&scene, format!("Playing {name}"), None);
         }
     }
+    if let Some(name) = other_game(s, seen) {
+        // A controller counts until the keyboard or mouse has had a few seconds to itself.
+        let pad = seen.pad.is_some_and(|ago| ago <= seen.idle + 5.0);
+        return doing(PLAYS[!pad as usize], format!("Playing {name}"), None);
+    }
+    if let Some(m) = seen.music.as_ref().filter(|_| s.on("music.on")) { return doing("music", format!("Listening to {}", m.name), None) }
     let sleep = s.number("sleep_minutes");
     if sleep > 0 && seen.idle >= sleep as f64 * 60.0 { return doing("asleep", "You are away".into(), None) }
     if let Some((scene, name)) = seen.front.as_ref().and_then(|w| own(w, &MOODS)) {
@@ -103,6 +147,8 @@ fn parse(text: &str, log: bool) -> Found {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sound::Music;
+    use std::sync::Arc;
 
     fn program(exe: &str, title: &str) -> Program {
         Program { exe: exe.into(), title: title.into(), folder: "C:\\game".into() }
@@ -128,9 +174,54 @@ mod tests {
             ("away from an editor", Some(("Code.exe", "")), vec![], 300.0, "asleep"),
             ("lock screen", None, vec![], 0.0, "calm"),
         ] {
-            let seen = Seen { front: front.map(|(e, t)| program(e, t)), open: open.into_iter().map(|(e, t)| program(e, t)).collect(), idle };
+            let seen = Seen { front: front.map(|(e, t)| program(e, t)), open: open.into_iter().map(|(e, t)| program(e, t)).collect(), idle, ..Seen::default() };
             assert_eq!(pick(&Settings::default(), &seen).scene, want, "{what}");
         }
+    }
+
+    #[test]
+    fn other_games() {
+        let at = |folder: &str, exe: &str, title: &str| Program { exe: exe.into(), title: title.into(), folder: folder.into() };
+        let steam = r"C:\Program Files (x86)\Steam\steamapps\common\Hearts of Iron IV";
+        let own = Settings::default().with(&serde_json::json!({"programs": [{"name": "Chess", "exe": "chess.exe", "scene": "game"}, {"name": "Krita", "exe": "krita.exe", "scene": "happy"}]}));
+        let games = Arc::new(vec![r"D:\old\Tetris.exe".to_string(), r"C:\java\javaw.exe".to_string()]);
+        for (what, w, idle, pad, want) in [
+            ("from Steam", at(steam, "hoi4.exe", "Hearts of Iron IV"), 0.0, None, ("keyboard", "Playing Hearts of Iron IV")),
+            ("with a controller", at(steam, "hoi4.exe", ""), 0.0, Some(0.4), ("controller", "Playing hoi4")),
+            ("a nudge of the mouse", at(steam, "hoi4.exe", ""), 0.0, Some(4.0), ("controller", "Playing hoi4")),
+            ("back to the mouse", at(steam, "hoi4.exe", ""), 0.0, Some(6.0), ("keyboard", "Playing hoi4")),
+            ("a long film in the game", at(steam, "hoi4.exe", ""), 900.0, Some(400.0), ("controller", "Playing hoi4")),
+            ("one Windows knows", at(r"d:\Old", "tetris.exe", "Tetris"), 0.0, None, ("keyboard", "Playing Tetris")),
+            ("one of your own", at(r"C:\x", "Chess.exe", "Move 12"), 0.0, None, ("keyboard", "Playing Chess")),
+            ("Roblox", at(r"C:\Roblox\Versions\v9", "RobloxPlayerBeta.exe", "Roblox"), 0.0, None, ("keyboard", "Playing Roblox")),
+            ("Roblox Studio", at(r"C:\Roblox\Versions\v9", "RobloxStudioBeta.exe", "Studio"), 0.0, None, ("calm", "Nothing special open")),
+            ("other Java programs", at(r"C:\java", "javaw.exe", "Tax tool"), 0.0, None, ("calm", "Nothing special open")),
+            ("a wallpaper", at(r"C:\steamapps\common\wallpaper_engine", "wallpaper64.exe", ""), 0.0, None, ("calm", "Nothing special open")),
+            ("the shop itself", at(r"C:\Program Files\Epic Games\Launcher\Portal", "EpicGamesLauncher.exe", "Epic"), 0.0, None, ("calm", "Nothing special open")),
+            ("a program with a mood", at(r"C:\steamapps\common\Krita", "krita.exe", ""), 0.0, None, ("happy", "Using Krita")),
+        ] {
+            let mut seen = Seen { front: Some(w), idle, pad, games: games.clone(), ..Seen::default() };
+            let got = pick(&own, &seen);
+            assert_eq!((&*got.scene, &*got.reason), want, "{what}");
+            seen.open = vec![program("Cyberpunk2077.exe", "")];
+            assert_eq!(pick(&own, &seen).scene, "cyberpunk", "{what}: a game with an outfit goes first");
+        }
+        let seen = Seen { front: Some(at(steam, "hoi4.exe", "")), ..Seen::default() };
+        assert_eq!(pick(&own.with(&serde_json::json!({"games": {"other": {"on": false}}})), &seen).scene, "calm");
+        let off = own.with(&serde_json::json!({"games": {"cyberpunk": {"on": false}}}));
+        assert_eq!(pick(&off, &Seen { front: Some(at(r"C:\steamapps\common\Cyberpunk 2077", "Cyberpunk2077.exe", "")), ..Seen::default() }).scene, "calm");
+    }
+
+    #[test]
+    fn music() {
+        let s = Settings::default().with(&serde_json::json!({"music": {"apps": [{"name": "Browser", "exe": "chrome.exe"}]}}));
+        let name = |exe: &str| music_app(&s, exe);
+        assert_eq!([name("spotify.exe"), name("Chrome.exe"), name("vlc.exe"), name("SpotifyLauncher.exe")], [Some("Spotify".into()), Some("Browser".into()), None, None]);
+        let mut seen = Seen { front: Some(program("Code.exe", "")), idle: 900.0, music: Some(Music { name: "Spotify".into(), beat: None }), ..Seen::default() };
+        assert_eq!(pick(&s, &seen), Doing { scene: "music".into(), reason: "Listening to Spotify".into(), report: None });
+        assert_eq!(pick(&s.with(&serde_json::json!({"music": {"on": false}})), &seen).scene, "asleep");
+        seen.open = vec![program("GTA5.exe", "")];
+        assert_eq!(pick(&s, &seen).scene, "gta");
     }
 
     #[test]

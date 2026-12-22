@@ -1,9 +1,10 @@
 //! The few things the app asks Windows for directly.
-use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut};
+use crate::sound::Music;
+use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut, sync::Arc};
 use windows_sys::core::BOOL;
 use windows_sys::Win32::{
-    Foundation::*, Networking::WinHttp::*, Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE}, Storage::FileSystem::*, System::{Registry::*, SystemInformation::*, Threading::*},
-    UI::{Input::KeyboardAndMouse::*, Shell::ShellExecuteW, WindowsAndMessaging::*},
+    Foundation::*, Media::Multimedia::*, Networking::WinHttp::*, Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE}, Storage::FileSystem::*, System::{Registry::*, SystemInformation::*, Threading::*},
+    UI::{Input::{KeyboardAndMouse::*, XboxController::*}, Shell::ShellExecuteW, WindowsAndMessaging::*},
 };
 
 pub fn wide(text: &str) -> Vec<u16> {
@@ -18,25 +19,32 @@ fn narrow(text: &[u16]) -> String {
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Program { pub exe: String, pub title: String, pub folder: String }
 
-/// What is open right now.
+/// What is open right now. `pad` is how long ago a controller was used, in seconds
+/// like `idle`, and `games` are the files Windows knows to be games.
 #[derive(Clone, Default)]
-pub struct Seen { pub front: Option<Program>, pub open: Vec<Program>, pub idle: f64 }
+pub struct Seen { pub front: Option<Program>, pub open: Vec<Program>, pub idle: f64, pub pad: Option<f64>, pub games: Arc<Vec<String>>, pub music: Option<Music> }
+
+/// The folder and file name of a running program.
+pub fn program_of(id: u32) -> Option<(String, String)> {
+    let (mut path, mut size) = ([0u16; 1024], 1024);
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if process.is_null() { return None }
+        let found = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut size);
+        CloseHandle(process);
+        if found == 0 { return None }
+    }
+    narrow(&path).rsplit_once('\\').map(|(folder, exe)| (folder.into(), exe.into()))
+}
 
 fn describe(window: HWND) -> Option<Program> {
     unsafe {
         let mut id = 0;
         GetWindowThreadProcessId(window, &mut id);
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
-        if process.is_null() { return None }
-        let (mut path, mut size) = ([0u16; 1024], 1024);
-        let found = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut size);
-        CloseHandle(process);
-        if found == 0 { return None }
+        let (folder, exe) = program_of(id)?;
         let mut title = [0u16; 512];
         GetWindowTextW(window, title.as_mut_ptr(), 512);
-        let path = narrow(&path);
-        let (folder, exe) = path.rsplit_once('\\')?;
-        Some(Program { exe: exe.into(), title: narrow(&title), folder: folder.into() })
+        Some(Program { exe, title: narrow(&title), folder })
     }
 }
 
@@ -55,8 +63,60 @@ pub fn look() -> Seen {
             front: if front.is_null() { None } else { describe(front) },
             open: all.into_iter().filter_map(describe).collect(),
             idle: GetTickCount().wrapping_sub(last.dwTime) as f64 / 1000.0,
+            ..Seen::default()
         }
     }
+}
+
+/// Every game Windows has noticed on this PC, for its Game Bar.
+pub fn games() -> Vec<String> {
+    const LIST: &str = r"System\GameConfigStore\Children";
+    let Some(list) = Key::user(LIST) else { return Vec::new() };
+    list.names().iter().filter_map(|name| Key::user(&format!(r"{LIST}\{name}"))?.text("MatchedExeFullPath")).filter(|p| !p.is_empty()).collect()
+}
+
+/// Notices when a controller is used, by comparing it with the last look.
+#[derive(Default)]
+pub struct Pads { before: Vec<(u32, u32, [i32; 4])>, used: Option<f64> }
+impl Pads {
+    /// How long ago that was, in seconds.
+    pub fn look(&mut self, now: f64) -> Option<f64> {
+        let mut all = Vec::new();
+        unsafe {
+            for i in 0..4 {
+                let mut s = std::mem::zeroed::<XINPUT_STATE>();
+                if XInputGetState(i, &mut s) != 0 { continue }
+                let g = s.Gamepad;
+                all.push((i, g.wButtons as u32, [g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY].map(i32::from)));
+                all.push((i + 100, (g.bLeftTrigger > 60) as u32 | (g.bRightTrigger > 60) as u32 * 2, [0; 4]));
+            }
+            for i in 0..joyGetNumDevs().min(16) { // others, such as PlayStation controllers
+                let mut s = JOYINFOEX { dwSize: size_of::<JOYINFOEX>() as u32, dwFlags: 0xff /* everything */, ..std::mem::zeroed() };
+                if joyGetPosEx(i, &mut s) != 0 { continue }
+                all.push((i + 200, s.dwButtons ^ s.dwPOV << 16, [s.dwXpos, s.dwYpos, s.dwZpos, s.dwRpos].map(|v| v as i32)));
+            }
+        }
+        self.compare(all, now)
+    }
+    fn compare(&mut self, all: Vec<(u32, u32, [i32; 4])>, now: f64) -> Option<f64> {
+        // Sticks are never quite still, so small moves do not count.
+        let moved = |a: &(u32, u32, [i32; 4])| self.before.iter().any(|b| a.0 == b.0 && (a.1 != b.1 || a.2.iter().zip(b.2).any(|(x, y)| (x - y).abs() > 6000)));
+        if all.iter().any(moved) { self.used = Some(now) }
+        self.before = all;
+        self.used.map(|at| now - at)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn notices_a_controller() {
+    let mut p = Pads::default();
+    assert_eq!(p.compare(vec![(0, 0, [0; 4])], 10.0), None, "plugged in is not used");
+    assert_eq!(p.compare(vec![(0, 0, [900, -700, 0, 0])], 11.0), None, "a loose stick");
+    assert_eq!(p.compare(vec![(0, 1, [0; 4])], 12.0), Some(0.0));
+    assert_eq!(p.compare(vec![(0, 1, [0; 4])], 15.0), Some(3.0));
+    assert_eq!(p.compare(vec![(0, 1, [0, 20000, 0, 0])], 16.0), Some(0.0));
+    assert_eq!(p.compare(vec![], 20.0), Some(4.0));
 }
 
 #[derive(Clone, Copy)]
@@ -96,6 +156,13 @@ impl Key {
             let (mut name, mut named, mut data, mut size) = ([0u16; 512], 512, [0u16; 512], 1024);
             let found = unsafe { RegEnumValueW(self.0, i, name.as_mut_ptr(), &mut named, null_mut(), null_mut(), data.as_mut_ptr().cast(), &mut size) };
             (found == 0).then(|| narrow(&data))
+        }).collect()
+    }
+    pub fn names(&self) -> Vec<String> {
+        (0..).map_while(|i| {
+            let (mut name, mut size) = ([0u16; 256], 256);
+            let found = unsafe { RegEnumKeyExW(self.0, i, name.as_mut_ptr(), &mut size, null_mut(), null_mut(), null_mut(), null_mut()) };
+            (found == 0).then(|| narrow(&name))
         }).collect()
     }
     pub fn set(&self, name: &str, value: Option<&str>) -> bool {

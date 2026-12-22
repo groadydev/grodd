@@ -2,7 +2,7 @@
 const C = require('../design/companion.js');
 let bad = 0;
 const fail = m => { bad++; console.log('FAIL ' + m); };
-const cases = [...C.MOODS, ...C.OUTFITS, 'clock', 'focus', 'message', 'boot'].map(n => [n, n, {}]);
+const cases = [...C.MOODS, ...C.OUTFITS, ...C.ACTS, 'clock', 'focus', 'message', 'boot'].map(n => [n, n, {}]);
 for (const sky of C.SKIES) for (const temp of ['-20', '-12', '-3', '0', '8', '24', '30'])
   cases.push([`weather ${sky} ${temp}`, 'weather', { data: { sky, temp } }]);
 for (const time of ['00:00', '11:11', '23:59', '08:46', '17:27']) cases.push([`clock ${time}`, 'clock', { data: { time } }]);
@@ -14,6 +14,7 @@ C.PROFILES.forEach((who, profile) => {
   cases.push([`gta ${who} on mission`, 'gta', { data: { profile, wanted: 6, mission: 'Mission name' } }]);
   cases.push([`gta ${who} new mission`, 'gta', t => ({ data: { profile, mission: 'Mission name', missionAge: t } })]);
 });
+for (const period of [375, 500, 857]) cases.push([`music ${period}`, 'music', t => ({ data: { beat: t, period } })]);
 const TITLES = ['X', 'The Rescue', 'Playing for Time', 'WWWWWWWWWWWWWWWWWWWWWWWW', 'A long mission name that keeps going and going and going and going'];
 for (const name of C.DEATHS) {
   cases.push([`${name} dead`, name, t => ({ data: { dead: true, deadAge: t } })]);

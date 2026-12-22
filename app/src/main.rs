@@ -5,10 +5,12 @@
 //!     --quit         close the copy that is running, for the installer
 #![windows_subsystem = "windows"]
 
+mod beat;
 mod engine;
 mod mods;
 mod pico;
 mod settings;
+mod sound;
 mod update;
 mod weather;
 mod windows;
@@ -45,6 +47,10 @@ pub struct App {
     settings: Mutex<Settings>,
     engine: Mutex<Engine>,
     weather: Mutex<Weather>,
+    /// What is playing, how controllers looked last, and which games Windows knows.
+    music: Mutex<Option<sound::Music>>,
+    pads: Mutex<windows::Pads>,
+    games: Mutex<(f64, Arc<Vec<String>>)>,
     pub pico: Mutex<pico::Pico>,
     pub update: Mutex<update::Update>,
     pub state: Mutex<State>,
@@ -58,22 +64,36 @@ impl App {
         let file = folder.join("settings.json");
         App {
             settings: Mutex::new(Settings::load(&file)), file, start: Instant::now(), engine: Default::default(), weather: Default::default(),
-            update: Default::default(), pico: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
+            music: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
         }
     }
     /// Seconds that never jump. They start high, so "long ago" fits before them.
-    fn now(&self) -> f64 {
+    pub fn now(&self) -> f64 {
         1e6 + self.start.elapsed().as_secs_f64()
     }
     fn folder(&self) -> &std::path::Path {
         self.file.parent().unwrap()
     }
-    fn settings(&self) -> Settings {
+    pub fn settings(&self) -> Settings {
         self.settings.lock().unwrap().clone()
     }
 
+    /// Called with what is playing, and with None when it stops.
+    pub fn hear(&self, music: Option<sound::Music>) {
+        *self.music.lock().unwrap() = music;
+        self.asked.ring();
+    }
+
     fn think(&self) {
-        let (s, seen, now) = (self.settings(), windows::look(), self.now());
+        let (s, mut seen, now) = (self.settings(), windows::look(), self.now());
+        seen.music = self.music.lock().unwrap().clone();
+        {
+            let mut games = self.games.lock().unwrap();
+            if now - games.0 > 30.0 { *games = (now, Arc::new(windows::games())) }
+            seen.games = games.1.clone();
+        }
+        // Controllers are only looked at during a game that needs it.
+        if s.on("follow") && watch::other_game(&s, &seen).is_some() { seen.pad = self.pads.lock().unwrap().look(now) }
         let weather = if s.on("weather.on") { self.weather.lock().unwrap().current(s.get("weather.town"), now) } else { None };
         {
             // Kept until the state is stored, so an older one never replaces a newer one.
@@ -134,6 +154,8 @@ impl App {
         match name {
             "state" => {
                 let mut out = serde_json::to_value(&*self.state.lock().unwrap()).unwrap();
+                let music = self.music.lock().unwrap().clone();
+                out["music"] = music.map_or(Value::Null, |m| json!({"name": m.name, "period": m.beat.map(|b| (b.1 * 1000.0).round()), "next": m.beat.map(|b| (b.0 - self.now()).rem_euclid(b.1) * 1000.0)}));
                 out["update"] = self.update.lock().unwrap().status();
                 out["device"] = self.pico.lock().unwrap().status();
                 let (s, w) = (self.settings(), self.weather.lock().unwrap());
@@ -162,6 +184,7 @@ impl App {
                 open.dedup_by_key(|p| p.exe.to_lowercase());
                 return Ok(json!({"programs": open.iter().map(|p| json!({"exe": p.exe, "title": p.title})).collect::<Vec<_>>()}));
             }
+            "sounds" => return Ok(json!({"programs": sound::programs().iter().map(|(exe, loud)| json!({"exe": exe, "loud": loud, "known": watch::music_app(&self.settings(), exe).is_some()})).collect::<Vec<_>>()})),
             "say" => engine(&|e, s, now| e.say(s, &plain(text("text")).chars().take(48).collect::<String>(), now)),
             "focus" => engine(&|e, s, now| e.control(s, text("action"), now)),
             "press" => self.press(),
@@ -240,6 +263,8 @@ fn main() {
             seen = a.asked.wait(seen, Duration::from_secs_f64(wait.max(1.0)));
         }
     });
+    let a = app.clone();
+    thread::spawn(move || sound::run(a));
     let a = app.clone();
     thread::spawn(move || pico::run(a));
     let a = app.clone();

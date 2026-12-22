@@ -81,10 +81,22 @@ editor, and falls asleep after five minutes without keyboard or mouse input. It 
 talks: Johnny's lines in Cyberpunk, a random splash text in Minecraft, and "Okay",
 "Cool" and "Yeah" in GTA.
 
+In any other game it plays along, with a controller or with a keyboard and mouse,
+whichever you use. When music plays, it puts on headphones and nods to the beat.
+
+![Music and other games](images/music-and-other-games.png)
+
+![Nodding to music](images/music.gif)
+
+Games from Steam, Epic and other shops are found by themselves, and so are those
+Windows knows. Spotify, Apple Music, TIDAL and other well-known music apps are too.
+You can add the ones it misses, under Programs and Music. Firmware 2.20 or later is
+needed on the Pico: press Update on the Pico page.
+
 In the app you can change:
 
 - what it does in each game, and the lines it says
-- which programs give it which mood
+- which programs give it which mood, and which apps play music
 - the clock and the weather
 - a focus timer, notes and reminders
 - brightness, night dimming, and when the screen turns off
@@ -92,7 +104,9 @@ In the app you can change:
   colours, including one for each game
 
 The app looks at the names of open programs and window titles, and they stay on your
-PC. It uses the internet for two things. The weather comes from
+PC. To find the beat it listens to the sound of your music app, only while music plays
+(on Windows 10, to everything your speakers play). It never uses the microphone, and
+saves nothing. It uses the internet for two things. The weather comes from
 [Open-Meteo.com](https://open-meteo.com), and only once you search for a town. Open-Meteo gets what you search for, the town's
 position and your internet address. It asks GitHub for a
 new version when it starts and when you press Check for updates. Settings are kept in
