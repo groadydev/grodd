@@ -34,7 +34,7 @@ between displays, so go by the names printed on yours.
 | SDA | GP4, pin 6 |
 
 1. Download `Grodd Setup.exe` from the
-   [latest release](https://github.com/groadydev/desktop-companion/releases/latest)
+   [latest release](https://github.com/groadydev/grodd/releases/latest)
    and run it. You need it for the firmware too: the app puts it on the Pico.
 2. Hold the BOOTSEL button on the Pico W while you plug it into the PC.
 3. In the app, open Pico and press Install. The Pico restarts and the companion
@@ -54,7 +54,7 @@ Wi-Fi is not used. For a 1.3 inch display (SH1106), set `FIRST_COLUMN` to 2 in
 
 The app is a Windows program written in Rust. Its window needs WebView2, which is part
 of Windows 11. Most people should use the installer from the
-[latest release](https://github.com/groadydev/desktop-companion/releases/latest). To
+[latest release](https://github.com/groadydev/grodd/releases/latest). To
 build the app yourself you need Rust and Node:
 
 ```

@@ -427,7 +427,7 @@ const PAGES = {
     const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', onchange: async () => { const a = await attempt('login', { on: sw.checked }); if (a) take(a); else refresh(); } });
     updates.push(() => { sw.checked = login; });
     const u = () => live?.update || {}, act = button('Check for updates', () => {
-      if (u().new && !u().installed) return window.open('https://github.com/groadydev/desktop-companion/releases/latest');
+      if (u().new && !u().installed) return window.open('https://github.com/groadydev/grodd/releases/latest');
       attempt(u().new ? 'update' : 'check').then(() => setTimeout(poll, 60));
     });
     updates.push(() => { act.textContent = u().new ? u().installed ? 'Update' : 'Download' : 'Check for updates'; act.setAttribute('aria-label', act.textContent + ', Grodd'); act.classList.toggle('main', !!u().new); act.disabled = !!u().step || away; });

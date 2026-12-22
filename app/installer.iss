@@ -17,7 +17,7 @@
 #ifndef Built
   #define Built "target\release\Grodd.exe"
 #endif
-#define Web "https://github.com/groadydev/desktop-companion"
+#define Web "https://github.com/groadydev/grodd"
 
 [Setup]
 AppId={#ID}
