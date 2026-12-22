@@ -9,10 +9,10 @@ const { execFileSync } = require('child_process');
 const C = require('../design/companion.js');
 const root = path.join(__dirname, '..'), sketch = path.join(root, 'firmware/arduino/grodd');
 
-// Grodd asleep, for when there is no PC: one full loop, in the display's own order.
+// What it shows when there is no PC: one full loop, in the display's own order.
 const STEP = 300, LOOP = +process.env.SLEEP_LOOP || 3600, frames = [];
 for (let t = 0; t < LOOP; t += STEP) {
-  const f = C.render('asleep', 36e5 + t);
+  const f = C.render('alone', 36e5 + t);
   frames.push(Array.from({ length: 8 }, (_, p) => Array.from({ length: 128 }, (_, x) => {
     let b = 0;
     for (let i = 0; i < 8; i++) if (f.px[(p * 8 + i) * 128 + x]) b |= 1 << i;

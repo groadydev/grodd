@@ -50,7 +50,8 @@ The button needs the app to be running, and skips the weather until you pick a t
 ### With an Arduino
 
 An Uno R3 or a Nano (ATmega328P) works too, copies included. All of Grodd does not
-fit in one, so the PC draws and the Arduino shows it. When the PC is off, Grodd sleeps.
+fit in one, so the PC draws and the Arduino shows it. When the PC is off, Grodd sleeps
+and says that there is no PC.
 
 | Display | Uno R3 or Nano |
 | --- | --- |
@@ -169,7 +170,8 @@ game update, update it too.
 - Rows 0-15 hold the sprout, labels and accents. Rows 16-63 hold the face or
   content. Only the Minecraft helmet crosses the line, so two-tone yellow/blue panels
   work too.
-- At most 30% of the pixels are lit, to go easy on an OLED.
+- At most 30% of the pixels are lit, to go easy on an OLED. Several faces at once,
+  for songs by more than one artist, can reach about half.
 - Moods change through a blink: shut on the old face, open on the new one.
 - On information screens the face shrinks to the left and keeps reacting.
 

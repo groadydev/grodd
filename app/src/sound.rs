@@ -16,7 +16,7 @@ const GAP: Duration = Duration::from_secs(4);
 
 /// What is playing, and when there is a beat, in seconds like App::now.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Music { pub name: String, pub title: Option<String>, pub beat: Option<(f64, f64)>, /** Heard, or only remembered. */ pub heard: bool, pub dress: &'static str }
+pub struct Music { pub name: String, pub title: Option<String>, pub beat: Option<(f64, f64)>, /** Heard, or only remembered. */ pub heard: bool, pub dress: String }
 
 struct Player { exe: String, process: u32, loud: bool, device: IMMDevice }
 
@@ -151,33 +151,47 @@ pub fn run(app: Arc<App>) {
 
 /// What a music app tells Windows about its song, for the buttons on a keyboard.
 #[derive(Clone, PartialEq, Debug)]
-struct Now { key: String, title: String, dress: &'static str, /** When it would have started, by our clock. */ began: f64 }
+struct Now { key: String, title: String, dress: String, /** When it would have started, by our clock. */ began: f64 }
 
-/// What to wear for this music. The names are those in design/companion.js.
-fn dress(artist: &str, title: &str, album: &str) -> &'static str {
-    let (artist, title, album) = (artist.to_lowercase(), title.to_lowercase(), album.to_lowercase());
-    // The names in "One, Two & Three (feat. Four)".
-    let names = |text: &str| {
-        let mut text = text.to_string();
-        for between in [" feat. ", "(feat. ", " ft. ", "(ft. ", " featuring ", "(with ", " x ", "[", ";", "/", "&", "(", ")", "]"] { text = text.replace(between, ",") }
-        text.split(',').map(|n| n.trim().to_string()).collect::<Vec<_>>()
-    };
-    let ye = names(&artist).iter().any(|n| n == "ye");
-    let his = ye || ["kanye", "¥$", "kids see ghosts", "the throne"].iter().any(|n| artist.contains(n));
-    if !his {
-        // On a song together, Kanye always comes first, and then whoever is named first.
-        const OTHERS: [(&str, &str); 5] = [("drake", "drake"), ("kid cudi", "cudi"), ("childish gambino", "gambino"), ("donald glover", "gambino"), ("frank ocean", "ocean")];
-        let other = names(&artist).iter().chain(names(&title).iter().skip(1)).find_map(|n| OTHERS.iter().find(|o| o.0 == n));
-        return if title.contains("kanye west") { "kanye" } else { other.map_or("", |o| o.1) };
-    }
+/// Who to look like for this music: everyone on the song who has a face, as in
+/// "kanye+jay". The names are those in design/companion.js.
+fn dress(artist: &str, title: &str, album: &str) -> String {
+    const FACES: [(&str, &str); 35] = [
+        ("kanye west", "kanye"), ("kanye", "kanye"), ("ye", "ye"), ("jay-z", "jay"), ("jay z", "jay"), ("jaÿ-z", "jay"), ("ty dolla $ign", "ty"), ("ty dolla sign", "ty"),
+        ("drake", "drake"), ("kid cudi", "cudi"), ("childish gambino", "gambino"), ("donald glover", "gambino"), ("frank ocean", "ocean"), ("big sean", "sean"),
+        ("2 chainz", "chainz"), ("2chainz", "chainz"), ("pusha t", "pusha"), ("pusha-t", "pusha"), ("clipse", "pusha"), ("rick ross", "ross"), ("future", "future"), ("chief keef", "keef"),
+        ("king von", "von"), ("eminem", "eminem"), ("slim shady", "eminem"), ("travis scott", "travis"), ("travi$ scott", "travis"), ("lil wayne", "wayne"), ("tyler the creator", "tyler"), ("michael jackson", "michael"),
+        ("håkan hellström", "hakan"), ("hakan hellstrom", "hakan"), ("veronica maggio", "veronica"), ("kendrick lamar", "kendrick"), ("kendrick", "kendrick"),
+    ];
     const ALBUMS: [(&str, &str); 12] = [
         ("college dropout", "dropout"), ("late registration", "late"), ("graduation", "graduation"), ("808s", "heartbreak"),
         ("dark twisted fantasy", "fantasy"), ("watch the throne", "kanye"), ("yeezus", "yeezus"), ("life of pablo", "pablo"),
         ("kids see ghosts", "kanye"), ("donda", "donda"), ("vultures", "vultures"), ("bully", "ye"),
     ];
-    if let Some((_, look)) = ALBUMS.iter().find(|a| album.contains(a.0)) { return look }
-    if album.split(['(', '[']).next().unwrap_or("").trim() == "ye" { return "kanye" }
-    if ye { "ye" } else { "kanye" }
+    // The faces in "One, Two & Three (feat. Four)". Groups are the people in them.
+    let faces = |text: &str| {
+        let mut text = text.replace("tyler, the creator", "tyler the creator").replace("kids see ghosts", "kanye west, kid cudi").replace("the throne", "kanye west, jay-z").replace("¥$", "ye, ty dolla $ign");
+        for between in [" feat. ", "(feat. ", "[feat. ", " feat ", " ft. ", "(ft. ", "[ft. ", " ft ", " featuring ", "(featuring ", "(with ", "[with ", " with ", " x ", " and ", ";", "/", "&", "+", "(", ")", "[", "]"] { text = text.replace(between, ",") }
+        text.split(',').filter_map(|n| FACES.iter().find(|f| f.0 == n.trim()).map(|f| f.1)).collect::<Vec<_>>()
+    };
+    let (artist, title, album) = (artist.to_lowercase(), title.to_lowercase(), album.to_lowercase());
+    // In a title only what follows one of these is a name.
+    let guests = ["feat. ", "feat ", "ft. ", "ft ", "featuring ", "(with ", "[with "].iter()
+        .filter_map(|word| title.match_indices(word).map(|(at, _)| at).find(|&at| at > 0 && (word.starts_with(['(', '[']) || title[..at].ends_with([' ', '(', '['])))
+            .map(|at| (at, at + word.len()))).min();
+    let mut all = faces(&artist);
+    let his = |all: &[&'static str]| all.iter().copied().find(|n| ["kanye", "ye"].contains(n));
+    let (own, group) = (his(&all), artist.contains("¥$"));
+    // On his own albums he looks as he did then, and the people he made them with are there too.
+    let era = own.and_then(|_| ALBUMS.iter().find(|a| album.contains(a.0)));
+    match era.map_or("", |a| a.0) { "watch the throne" => all.push("jay"), "kids see ghosts" => all.push("cudi"), "vultures" => all.push("ty"), _ => {} }
+    if let Some((_, end)) = guests { all.extend(faces(&title[end..])) }
+    // Kanye always comes first, then everyone in the order they are named.
+    let first = era.map(|a| a.1).or(group.then_some("vultures")).or((own.is_some() && album.split(['(', '[']).next().unwrap_or("").trim() == "ye").then_some("kanye")).or(own).or(his(&all));
+    let mut out: Vec<&str> = first.into_iter().collect();
+    for name in all { if !["kanye", "ye"].contains(&name) && !out.contains(&name) { out.push(name) } }
+    out.truncate(12);
+    out.join("+")
 }
 
 fn now_playing(app: &App, exe: &str) -> Result<Option<Now>> {
@@ -277,7 +291,7 @@ fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Op
         if let Some((at, every)) = guide.known().filter(|_| heard.is_none() && start < f64::MAX) { tracker.expect(Beat { at: (at - start) * 100.0, period: every * 100.0 }) }
         if saved.elapsed() > Duration::from_secs(20) { saved = Instant::now(); songs.save(); }
         drop(songs);
-        app.hear(Some(Music { name: name.clone(), title: song.as_ref().map(|s| s.title.clone()), beat, heard: heard.is_some(), dress: song.as_ref().map_or("", |s| s.dress) }));
+        app.hear(Some(Music { name: name.clone(), title: song.as_ref().map(|s| s.title.clone()), beat, heard: heard.is_some(), dress: song.as_ref().map_or(String::new(), |s| s.dress.clone()) }));
     };
     app.songs.lock().unwrap().save();
     done
@@ -285,20 +299,23 @@ fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Op
 
 #[test]
 fn what_to_wear() {
-    for (artist, look) in [("Kanye West", "kanye"), ("JAY-Z & Kanye West", "kanye"), ("¥$, Ty Dolla $ign", "kanye"), ("Kids See Ghosts", "kanye"), ("Ye", "ye"),
-        ("Ye, Ty Dolla $ign", "ye"), ("Someone feat. Ye", "ye"), ("", ""), ("Yeah Yeah Yeahs", ""), ("Yeat", "")] { assert_eq!(dress(artist, "Ye", ""), look, "{artist}") }
-    assert_eq!(dress("Someone", "Song (feat. Kanye West)", "Graduation"), "kanye");
+    for (artist, look) in [("Kanye West", "kanye"), ("JAY-Z & Kanye West", "kanye+jay"), ("The Throne", "kanye+jay"), ("¥$, Ty Dolla $ign", "vultures+ty"), ("¥$", "vultures+ty"), ("Kids See Ghosts", "kanye+cudi"), ("Ye", "ye"),
+        ("Ye, Ty Dolla $ign", "ye+ty"), ("Someone feat. Ye", "ye"), ("", ""), ("Yeah Yeah Yeahs", ""), ("Yeat", "")] { assert_eq!(dress(artist, "Ye", ""), look, "{artist}") }
     for (album, look) in [("The College Dropout", "dropout"), ("Late Registration (Deluxe)", "late"), ("Graduation", "graduation"), ("808s & Heartbreak", "heartbreak"),
-        ("My Beautiful Dark Twisted Fantasy", "fantasy"), ("Watch the Throne (Deluxe)", "kanye"), ("Yeezus", "yeezus"), ("The Life of Pablo", "pablo"), ("ye", "kanye"),
-        ("KIDS SEE GHOSTS", "kanye"), ("Donda (Deluxe)", "donda"), ("VULTURES 1", "vultures"), ("VULTURES 2", "vultures"), ("BULLY", "ye")] {
-        assert_eq!((dress("Kanye West", "x", album), dress("Ye", "x", album)), (look, look), "{album}");
+        ("My Beautiful Dark Twisted Fantasy", "fantasy"), ("Watch the Throne (Deluxe)", "kanye+jay"), ("Yeezus", "yeezus"), ("The Life of Pablo", "pablo"), ("ye", "kanye"),
+        ("KIDS SEE GHOSTS", "kanye+cudi"), ("Donda (Deluxe)", "donda"), ("VULTURES 1", "vultures+ty"), ("VULTURES 2", "vultures+ty"), ("BULLY", "ye")] {
+        assert_eq!((dress("Kanye West", "x", album), dress("Ye", "x", album)), (look.into(), look.into()), "{album}");
     }
-    for (artist, title, look) in [("Drake", "x", "drake"), ("Drake & 21 Savage", "x", "drake"), ("PARTYNEXTDOOR, Drake", "x", "drake"), ("Future feat. Drake", "x", "drake"),
-        ("Drake, Kanye West, Lil Wayne, Eminem", "x", "kanye"), ("Drake", "Song (feat. Kanye West)", "kanye"), ("Drake & Ye", "x", "ye"), ("Kanye West, Drake", "x", "kanye"), ("Someone", "Song (feat. Drake)", "drake"), ("Someone", "Song (with Drake & Another)", "drake"),
-        ("Kid Cudi", "x", "cudi"), ("Kid Cudi, MGMT & Ratatat", "x", "cudi"), ("KIDS SEE GHOSTS", "x", "kanye"), ("Kid Cudi & Kanye West", "x", "kanye"),
-        ("Childish Gambino", "x", "gambino"), ("Donald Glover", "x", "gambino"), ("Frank Ocean", "x", "ocean"), ("Someone", "Song (feat. Frank Ocean)", "ocean"), ("Billy Ocean", "x", ""),
-        ("Kid Cudi, Drake", "x", "cudi"), ("Drake", "Song (feat. Kid Cudi)", "drake"), ("Nick Drake", "Pink Moon", ""), ("Drake Bell", "x", ""), ("Someone", "Drake", ""), ("Yeat, Drake", "x", "drake")] {
-        assert_eq!(dress(artist, title, ""), look, "{artist}: {title}");
+    for (artist, title, album, look) in [
+        ("Kanye West, JAY-Z", "x", "The College Dropout", "dropout+jay"), ("Kanye West", "Song (feat. JAY-Z, Rick Ross & Nicki Minaj)", "My Beautiful Dark Twisted Fantasy", "fantasy+jay+ross"),
+        ("¥$, Ye, Ty Dolla $ign", "Song (feat. Travis Scott)", "VULTURES 1", "vultures+ty+travis"), ("Someone", "Song (feat. Kanye West)", "Graduation", "kanye"), ("Vitamin C", "Graduation", "Graduation", ""), ("Kanye West", "x", "Jesus Is King", "kanye"),
+        ("Drake & 21 Savage", "x", "", "drake"), ("Future feat. Drake", "x", "", "future+drake"), ("Drake, Kanye West, Lil Wayne, Eminem", "x", "", "kanye+drake+wayne+eminem"), ("Eminem", "Song (feat. Rihanna)", "", "eminem"),
+        ("Drake", "Song (feat. Kanye West)", "", "kanye+drake"), ("Drake", "Song (feat. Ye)", "", "ye+drake"), ("Drake & Ye", "x", "", "ye+drake"), ("Drake, Future", "Song (feat. Future)", "", "drake+future"),
+        ("Someone", "Song (with Drake & Another)", "", "drake"), ("Someone", "Song [ft. Frank Ocean]", "", "ocean"), ("Someone", "Song ft. Frank Ocean", "", "ocean"), ("Someone", "Song featuring Big Sean and 2 Chainz", "", "sean+chainz"),
+        ("Tyler, The Creator", "Song (feat. Frank Ocean)", "", "tyler+ocean"), ("A, Tyler, The Creator, B", "x", "", "tyler"), ("Donald Glover", "x", "", "gambino"), ("Pusha T", "x", "", "pusha"),
+        ("Chief Keef", "x", "", "keef"), ("King Von", "x", "", "von"), ("Travis Scott; Kendrick Lamar", "x", "", "travis+kendrick"), ("Michael Jackson", "x", "", "michael"), ("Håkan Hellström", "x", "", "hakan"),
+        ("HÅKAN HELLSTRÖM", "Song (feat. Veronica Maggio)", "", "hakan+veronica"), ("Rick Ross", "Song (feat. Drake, Chief Keef)", "", "ross+drake+keef"),
+        ("Someone", "Past, Present, Future", "", ""), ("Someone", "Drake", "", ""), ("Someone", "Left (Future)", "", ""), ("Someone", "Dancing with Drake", "", ""), ("Someone", "Gift Future", "", ""), ("Billy Ocean", "x", "", ""), ("Nick Drake", "Pink Moon", "", ""), ("Drake Bell", "x", "", "")] {
+        assert_eq!(dress(artist, title, album), look, "{artist}: {title}");
     }
-    assert_eq!((dress("Vitamin C", "Graduation", "Graduation"), dress("Kanye West", "x", "Jesus Is King")), ("", "kanye"));
 }

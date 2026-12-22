@@ -11,7 +11,7 @@ use windows_sys::Win32::Devices::Communication::{
 
 /// Built by tools/arduino.js. The version is the one in its HELLO.
 pub const PROGRAM: &[u8] = include_bytes!("../../firmware/grodd-arduino.bin");
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const BAUD: u32 = 500_000;
 /// How long a read waits for the first byte.
 pub const PATIENCE: u32 = 10;
@@ -453,7 +453,9 @@ mod tests {
     #[test]
     fn sleeps_without_a_pc() {
         let mut uno = Uno::with(PROGRAM, BAUD);
-        uno.wait(1.0);
+        uno.wait(4.0);
+        assert!(!uno.screen.on, "gives the PC a moment");
+        uno.wait(2.0);
         assert!(uno.screen.on && uno.screen.pixels.iter().flatten().any(|b| *b != 0));
     }
 

@@ -2,7 +2,7 @@
 const C = require('../design/companion.js');
 let bad = 0;
 const fail = m => { bad++; console.log('FAIL ' + m); };
-const cases = [...C.MOODS, ...C.OUTFITS, ...C.ACTS, 'clock', 'focus', 'message', 'boot'].map(n => [n, n, {}]);
+const cases = [...C.MOODS, ...C.OUTFITS, ...C.ACTS, 'clock', 'focus', 'message', 'alone', 'boot'].map(n => [n, n, {}]);
 for (const sky of C.SKIES) for (const temp of ['-20', '-12', '-3', '0', '8', '24', '30'])
   cases.push([`weather ${sky} ${temp}`, 'weather', { data: { sky, temp } }]);
 for (const time of ['00:00', '11:11', '23:59', '08:46', '17:27']) cases.push([`clock ${time}`, 'clock', { data: { time } }]);
@@ -15,6 +15,10 @@ C.PROFILES.forEach((who, profile) => {
   cases.push([`gta ${who} new mission`, 'gta', t => ({ data: { profile, mission: 'Mission name', missionAge: t } })]);
 });
 for (const period of [375, 500, 857]) for (const look of ['', ...Object.keys(C.ART.LOOK)]) cases.push([`music ${period} ${look}`, 'music', t => ({ data: { beat: t, period, look } })]);
+const names = Object.keys(C.ART.LOOK);
+for (const n of [2, 3, 4]) names.forEach((_, i) => { const look = Array.from({ length: n }, (_, j) => names[(i + j * 5) % names.length]).join('+'); cases.push([`music ${look}`, 'music', t => ({ data: { beat: t, period: 500, look } })]); });
+// The heaviest ones together.
+for (const look of ['eminem+veronica', 'eminem+hakan+veronica', 'hakan+eminem+veronica+tyler']) cases.push([`music ${look}`, 'music', t => ({ data: { beat: t, period: 500, look } })]);
 for (const look in C.ART.LOOK) for (const s of ['clock', 'weather', 'focus', 'message']) cases.push([`${s} ${look}`, s, { data: { look } }]);
 const TITLES = ['X', 'The Rescue', 'Playing for Time', 'WWWWWWWWWWWWWWWWWWWWWWWW', 'A long mission name that keeps going and going and going and going'];
 for (const name of C.DEATHS) {
@@ -39,9 +43,9 @@ for (const [label, name, opt] of cases) {
     for (let x = 0; x < 128; x++) if (f.px[15 * 128 + x] && f.px[16 * 128 + x]) { split++; break; }
   }
   if (crowded) fail(`${label}: ${crowded} frames touch the mission name`);
-  if (clipped && name !== 'asleep') fail(`${label}: ${clipped} pixels drawn off screen`);
+  if (clipped && !['asleep', 'alone'].includes(name)) fail(`${label}: ${clipped} pixels drawn off screen`);
   if (split && name !== 'minecraft') fail(`${label}: ${split} frames cross the row 15/16 colour split`);
-  if (peak > 8192 * 0.3) fail(`${label}: ${(peak / 81.92).toFixed(1)}% of pixels lit`);
+  if (peak > 8192 * (label.includes('+') ? 0.52 : 0.3)) fail(`${label}: ${(peak / 81.92).toFixed(1)}% of pixels lit`);
   if (typeof opt !== 'function' && !opt.data) console.log(`${label.padEnd(10)} lit avg ${(lit / frames / 81.92).toFixed(1)}%  peak ${(peak / 81.92).toFixed(1)}%`);
 }
 // Every line must fit the bubble, and a random list must not repeat early.

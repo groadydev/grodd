@@ -85,18 +85,25 @@ fn wakes_up_then_follows_the_pc() {
 }
 
 #[test]
-fn calms_down_when_the_pc_goes_quiet() {
+fn sleeps_when_there_is_no_pc() {
     let mut c = Companion::new(0);
     tell(&mut c, "companion\tminecraft\t-\t0\t-\t", 0);
     c.show(4000, 5);
+    assert!(c.show(9900, 5).rows == render(Scene::Minecraft, None, 9900, 5900, 5, &Data::default()).rows, "waits a bit first");
     c.show(10_500, 5);
-    assert!(c.show(12_000, 5).rows == render(Scene::Calm, Some(Scene::Minecraft), 12_000, 1500, 5, &Data::default()).rows);
-    c.show(61_000, 5);
-    assert!(c.show(62_000, 5).rows == render(Scene::Asleep, Some(Scene::Calm), 62_000, 1000, 5, &Data::default()).rows);
+    assert!(c.show(12_000, 5).rows == render(Scene::Alone, Some(Scene::Minecraft), 12_000, 1500, 5, &Data::default()).rows);
     assert!(!c.look(500_000).off && c.look(601_000).off, "dark when the PC has been off for a while");
     tell(&mut c, "companion\tcalm\t-\t0\t-\t", 700_000);
     assert!(!c.look(700_000).off);
-    assert!(!Companion::new(0).look(900_000).off, "but not without a PC at all");
+    c.show(700_000, 5);
+    assert!(c.show(701_000, 5).rows == render(Scene::Calm, Some(Scene::Alone), 701_000, 1000, 5, &Data::default()).rows, "and wakes up");
+    // The same when there never was one.
+    let mut c = Companion::new(50_000);
+    c.show(53_400, 5);
+    assert!(c.show(59_000, 5).rows == render(Scene::Calm, None, 59_000, 5600, 5, &Data::default()).rows);
+    c.show(60_500, 5);
+    assert!(c.show(62_000, 5).rows == render(Scene::Alone, Some(Scene::Calm), 62_000, 1500, 5, &Data::default()).rows);
+    assert!(!c.look(600_000).off && c.look(651_000).off);
 }
 
 #[test]

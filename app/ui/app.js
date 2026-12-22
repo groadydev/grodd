@@ -432,7 +432,7 @@ const PAGES = {
       h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND'), wire('VCC', '5V'), wire('SCL', 'A5'), wire('SDA', 'A4')),
         h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins that takes 5 volts, which most do. If yours only says 3.3V, do not connect it: the Arduino sends 5 volts. Unplug the USB cable first, and go by the names printed on your display.')),
       h('section', {}, h('h2', {}, 'Button'), h('div', { class: 'group' }, wire('If you like', 'Between D2 and GND')),
-        h('p', { class: 'foot' }, 'Each press shows the next screen, like on the Pico. The Arduino is too small to draw Grodd itself, so this PC draws. When the PC is off, Grodd sleeps.'))];
+        h('p', { class: 'foot' }, 'Each press shows the next screen, like on the Pico. The Arduino is too small to draw Grodd itself, so this PC draws. When the PC is off, Grodd sleeps and says so.'))];
   } },
   themes: { name: 'Themes', color: '#bf5af2', icon: '<path d="M8 2a6 6 0 1 0 0 12c1.300 0 1.500-.900 1.100-1.700-.500-1 .100-2 1.200-2H12a2 2 0 0 0 2-2C14 4.700 11.300 2 8 2zM5 8h.1M6.500 5h.1M10 5h.1"/>', page: () => {
     const T = () => S.theme, styles = [['macos', 'macOS'], ['windows', 'Windows'], ['material', 'Material You']];

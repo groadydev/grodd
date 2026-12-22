@@ -9,6 +9,7 @@ const glyphs = A.FONT.map(g => { g = g.slice(); while (g.length > 1 && !g[0]) g.
 glyphs[0] = [0, 0, 0];                                     // space
 out.push(`pub const FONT: [&[u8]; ${glyphs.length}] = [${glyphs.map(g => `&[${g}]`).join(', ')}];`);
 for (const k in A.SPROUT) art(`SPROUT_${k.toUpperCase()}`, A.SPROUT[k]);
+for (const k in A.TWIG) art(`TWIG_${k.toUpperCase()}`, A.TWIG[k]);
 for (const k in A.MOUTH) art(`MOUTH_${k.toUpperCase()}`, A.MOUTH[k]);
 for (const k in A.MINI_MOUTH) art(`MINI_${k.toUpperCase()}`, A.MINI_MOUTH[k]);
 for (const k of ['HEART', 'STAR', 'PISTOL', 'HELMET', 'PICKAXE', 'FLASH', 'DROP']) art(k, A[k]);
@@ -33,6 +34,6 @@ picture('JOHNNY', draw(f => A.SMALL.cyberpunk(f, 0, 1, null, null))); picture('J
 // What it wears for some music. Pictures with nothing in them are left out.
 const hex = f => { const r = []; for (let y = 0; y < C.H; y++) { let v = 0n; for (let x = 0; x < C.W; x++) if (f.px[y * C.W + x]) v |= 1n << BigInt(x); r.push(v); } return r.some(Boolean) ? `&[${r.map(v => '0x' + v.toString(16)).join(', ')}]` : '&[]'; };
 out.push(`pub static DRESSES: [crate::Dress; ${Object.keys(A.LOOK).length}] = [`);
-for (const [name, l] of Object.entries(A.LOOK)) out.push(`    crate::Dress { name: ${str(name)}, eyes: ${!!l.eyes}, bare: ${!!l.bare}, cap: ${!!l.cap}, calm: ${!!l.calm}, lids: ${!!l.lids}, lit: ${hex(l.lit)}, glass: ${hex(l.glass)}, still: ${hex(l.still)}, mini: ${hex(l.mini)}, mini_glass: ${hex(l.miniGlass)} },`);
+for (const [name, l] of Object.entries(A.LOOK)) out.push(`    crate::Dress { name: ${str(name)}, eyes: ${!!l.eyes}, bare: ${!!l.bare}, cap: ${!!l.cap}, calm: ${!!l.calm}, lids: ${!!l.lids}, human: ${!!l.human}, blink: ${!!l.blink}, top: ${l.top || 0}, lit: ${hex(l.lit)}, glass: ${hex(l.glass)}, still: ${hex(l.still)}, mini: ${hex(l.mini)}, mini_glass: ${hex(l.miniGlass)} },`);
 out.push('];');
 fs.writeFileSync(path.join(__dirname, '../firmware/scene/src/art.rs'), out.join('\n') + '\n');

@@ -1,7 +1,7 @@
 //! The information screens: clock, weather, focus timer and notes.
 use crate::frame::{round, text_width, DEGREE};
 use crate::words::wrap;
-use crate::{bubble, first, small_face, Dress, Frame, Info, Scene, PW, PX};
+use crate::{bubble, first, small_face, Crowd, Frame, Info, Scene, PW, PX};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Sky { Sun, Moon, #[default] Cloud, Fog, Rain, Storm, Snow }
@@ -147,7 +147,7 @@ fn sky(f: &mut Frame, kind: Sky, x: i32, y: i32, t: i64) {
     }
 }
 
-pub fn screen(f: &mut Frame, scene: Scene, t: i64, d: &Info, dress: Option<&Dress>) {
+pub fn screen(f: &mut Frame, scene: Scene, t: i64, d: &Info, dress: Crowd) {
     match scene {
         Scene::Clock => {
             small_face(f, Scene::Calm, t, None, dress);
@@ -185,6 +185,15 @@ pub fn screen(f: &mut Frame, scene: Scene, t: i64, d: &Info, dress: Option<&Dres
             f.round(PX, 54, PW, 7, 3, true);
             f.round(PX + 1, 55, PW - 2, 5, 2, false);
             f.round(PX + 2, 56, round((PW - 4) as f64 * d.done as f64 / 100.0).max(3), 3, 1, true);
+        }
+        Scene::Alone => { // no PC to be found
+            small_face(f, Scene::Asleep, t, None, Crowd::NOBODY);
+            for o in [0.0, 0.5] {
+                let p = (t as f64 / 3600.0 + o) % 1.0;
+                if p < 0.8 { f.text(b"z", 29 + round(p * 10.0), 8 - round(p * 15.0), 1) }
+            }
+            let lines: [&[u8]; 5] = [b"No pc found.", b"Connect Grodd", b"to a pc with", b"the \"Grodd\"", b"app."];
+            for (line, y) in lines.iter().zip([5, 21, 32, 43, 54]) { f.text(line, PX, y, 1) }
         }
         _ => {
             small_face(f, Scene::Happy, t, None, dress);

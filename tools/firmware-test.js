@@ -51,6 +51,10 @@ for (const note of ['Hi', 'one two three four five six seven eight nine ten', 'W
 for (const s of C.ACTS) for (let t = 0; t < 14000; t += 29) add(s, t, t);
 for (const period of [340, 500, 857]) for (let t = 0; t < 6000; t += 23) add('music', t, t, { data: { beat: t + 77, period } });
 for (const look in C.ART.LOOK) for (const s of C.SCREENS) for (const sky of s === 'weather' ? C.SKIES : ['snow']) for (let t = 0; t < 4500; t += 61) add(s, t, t, { data: { look, sky } });
+// Several at once: everyone in every size of group, and the turns they take.
+const names = Object.keys(C.ART.LOOK), groups = [2, 3, 4].flatMap(n => names.map((_, i) => Array.from({ length: n }, (_, j) => names[(i + j * 5) % names.length]).join('+')));
+for (const look of groups) for (let t = 0; t < 3500; t += 97) add('music', t, t, { data: { beat: t + 77, period: t < 2500 ? 500 : 0, look } });
+for (const n of [2, 5, 6, 7, 9, 12, 14]) for (const s of ['music', 'clock']) for (let t = 0; t < 40000; t += 331) add(s, t, t, { data: { beat: t, period: 600, look: names.slice(-n).join('+') + (n === 5 ? '+nobody' : '') } });
 for (const look in C.ART.LOOK) for (let t = 0; t < 7000; t += 23) add('music', t, t, { data: { beat: t + 77, period: t < 5000 ? 500 : 0, look } });
 for (const [from, to] of [['calm', 'music'], ['music', 'controller'], ['controller', 'keyboard'], ['keyboard', 'clock']])
   for (let s = 0; s < 400; s += 7) add(to, 5000 + s, s, { from, data: { beat: s, period: 500 } });

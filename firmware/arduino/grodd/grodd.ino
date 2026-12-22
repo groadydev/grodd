@@ -4,7 +4,7 @@
 // and GND changes the screen, if there is one.
 //
 // All of Grodd does not fit in here, so the PC draws and sends what changed, see
-// app/src/arduino.rs. Without the PC, Grodd sleeps.
+// app/src/arduino.rs. Without the PC, Grodd sleeps and says so.
 //
 // A message: 0xa5, what it is, column, length, that many bytes, and a checksum.
 //   0-7   pixels for that page of the display
@@ -17,9 +17,10 @@
 #include "sleep.h"
 
 // Shown in the app. Raise it together with VERSION in app/src/arduino.rs.
-const char HELLO[] = "grodd 1\n";
+const char HELLO[] = "grodd 2\n";
 const byte BUTTON = 2;
 const unsigned long SLEEP = 10000, DARK = 600000; // how long after the PC goes quiet
+const unsigned long START = 5000;                 // time for the PC to say something at first
 
 // ------------------------------------------------------------------ the cable
 // Its own receiver, since the usual one keeps only 64 bytes. The display is slower
@@ -216,5 +217,5 @@ void loop() {
     if (down && !held && ever && now - heard < 3000) say("button\n");
     held = down;
   }
-  if (!ever || now - heard > SLEEP) sleep(now, now - heard);
+  if (now - heard > (ever ? SLEEP : START)) sleep(now, now - heard);
 }

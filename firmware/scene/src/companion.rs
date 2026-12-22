@@ -1,14 +1,13 @@
 //! Follows the messages from the PC and decides what to show.
 use crate::words::TITLE_MAX;
-use crate::{render, Data, Dress, Frame, Info, Scene, Sky, LONG_AGO, TALK_EVERY, TALK_FIRST, TALK_LAST};
+use crate::{render, Data, Crowd, Frame, Info, Scene, Sky, LONG_AGO, TALK_EVERY, TALK_FIRST, TALK_LAST};
 
 /// Every scene stays at least this long: the wake-up plays to its end, and
 /// others open their eyes before the next one.
 const WAKE_UP: i64 = 3400;
 const HOLD: i64 = 400;
-/// How long after the PC goes quiet it calms down, falls asleep and goes dark.
-const CALM: i64 = 10_000;
-const SLEEP: i64 = 60_000;
+/// How long after the PC goes quiet it falls asleep, saying why, and goes dark.
+const SLEEP: i64 = 10_000;
 const DARK: i64 = 600_000;
 
 /// A short text kept in place.
@@ -63,20 +62,21 @@ pub struct Companion {
     say: Text<64>,
     /// When the PC last said something, if it ever did.
     heard: Option<i64>,
+    began: i64,
     dead_at: i64,
     profile_at: i64,
     mission_at: i64,
     /// When there was a beat, and the time between beats.
     beat: (i64, i64),
-    dress: Option<&'static Dress>,
+    dress: Crowd,
     look: Look,
 }
 
 impl Companion {
     pub fn new(now: i64) -> Self {
         Companion {
-            scene: Scene::Boot, from: None, changed: now, seed: 0, heard: None, say: Text::EMPTY,
-            dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO, beat: (0, 0), dress: None,
+            scene: Scene::Boot, from: None, changed: now, seed: 0, heard: None, began: now, say: Text::EMPTY,
+            dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO, beat: (0, 0), dress: Crowd::NOBODY,
             look: Look { brightness: 0x8f, flip: false, invert: false, off: false },
             now: State {
                 scene: Scene::Calm, wanted: None, dead: false, profile: None, mission: Text::EMPTY, announce: true,
@@ -115,10 +115,10 @@ impl Companion {
                 (self.now.round, self.now.note) = (Text::new(p[6]), Text::new(p[7]));
             }
             // How soon the next beat is, the time between beats, a 1 that
-            // older firmware takes for a goatee, and what to wear.
+            // older firmware takes for a goatee, and who to look like.
             ("beat", 2..) => {
                 self.beat = (now + number(p[0], 5000).unwrap_or(0), number(p[1], 5000).unwrap_or(0));
-                self.dress = Dress::from_name(p[3]);
+                self.dress = Crowd::from_names(p[3]);
             }
             ("companion", 5..) => {
                 let Some(scene) = Scene::from_name(p[0]) else { return };
@@ -143,9 +143,8 @@ impl Companion {
 
     /// The picture for this moment. `random` picks the next splash text.
     pub fn show(&mut self, now: i64, random: u32) -> Frame {
-        if self.silent(now) > CALM {
-            let scene = if self.silent(now) > SLEEP { Scene::Asleep } else { Scene::Calm };
-            if self.now.scene != scene { self.follow(scene, None, false, None, Text::EMPTY, now) }
+        if self.silent(now) > SLEEP && self.now.scene != Scene::Alone {
+            self.follow(Scene::Alone, None, false, None, Text::EMPTY, now);
         }
         if self.scene != self.now.scene && now - self.changed >= if self.scene == Scene::Boot { WAKE_UP } else { HOLD } {
             self.from = Some(self.scene).filter(|&s| s != Scene::Boot);
@@ -178,8 +177,8 @@ impl Companion {
         self.heard.is_some_and(|heard| now - heard < 3000)
     }
 
-    /// Never counts on its own: with no PC at all it just stays awake.
+    /// Since the start when there never was a PC.
     fn silent(&self, now: i64) -> i64 {
-        self.heard.map_or(0, |heard| now - heard)
+        now - self.heard.unwrap_or(self.began)
     }
 }

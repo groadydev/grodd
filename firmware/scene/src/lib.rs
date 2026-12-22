@@ -23,7 +23,7 @@ use words::{mission_lines, wrap};
 pub const LONG_AGO: i64 = 1 << 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Music, Controller, Keyboard, Clock, Weather, Focus, Message }
+pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Music, Controller, Keyboard, Clock, Weather, Focus, Message, Alone }
 
 impl Scene {
     pub fn from_name(name: &str) -> Option<Scene> {
@@ -33,7 +33,7 @@ impl Scene {
             "love" => Love, "sad" => Sad, "focused" => Focused, "asleep" => Asleep,
             "minecraft" => Minecraft, "cyberpunk" => Cyberpunk, "gta" => Gta,
             "music" => Music, "controller" => Controller, "keyboard" => Keyboard,
-            "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message,
+            "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message, "alone" => Alone,
             _ => return None,
         })
     }
@@ -52,7 +52,7 @@ pub struct Data<'a> {
     /// The music: milliseconds since a beat, and between beats. 0 means unknown.
     pub beat: i64,
     pub period: i64,
-    pub dress: Option<&'static Dress>,
+    pub dress: Crowd,
     /// Milliseconds between spoken lines, 0 for never.
     pub every: i64,
     /// Who speaks and what, instead of the built-in lines.
@@ -79,7 +79,7 @@ impl Default for Data<'_> {
     fn default() -> Self {
         Data {
             wanted: None, mission: b"", mission_age: LONG_AGO, dead: false, dead_age: LONG_AGO, profile: None,
-            profile_age: LONG_AGO, beat: 0, period: 0, dress: None, every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
+            profile_age: LONG_AGO, beat: 0, period: 0, dress: Crowd::NOBODY, every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
         }
     }
 }
@@ -376,9 +376,29 @@ pub struct Dress {
     /// Its own eyes show, there is no sprout or headband, it wears a cap, it nods less,
     /// and its eyelids hang a little.
     eyes: bool, bare: bool, cap: bool, calm: bool, lids: bool,
+    /// A portrait: narrower, and perhaps with eyes to shut.
+    human: bool, blink: bool,
+    /// Where its head begins, for a small sprout.
+    top: i32,
     lit: &'static [u128], glass: &'static [u128], still: &'static [u128],
     /// The same for the small face, which does not nod.
     mini: &'static [u128], mini_glass: &'static [u128],
+}
+
+/// Everyone on a song, in order.
+#[derive(Clone, Copy)]
+pub struct Crowd([Option<&'static Dress>; 12]);
+
+impl Crowd {
+    pub const NOBODY: Crowd = Crowd([None; 12]);
+    /// From names like "kanye+jay".
+    pub fn from_names(names: &str) -> Crowd {
+        let mut all = Crowd::NOBODY;
+        let known = names.split('+').take(12).filter_map(|name| DRESSES.iter().find(|d| d.name == name));
+        for (to, dress) in all.0.iter_mut().zip(known) { *to = Some(dress) }
+        all
+    }
+    fn len(&self) -> usize { self.0.iter().flatten().count() }
 }
 
 fn shine(f: &mut Frame, glass: &[u128], n: i32, t: i64) {
@@ -386,9 +406,10 @@ fn shine(f: &mut Frame, glass: &[u128], n: i32, t: i64) {
 }
 
 /// The small face, in the look that goes with the music.
-fn small_face(f: &mut Frame, name: Scene, t: i64, look: Option<(i32, i32)>, dress: Option<&Dress>) {
+fn small_face(f: &mut Frame, name: Scene, t: i64, look: Option<(i32, i32)>, dress: Crowd) {
     let pose = Pose { look, ..MINI };
-    let Some(l) = dress else { return face(f, name, t, mood(name), pose) };
+    // They take turns.
+    let Some(l) = dress.0[(t / 8000) as usize % dress.len().max(1)] else { return face(f, name, t, mood(name), pose) };
     if l.eyes {
         face(f, name, t, mood(name), Pose { mouth: false, outfit: l.bare, ..pose });
     } else if !l.bare {
@@ -396,11 +417,24 @@ fn small_face(f: &mut Frame, name: Scene, t: i64, look: Option<(i32, i32)>, dres
     }
     f.picture(l.mini, 0);
     shine(f, l.mini_glass, 0, t);
+    l.shut(f, 21, 0, blink(t));
+    l.twig(f, 21, 0, false);
+    if l.cap { f.rect(0, 15, 42, 1, false) }
 }
 
 impl Dress {
-    pub fn from_name(name: &str) -> Option<&'static Dress> {
-        DRESSES.iter().find(|d| d.name == name)
+    /// Shuts the eyes of a portrait.
+    fn shut(&self, f: &mut Frame, at: i32, n: i32, open: f64) {
+        for x in [at - 12, at + 2] {
+            if !self.blink || open >= 0.5 { return }
+            f.rect(x, 32 + n, 10, 5, true);
+            f.rect(x + 1, 34 + n, 8, 1, false);
+        }
+    }
+
+    /// What is left of Grodd on a portrait: a small sprout.
+    fn twig(&self, f: &mut Frame, at: i32, n: i32, perky: bool) {
+        if self.human { f.art(if perky { TWIG_PERKY } else { TWIG_CALM }, at - 4, self.top - 5 + n) }
     }
 
     fn draw(&self, f: &mut Frame, n: i32, t: i64) {
@@ -502,9 +536,51 @@ fn paw(f: &mut Frame, x: i32, y: i32, w: i32, h: i32) {
     f.round(x, y, w, h, 4, true);
 }
 
+/// Small faces next to each other: two or three with headphones, or four that just
+/// fit. When there are more, they take turns.
+fn group(f: &mut Frame, t: i64, open: f64, all: &[Option<&'static Dress>], n: i32) {
+    let pages = all.len().div_ceil(4);
+    let page = (t / 5000) as usize % pages;
+    let now = &all[page * all.len() / pages..(page + 1) * all.len() / pages];
+    let places: &[i32] = match now.len() { 2 => &[36, 92], 3 => &[21, 64, 107], _ => &[16, 48, 80, 112] };
+    let (half, band) = (if now.len() > 3 { 15 } else { 21 }, if now.len() == 2 { 23 } else { 18 });
+    let down = n > 1;
+    for (look, &at) in now.iter().flatten().zip(places) {
+        if !look.bare { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, at, 0, down as i32) }
+        if look.eyes {
+            let wear = Mood { cheek: 0.55, ..mood(Scene::Calm) };
+            face(f, Scene::Calm, t, wear, Pose { open, at, outfit: true, dy: n, mouth: false, look: Some((0, 0)), ..MINI });
+        }
+        for x in at - band..if look.cap || now.len() > 3 { 0 } else { at + band } {
+            let u = (x as f64 + 0.5 - at as f64) / (band as f64 + 0.5);
+            f.rect(x, round((32 + n) as f64 - 15.0 * libm::sqrt(1.0 - u * u)), 1, 2, true);
+        }
+        let place = |row: u128| (row >> (21 - half) & ((1 << (2 * half)) - 1)) << (at - half);
+        for (row, j) in look.mini.iter().zip(0..H - n) { f.rows[(j + n) as usize] |= place(*row) }
+        for (glass, j) in look.mini_glass.iter().zip(0..H - n) { f.rows[(j + n) as usize] |= place(glass & glint(t, -3.0, j)) }
+        look.shut(f, at, n, open);
+        look.twig(f, at, n, n > 1);
+        if look.cap { f.rect(at - half, 15, half * 2, 1, false) }
+        if now.len() == 2 {
+            for x in [at - 26, at + 19] {
+                f.round(x - 1, 28 + n, 9, 17, 3, false);
+                f.round(x, 29 + n, 7, 15, 3, true);
+            }
+        } else if now.len() == 3 {
+            for (x, gap) in [(at - 21, 0), (at + 17, 1)] {
+                f.rect(x - gap, 29 + n, 5, 14, false);
+                f.round(x, 29 + n, 4, 14, 1, true);
+                f.rect(x + 1, 30 + n, 2, 12, false);
+            }
+        }
+    }
+}
+
 fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
-    let is = |what: fn(&Dress) -> bool| d.dress.is_some_and(what);
-    let n = nod(t, d) >> is(|l| l.calm) as i32;
+    let (dress, many) = (d.dress.0[0], d.dress.len());
+    let is = |what: fn(&Dress) -> bool| dress.is_some_and(what);
+    let n = nod(t, d) >> (many > 1 || is(|l| l.calm)) as i32;
+    if many > 1 { return group(f, t, open, &d.dress.0[..many], n) }
     for x in 30..if is(|l| l.cap) { 0 } else { 98 } { // the headband
         let from_middle = x as f64 + 0.5 - 64.0;
         let u = from_middle / 34.0;
@@ -513,15 +589,26 @@ fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
     }
     let down = n > 2;
     if !is(|l| l.bare) { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, 64, 0, 1 + down as i32) }
-    if d.dress.is_none_or(|l| l.eyes) {
-        let lids = d.dress.is_some_and(|l| l.lids);
+    if dress.is_none_or(|l| l.eyes) {
+        let lids = is(|l| l.lids);
         let wear = Mood { w: 20, h: 22, cheek: if lids { 0.0 } else { 0.55 }, top: if lids { 0.3 } else { 0.0 }, blush: false, ..BASE };
-        face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 14, look: Some((0, 0)), mouth: d.dress.is_none(), ..FULL });
+        face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 14, look: Some((0, 0)), mouth: dress.is_none(), ..FULL });
     }
-    if let Some(dress) = d.dress { dress.draw(f, n, t) }
-    for (x, seam) in [(25, 33), (92, 94)] {
-        f.round(x, 27 + n, 11, 23, 4, true);
-        f.rect(seam, 30 + n, 1, 17, false);
+    if let Some(dress) = dress { dress.draw(f, n, t) }
+    if let Some(look) = dress.filter(|l| l.human) {
+        look.shut(f, 64, n, open);
+        look.twig(f, 64, n, n > 2);
+        f.rows[15] = 0;
+        for (x, seam) in [(37, 43), (82, 84)] {
+            f.round(x - 1, 27 + n, 11, 20, 4, false);
+            f.round(x, 28 + n, 9, 18, 3, true);
+            f.rect(seam, 31 + n, 1, 12, false);
+        }
+    } else {
+        for (x, seam) in [(25, 33), (92, 94)] {
+            f.round(x, 27 + n, 11, 23, 4, true);
+            f.rect(seam, 30 + n, 1, 17, false);
+        }
     }
     for (art, x, offset) in [(NOTES_0, 8, 0.0), (NOTES_1, 112, 0.5)] { // notes drift up in the corners
         let p = (t as f64 / 2600.0 + offset) % 1.0;
@@ -801,7 +888,7 @@ fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
         Scene::Music => music(f, t, lids(open, t), d),
         Scene::Controller => controller(f, t, lids(open, t)),
         Scene::Keyboard => keyboard(f, t, lids(open, t)),
-        Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message => screens::screen(f, scene, t, &d.info, d.dress),
+        Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message | Scene::Alone => screens::screen(f, scene, t, &d.info, d.dress),
         _ => face(f, scene, t, mood(scene), Pose { open, no_blink: open < 1.0, ..FULL }),
     }
 }
