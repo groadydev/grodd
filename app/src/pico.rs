@@ -9,7 +9,7 @@ use windows_sys::Win32::Devices::Communication::{PurgeComm, SetCommTimeouts, COM
 // The IDs, serial number and version set in firmware/pico/src/main.rs.
 const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD";
 const SERIALS: [&str; 2] = ["GRODD", "DESKTOPCOMPANION"]; // the second one up to firmware 2.20
-const FIRMWARE: u16 = 0x0226;
+const FIRMWARE: u16 = 0x0228;
 const IMAGE: &[u8] = include_bytes!("../../firmware/grodd.uf2");
 
 /// What to send. firmware/scene/src/companion.rs reads it.

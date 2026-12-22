@@ -165,9 +165,10 @@ fn dress(artist: &str, title: &str, album: &str) -> &'static str {
     let ye = names(&artist).iter().any(|n| n == "ye");
     let his = ye || ["kanye", "¥$", "kids see ghosts", "the throne"].iter().any(|n| artist.contains(n));
     if !his {
-        // On a song together, Kanye always comes first.
-        let drake = names(&artist).iter().any(|n| n == "drake") || names(&title).iter().skip(1).any(|n| n == "drake");
-        return if title.contains("kanye west") { "kanye" } else if drake { "drake" } else { "" };
+        // On a song together, Kanye always comes first, and then whoever is named first.
+        const OTHERS: [(&str, &str); 5] = [("drake", "drake"), ("kid cudi", "cudi"), ("childish gambino", "gambino"), ("donald glover", "gambino"), ("frank ocean", "ocean")];
+        let other = names(&artist).iter().chain(names(&title).iter().skip(1)).find_map(|n| OTHERS.iter().find(|o| o.0 == n));
+        return if title.contains("kanye west") { "kanye" } else { other.map_or("", |o| o.1) };
     }
     const ALBUMS: [(&str, &str); 12] = [
         ("college dropout", "dropout"), ("late registration", "late"), ("graduation", "graduation"), ("808s", "heartbreak"),
@@ -294,7 +295,9 @@ fn what_to_wear() {
     }
     for (artist, title, look) in [("Drake", "x", "drake"), ("Drake & 21 Savage", "x", "drake"), ("PARTYNEXTDOOR, Drake", "x", "drake"), ("Future feat. Drake", "x", "drake"),
         ("Drake, Kanye West, Lil Wayne, Eminem", "x", "kanye"), ("Drake", "Song (feat. Kanye West)", "kanye"), ("Drake & Ye", "x", "ye"), ("Kanye West, Drake", "x", "kanye"), ("Someone", "Song (feat. Drake)", "drake"), ("Someone", "Song (with Drake & Another)", "drake"),
-        ("Nick Drake", "Pink Moon", ""), ("Drake Bell", "x", ""), ("Someone", "Drake", ""), ("Yeat, Drake", "x", "drake")] {
+        ("Kid Cudi", "x", "cudi"), ("Kid Cudi, MGMT & Ratatat", "x", "cudi"), ("KIDS SEE GHOSTS", "x", "kanye"), ("Kid Cudi & Kanye West", "x", "kanye"),
+        ("Childish Gambino", "x", "gambino"), ("Donald Glover", "x", "gambino"), ("Frank Ocean", "x", "ocean"), ("Someone", "Song (feat. Frank Ocean)", "ocean"), ("Billy Ocean", "x", ""),
+        ("Kid Cudi, Drake", "x", "cudi"), ("Drake", "Song (feat. Kid Cudi)", "drake"), ("Nick Drake", "Pink Moon", ""), ("Drake Bell", "x", ""), ("Someone", "Drake", ""), ("Yeat, Drake", "x", "drake")] {
         assert_eq!(dress(artist, title, ""), look, "{artist}: {title}");
     }
     assert_eq!((dress("Vitamin C", "Graduation", "Graduation"), dress("Kanye West", "x", "Jesus Is King")), ("", "kanye"));

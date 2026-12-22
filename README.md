@@ -5,8 +5,9 @@ or an Arduino Uno R3 or Nano.
 Grodd is Swedish for sprout, after the one on its head. You can give yours another name
 in the app.
 
-**Status:** the design, the firmware and the Windows app are written. The firmware
-passes its tests on a PC, but has not run on a real Pico W or Arduino yet.
+**Status:** the design, the firmware and the Windows app are written. Grodd
+runs on a real Arduino. The Pico firmware passes its tests on a PC, but has not run on
+a real Pico W yet.
 
 ![Waking up](images/wake-up.gif)
 

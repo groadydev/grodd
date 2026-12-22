@@ -467,20 +467,22 @@
   const rough = (x, y) => { const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return v - Math.floor(v); };
   const hair = rows => mirror(rows).map((r, y) => r.replace(/x/g, (_, x) => (x + y) % 2 ? '#' : '.'));
   // A moustache, hair down to the chin, and the smile between them.
-  const GOATEE = hair(['.........####.', '.....#########', '...###########', '..######......', '.xxx..........', '.xxx..........', '.xxx..##......',
-    '.xxx...##.....', '.xxx....######', '.xxxx.....####', '..xxxx........', '..xxxxxxxxxxxx', '...xxxxxxxxxxx', '....xxxxx#####', '......xx######', '........######']);
-  const THIN = hair(['.......#####..', '....########..', '..###.........', '..#...........', '..x...........', '..x...........', '..x...##......',
-    '..x....##.....', '..x.....######', '..x.......####', '..xx..........', '...xx.........', '....xx....xxxx', '.....xxxxx####', '.......xx#####']);
-  const SHORT = hair(['.......####.', '...#########', '..####......', '.xxx..##....', '.xxx...#####', '.xxx........', '..xxxx......', '..xxxxxxxxxx', '...xxxxx####', '.....x######', '.......#####']);
-  // Fills in every point where fn says so. u is how far it is from the middle.
-  const each = (f, y0, y1, fn, c = 1) => { for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) if (fn(Math.abs(x + 0.5 - 64), y, x)) f.set(x, y, c); };
+  const GOATEE = hair(['.......####.', '...########.', '..########..', '.xxx........', '.xxx........', '.xxx.##.....', '.xxx..######', '.xxxx...####', '..xxx.......',
+    '..xxxxxxxxxx', '...xxxxxxxxx', '....xxxx####', '.....xxx####', '.......#####']);
+  const THIN = hair(['......###...', '...#####....', '..##........', '..x.........', '..x.........', '..x..##.....', '..x...######', '..x.....####', '..xx........',
+    '...xx.......', '....xx...xxx', '.....xxx####', '.......x####']);
+  const SHORT = hair(['.......####.', '...########.', '..###.......', '.xxx..##....', '.xxx...#####', '.xxx........', '..xxxx......', '..xxxxxxxxxx', '...xxxxx####', '.....x######', '.......#####']);
+  // Fills in every point where fn says so. u is how far it is from the middle, on a
+  // head that is 37 wide on either side. SLIM makes that 26 on the display.
+  const SLIM = 37 / 26;
+  const each = (f, y0, y1, fn, c = 1) => { for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) if (fn(Math.abs(x + 0.5 - 64) * SLIM, y, x)) f.set(x, y, c); };
   const arch = (d, r, p) => Math.max(0, 1 - Math.abs(d / r) ** p) ** (1 / p);
   // Glasses: a frame, and lenses cut out of it. `inside` says what shows in a lens.
   function glasses(f, g, y0, frame, lens, inside) {
     each(f, y0, y0 + 18, (u, y, x) => frame(u, y - y0) && (!lens(u, y - y0) || inside(x, y - y0)));
     each(g, y0, y0 + 18, (u, y) => frame(u, y - y0) && lens(u, y - y0));
   }
-  const streaks = (x, j) => { const v = x - (x < 64 ? 38 : 73) + j; return (v > 13 && v < 16) || (v > 17 && v < 19); };
+  const streaks = (x, j) => { const v = x - (x < 64 ? 46 : 70) + j; return (v > 8 && v < 11) || v === 13; };
   const wraparound = (f, g) => glasses(f, g, 27,
     (u, j) => j >= 2.5 * (u / 40) ** 2 && u < 40 && j < Math.max(6, 13 * arch(u - 17, u < 17 ? 17 : 27, 2)),
     (u, j) => u > 5 && u < 31 && j >= 2.5 * (u / 40) ** 2 + 2 && j < 11 * arch(u - 17, u < 17 ? 12.5 : 15, 2), streaks);
@@ -499,24 +501,25 @@
       const low = 36 + 23 * arch(u, 37, 2.2) - (ragged ? 3 * rough(x >> 1, 7) : 0), high = u < 15 ? 43 + (u / 15) ** 2 * 2 : 45 - (u - 15) * 0.35;
       return y < low && y >= high && tone(x, y, dense(u, y, x));
     });
-    each(f, 47, 54, (u, y) => (u / 11) ** 2 + ((y - 50) / 3.6) ** 2 < 1, 0);
+    each(f, 47, 54, (u, y) => (u / 15) ** 2 + ((y - 50) / 3.6) ** 2 < 1, 0);
     f.art(MOUTH.smile.slice(1), 58, 48);
   }
   // The shape of a head that fits between the headphones.
   const head = (u, y, wide = 37) => y >= 21 && y < 59 && u < (y < 38 ? wide * arch(38 - y, 18, 2.3) : wide * (0.2 + 0.8 * arch(y - 38, 21.8, 2)));
+  const MOON = ['....###...', '..###.....', '.###......', '####......', '####......', '####......', '#####....#', '.########.', '..######..', '....##....'];
   const LOOK = {
-    kanye:  { eyes: 1, draw: f => f.art(GOATEE, 50, 43) },
-    ye:     { draw: (f, g) => { wraparound(f, g); f.art(GOATEE, 50, 43); } },
-    dropout:{ eyes: 1, draw: f => f.art(THIN, 50, 43) },
-    late:   { draw: (f, g) => { shield(f, g); f.art(THIN, 50, 44); } },
-    graduation: { draw: (f, g) => { shutters(f, g); f.art(GOATEE, 50, 43); } },
+    kanye:  { eyes: 1, draw: f => f.art(GOATEE, 52, 44) },
+    ye:     { draw: (f, g) => { wraparound(f, g); f.art(GOATEE, 52, 44); } },
+    dropout:{ eyes: 1, draw: f => f.art(THIN, 52, 45) },
+    late:   { draw: (f, g) => { shield(f, g); f.art(THIN, 52, 45); } },
+    graduation: { draw: (f, g) => { shutters(f, g); f.art(GOATEE, 52, 44); } },
     heartbreak: { draw: (f, g) => { jaw(f, u => 1.15 - u / 34); square(f, g); } },
     fantasy: { calm: 1, draw(f, g, s) {
       square(f, g); f.art(SHORT, 52, 43);
       const top = u => 53 + Math.max(0, u - 15) ** 1.25 * 0.075, lapel = (u, y) => u - 15 + (y - 55) * 0.9;
       each(s, 50, 64, (u, y, x) => u > 14 && u < 62 && y >= top(u) && (y < top(u) + 1.5 || tone(x, y, 0.2) || Math.abs(lapel(u, y) - 9) < 0.8));
       each(s, 56, 64, (u, y) => u < 15 - (y - 56) * 0.9 && !(u < (y < 59 ? 3.5 - (y - 56) * 0.6 : 2 + (y - 59) * 0.5)) && Math.abs(u - 6 - (y - 56) * 0.2) > 0.6);
-      s.art(['#...#', '##.##', '#####'], 92, 60);
+      s.art(['#.#', '###'], 86, 61);
     } },
     yeezus: { bare: 1, draw(f, g) {
       each(f, 21, 59, (u, y, x) => {
@@ -546,15 +549,31 @@
       });
     } },
     vultures: { bare: 1, draw(f, g) {
-      const holes = [[4, 27, 1.3, 1.3], [12, 28, 1.3, 1.3], [12.5, 36, 7.5, 4.6], [2.5, 44.5, 1, 1.6], [4, 49, 1.2, 1.2], [4, 52.5, 1.2, 1.2], [4, 56, 1.2, 1.2], [10, 48, 1.2, 1.2], [10, 51.5, 1.2, 1.2], [10, 55, 1.2, 1.2], [19, 46, 1.2, 1.2]];
-      each(f, 21, 59, (u, y) => head(u, y, 27) && !holes.some(([a, b, rx, ry]) => ((u - a) / rx) ** 2 + ((y + 0.5 - b) / ry) ** 2 < 1));
-      each(f, 34, 38, u => u > 26 && u < 40);
-      for (const x of [49, 74]) f.rect(x, 34, 5, 4);
+      const holes = [[3.5, 27, 1.2, 1.2], [10, 28, 1.2, 1.2], [10.5, 36, 6.3, 4.6], [2.5, 44.5, 1, 1.6], [4, 49, 1.2, 1.2], [4, 52.5, 1.2, 1.2], [4, 56, 1.2, 1.2], [9, 48, 1.2, 1.2], [9, 51.5, 1.2, 1.2], [9, 55, 1.2, 1.2], [16.5, 46, 1.2, 1.2]];
+      each(f, 21, 59, (v, y) => { const u = v / SLIM; return head(u, y, 23) && !holes.some(([a, b, rx, ry]) => ((u - a) / rx) ** 2 + ((y + 0.5 - b) / ry) ** 2 < 1); });
+      each(f, 34, 38, v => v / SLIM > 22 && v / SLIM < 28);
+      for (const x of [51, 72]) f.rect(x, 34, 5, 4);
     } },
     drake:  { eyes: 1, lids: 1, calm: 1, draw(f, g, s) {
       jaw(f, (u, y, x) => (u < 30 ? 1.1 : 1.1 - (u - 30) / 9) - (rough(x, y) > 0.93 ? 0.6 : 0));
-      each(f, 23, 28, (u, y) => u > 8 && u < 29 && y >= 24.5 - (u - 8) * 0.06 + Math.max(0, u - 22) * 0.25 && y < 27.3 - (u - 8) * 0.06);
+      each(f, 23, 28, (u, y) => u > 6 && u < 34 && y >= 24.5 - (u - 6) * 0.05 + Math.max(0, u - 25) * 0.25 && y < 27.3 - (u - 6) * 0.05);
       each(s, 50, 64, (u, y) => u > 13 && u < 38 && Math.abs(y - 65.5 + (u / 38) ** 2 * 13) < 1.1 && Math.floor(u) % 3 > 0);
+    } },
+    cudi:   { draw(f, g, s) {
+      const ring = r => (u, j) => Math.hypot(u / SLIM - 12, j - 8.5) < r;
+      glasses(f, g, 25, (u, j) => ring(10.4)(u, j) || (j > 5 && j < 8 && (u < 4 || (u > 30 && u < 40))), ring(8.2), streaks);
+      f.art(GOATEE, 52, 44);
+      s.art(MOON, 110, 24); s.set(107, 21, 1); s.set(122, 40, 1);
+    } },
+    gambino:{ eyes: 1, bare: 1, cap: 1, draw(f) {
+      jaw(f, (u, y, x) => 1.15 - u / 60 - 0.5 * rough(x, y), true);
+      each(f, 1, 36, (v, y, x) => { const u = v / SLIM; return u < 34 * arch(30 - y, 29.5, 2.4) && (y < 21 - (u / 24) ** 4 * 3 || u > 25.5) && y < 26 && (rough(x >> 1, y >> 1) > 0.36 || u > 34 * arch(30 - y, 29.5, 2.4) - 1); });
+    } },
+    ocean:  { eyes: 1, bare: 1, cap: 1, lids: 1, draw(f) {
+      jaw(f, (u, y) => y < 47 && u < 14 ? 0.75 : 0.28);
+      const crown = (u, y) => u < 25 * arch(22 - y, 18, 2.6);
+      each(f, 4, 22, (v, y, x) => { const u = v / SLIM; return crown(u, y) && (y < 14 ? rough(x, y) > 0.12 : y === 16 || y === 21 || (y > 16 && (x + y) % 6 < 3)); });
+      each(f, 28, 30, v => v / SLIM > 4 && v / SLIM < 24);                       // eyelids
     } }
   };
   // The same looks for the small face next to the clock and the notes.
@@ -638,6 +657,22 @@
       eachMini(f, 17, 31, (u, y, x) => u < 18.5 * arch(31 - y, 14.5, 2.6) && (y < 23 || (u > 16 && tone(x, y, 1 - (y - 23) / 8))) && (y === 22 || tone(x, y, 0.8)));
       eachMini(f, 24, 27, (u, y) => u > 3 && u < 16 && y >= (u > 13 ? 25 : 24) && y < 26);
       eachMini(f, 50, 64, (u, y) => u > 6 && u < 20 && Math.abs(y - 65 + (u / 20) ** 2 * 11) < 0.9 && Math.floor(u) % 3 > 0);
+    },
+    cudi(f, g) {
+      const ring = r => (u, j) => Math.hypot(u - 9.5, j - 6) < r;
+      miniGlasses(f, g, (u, j) => ring(6.9)(u, j) || (j > 3 && j < 6 && (u < 3 || (u > 15 && u < 20))), ring(5.2), miniStreak);
+      MINI.kanye(f);
+      f.art(['..##', '.##.', '##..', '##..', '###.', '.###'], 36, 4);
+    },
+    gambino(f) {
+      miniJaw(f, (u, y, x) => 1.15 - u / 40 - 0.5 * rough(x, y), true);
+      eachMini(f, 3, 34, (u, y, x) => u < 20.5 * arch(34 - y, 31, 2.5) && u > 17.5 * arch(34 - y, 10, 3) && (rough(x, y >> 1) > 0.36 || u > 20.5 * arch(34 - y, 31, 2.5) - 1));
+      f.rect(0, 15, 42, 1, 0);
+    },
+    ocean(f) {
+      miniJaw(f, (u, y) => y < 45 && u < 8 ? 0.75 : 0.28);
+      eachMini(f, 7, 25, (u, y, x) => u < 18.5 * arch(25 - y, 18, 2.6) && (y < 17 ? rough(x, y) > 0.12 : y === 19 || y === 24 || (y > 19 && (x + y) % 6 < 3)));
+      f.rect(0, 15, 42, 1, 0);
     }
   };
   for (const k in LOOK) {
@@ -678,14 +713,14 @@
   const ACTS = {
     music(f, t, open, d) {
       const look = LOOK[d.look], n = nod(t, d) >> (look?.calm ? 1 : 0), y = 16 + n;
-      if (!look?.cap) for (let x = 18; x < 110; x++) {                      // the headband
-        const u = (x + 0.5 - 64) / 46, top = y + 24 - 24 * Math.sqrt(1 - u * u);
-        f.rect(x, Math.round(top), 1, Math.abs(x + 0.5 - 64) > 40 ? 5 : 3);
+      if (!look?.cap) for (let x = 30; x < 98; x++) {                       // the headband
+        const u = (x + 0.5 - 64) / 34, top = y + 24 - 24 * Math.sqrt(1 - u * u);
+        f.rect(x, Math.round(top), 1, Math.abs(x + 0.5 - 64) > 29 ? 5 : 3);
       }
       if (!look?.bare) sprout(f, n > 2 ? 'perky' : 'calm', 64, 0, n > 2 ? 2 : 1);
-      if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 20, look: { x: 0, y: 0 }, mouth: !look, wear: { w: 24, h: 22, cheek: look?.lids ? 0 : 0.55, top: look?.lids ? 0.3 : 0, blush: false, mouth: 'smile' } });
+      if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 14, look: { x: 0, y: 0 }, mouth: !look, wear: { w: 20, h: 22, cheek: look?.lids ? 0 : 0.55, top: look?.lids ? 0.3 : 0, blush: false, mouth: 'smile' } });
       if (look) dress(f, look, n, t);
-      for (const x of [13, 104]) { f.round(x, 27 + n, 11, 23, 4); f.rect(x === 13 ? 21 : 106, 30 + n, 1, 17, 0); }
+      for (const x of [25, 92]) { f.round(x, 27 + n, 11, 23, 4); f.rect(x === 25 ? 33 : 94, 30 + n, 1, 17, 0); }
       for (const [i, x, o] of [[0, 8, 0], [1, 112, 0.5]]) {  // notes drift up in the corners
         const p = (t / 2600 + o) % 1;
         if (p < 0.8) f.art(NOTES[i], x + Math.round(wave(t, 1300) * 1.5), Math.round(7 - p * 8));

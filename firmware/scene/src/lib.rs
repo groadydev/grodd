@@ -505,21 +505,21 @@ fn paw(f: &mut Frame, x: i32, y: i32, w: i32, h: i32) {
 fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
     let is = |what: fn(&Dress) -> bool| d.dress.is_some_and(what);
     let n = nod(t, d) >> is(|l| l.calm) as i32;
-    for x in 18..if is(|l| l.cap) { 0 } else { 110 } { // the headband
+    for x in 30..if is(|l| l.cap) { 0 } else { 98 } { // the headband
         let from_middle = x as f64 + 0.5 - 64.0;
-        let u = from_middle / 46.0;
+        let u = from_middle / 34.0;
         let top = (16 + n) as f64 + 24.0 - 24.0 * libm::sqrt(1.0 - u * u);
-        f.rect(x, round(top), 1, if libm::fabs(from_middle) > 40.0 { 5 } else { 3 }, true);
+        f.rect(x, round(top), 1, if libm::fabs(from_middle) > 29.0 { 5 } else { 3 }, true);
     }
     let down = n > 2;
     if !is(|l| l.bare) { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, 64, 0, 1 + down as i32) }
     if d.dress.is_none_or(|l| l.eyes) {
         let lids = d.dress.is_some_and(|l| l.lids);
-        let wear = Mood { h: 22, cheek: if lids { 0.0 } else { 0.55 }, top: if lids { 0.3 } else { 0.0 }, blush: false, ..BASE };
-        face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 20, look: Some((0, 0)), mouth: d.dress.is_none(), ..FULL });
+        let wear = Mood { w: 20, h: 22, cheek: if lids { 0.0 } else { 0.55 }, top: if lids { 0.3 } else { 0.0 }, blush: false, ..BASE };
+        face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 14, look: Some((0, 0)), mouth: d.dress.is_none(), ..FULL });
     }
     if let Some(dress) = d.dress { dress.draw(f, n, t) }
-    for (x, seam) in [(13, 21), (104, 106)] {
+    for (x, seam) in [(25, 33), (92, 94)] {
         f.round(x, 27 + n, 11, 23, 4, true);
         f.rect(seam, 30 + n, 1, 17, false);
     }
