@@ -379,6 +379,33 @@ mod tests {
                 assert!(same(&link, &f), "{scene} {i}");
             }
         }
+        for theme in scene::themes::Theme::names() {
+            for scene in ["calm", "music", "clock"] {
+                for i in 0..12 {
+                    now += 33;
+                    let f = picture(&if i == 0 { format!("theme\t{theme}\ncompanion\t{scene}\t-\t0\t-\t") } else { String::new() }, &mut c, now);
+                    let start = link.port.seconds();
+                    assert!(link.show(&f, LOOK).unwrap());
+                    slowest = slowest.max(link.port.seconds() - start);
+                    assert!(same(&link, &f), "{theme} {scene} {i}");
+                }
+            }
+        }
+        for air in scene::themes::Air::names() {
+            for scene in ["calm", "music", "clock"] {
+                for i in 0..12 {
+                    now += 330; // a while apart, for the lightning
+                    let f = picture(&if i == 0 { format!("theme\t\t{air}\ncompanion\t{scene}\t-\t0\t-\t") } else { String::new() }, &mut c, now);
+                    link.show(&f, LOOK).unwrap();
+                    now += 33;
+                    let f = picture("", &mut c, now);
+                    let start = link.port.seconds();
+                    assert!(link.show(&f, LOOK).unwrap());
+                    slowest = slowest.max(link.port.seconds() - start);
+                    assert!(same(&link, &f), "{air} {scene} {i}");
+                }
+            }
+        }
         assert_eq!(link.port.lost, 0, "no byte is missed");
         println!("slowest picture: {:.0} ms", slowest * 1000.0);
         assert!(slowest < 0.045, "{slowest}");

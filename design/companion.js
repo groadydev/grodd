@@ -12,7 +12,7 @@
 
   // ---------------------------------------------------------------- canvas
   class Frame {
-    constructor() { this.px = new Uint8Array(W * H); this.clipped = 0; }
+    constructor() { this.px = new Uint8Array(W * H); this.clipped = 0; this.theme = ''; }
     set(x, y, c = 1) {
       x = Math.round(x); y = Math.round(y);
       if (x >= 0 && x < W && y >= 0 && y < H) this.px[y * W + x] = c;
@@ -127,11 +127,233 @@
       '...........', '...........', '...........', '...........', '...........', '...........',
       '...........', '...........', '...........', '...........', '.........##', '......#####'])
   };
-  function sprout(f, name, cx, lean, y = 3) {
+  function sprout(f, name, cx, lean, y = 3, low = 15) {
+    if (f.bare) return;
+    if (f.theme) { hat(f, name, cx, low); return; }
     SPROUT[name].forEach((row, j) => {
       const s = j < 7 ? lean : 0;                          // leaves sway, roots stay put
       f.art([row], cx - 11 + s, y + j);
     });
+  }
+
+  // ---------------------------------------------------------------- themes
+  // A hat for everyone, something in the air, and two small things in the corners.
+  // In a hat, # is lit and o is dark, which also hides what is behind it. A twig of
+  // Grodd's sprout grows out of it at [x, y], counted from the hat's middle and top.
+  const PLUS = ['.#.', '###', '.#.'], DOT = ['#'];
+  // A quarter of a sun for the top right corner, with rays that turn a little.
+  const SUN = [0, 1].map(turn => Array.from({ length: 18 }, (_, y) => Array.from({ length: 18 }, (_, i) => {
+    const x = 17.5 - i, r = Math.hypot(x, y + 0.5), a = Math.atan2(y + 0.5, x) / Math.PI * 8 + turn, off = Math.abs(a - Math.round(a / 2) * 2) * r * Math.PI / 8;
+    return r < 9.2 || (r > 11.5 && r < 17 - turn && off < 0.95) ? '#' : '.';
+  }).join('')));
+  // What the weather can be. The first seven are the names that the real weather has.
+  const WEATHERS = { sun: 'Sunshine', moon: 'Clear night', cloud: 'Clouds', fog: 'Fog', rain: 'Rain', storm: 'Thunderstorm', snow: 'Snow', hail: 'Hail', dust: 'Wind', leaves: 'Falling leaves' };
+  const BOLT = ['.....###', '....###.', '...###..', '..###...', '.######.', '...###..', '..###...', '.###....', '#######.', '...###..', '..###...', '..##....', '.##.....', '.#......', '#.......'];
+  const AIR = {
+    sun:      { kind: 'twinkle', n: 4, art: [DOT, DOT, PLUS], corner: SUN },
+    moon:     { kind: 'twinkle', n: 15, art: [DOT, PLUS, ['..#..', '..#..', '##.##', '..#..', '..#..']], corner: [['....####.....', '..####.......', '.####........', '.###.........', '####.........', '####.........', '####.........', '#####.......#', '.#####.....##', '.###########.', '..#########..', '....#####....']] },
+    cloud:    { kind: 'across', n: 4, step: 110, tall: 40, art: [['..........#####...........', '........##.....##.........', '...####.........#..###....', '..#....#.........##...##..', '.#.......................#', '#........................#', '#........................#', '.#......................#.', '..######################..'], ['......####......', '....##....##....', '.###........###.', '#..............#', '#..............#', '.##############.']] },
+    fog:      { kind: 'across', n: 11, step: 130, tall: 62, art: [['##################..######'], ['######..############'], ['##########'], ['####..##################..####']] },
+    storm:    { kind: 'fall', n: 20, step: 15, bolt: 1, art: [['.#', '.#', '.#', '#.', '#.'], ['.#', '.#', '#.']] },
+    hail:     { kind: 'fall', n: 15, step: 22, art: [['##', '##'], ['.#.', '###', '.#.'], ['##', '##'], ['#']] },
+    snow:     { kind: 'fall', n: 38, step: 80, sway: 1, art: [DOT, PLUS, ['##', '##'], DOT, ['#.#', '.#.', '#.#'], ['##', '##']] },
+    rain:     { kind: 'fall', n: 16, step: 18, art: [['.#', '.#', '.#', '#.', '#.'], ['.#', '.#', '#.']] },
+    petals:   { kind: 'fall', n: 14, step: 95, sway: 1, art: [['.##', '###', '##.'], ['##.', '###', '.##'], ['##', '##']] },
+    leaves:   { kind: 'fall', n: 12, step: 85, sway: 1, art: [['..#..', '.###.', '#####', '.###.', '..#..'], ['...##', '.####', '.###.', '#....'], ['##...', '####.', '.###.', '....#']] },
+    confetti: { kind: 'fall', n: 22, step: 60, sway: 1, art: [['##', '##'], ['###'], ['#', '#', '#'], ['#.', '.#'], ['.#', '#.']] },
+    code:     { kind: 'fall', n: 12, step: 45, art: [['###', '#.#', '#.#', '#.#', '###'], ['.#.', '##.', '.#.', '.#.', '###']] },
+    paws:     { kind: 'fall', n: 7, step: 95, sway: 1, art: [['.#.#.', '#...#', '.###.', '.###.'], ['##', '##']] },
+    hearts:   { kind: 'fall', n: 13, step: 80, sway: 1, up: 1, art: [['.#.#.', '#####', '#####', '.###.', '..#..'], ['#.#', '###', '.#.'], ['.#.#.', '#.#.#', '#...#', '.#.#.', '..#..']] },
+    bubbles:  { kind: 'fall', n: 11, step: 70, sway: 1, up: 1, art: [['.##.', '#..#', '#..#', '.##.'], ['.#.', '#.#', '.#.'], ['..###..', '.#...#.', '#..##.#', '#...#.#', '#.....#', '.#...#.', '..###..'], ['##', '##']] },
+    steam:    { kind: 'fall', n: 7, step: 90, sway: 1, up: 1, art: [['.#', '#.', '#.', '.#', '.#', '#.'], ['#.', '.#', '.#', '#.']] },
+    dust:     { kind: 'across', n: 9, step: 28, tall: 60, art: [['#####'], ['##'], ['########'], ['#']] },
+    gulls:    { kind: 'across', n: 3, step: 60, tall: 26, flap: 1, art: [['.##...##.', '#..#.#..#', '....#....'], ['.........', '####.####', '....#....']] },
+    bats:     { kind: 'across', n: 4, step: 40, tall: 40, flap: 1, art: [['.#.......#.', '###.#.#.###', '###########', '.#..###..#.', '.....#.....'], ['....#.#....', '..#######..', '.#########.', '###.###.###', '#....#....#']] },
+    stars:    { kind: 'twinkle', n: 14, art: [DOT, PLUS, ['..#..', '..#..', '##.##', '..#..', '..#..']] },
+    glitter:  { kind: 'twinkle', n: 9, art: [DOT, PLUS, ['...#...', '...#...', '..###..', '#######', '..###..', '...#...', '...#...']] },
+    fireworks:{ kind: 'burst' }
+  };
+  const THEMES = {
+    winter: { label: 'Winter', air: 'snow', twig: [-11, 2], hat: [
+      '.............#######..........', '..........####ooooo###........', '........###oooooooooo##.......', '.......##ooooooooooooo##......', '......##ooooooooooooooo##.....', '.....##oooooooooooo##ooo##....', '....##ooooooooooooo###ooo#....', '....##oooooooooooooo##ooo##...', '...##ooooooooooooooo#.##oo#...', '...##oooooooooooooooo#.####...', '.######################.#####.', '######################.#######', '######################.#######', '######################.#######', '.####################...#####.'],
+      left: ['...####...', '..######..', '..#.##.#..', '..######..', '..##..##..', '...####...', '.########.', '####.#####', '##########', '####.#####', '##########', '.########.'],
+      right: ['.....#.....', '....###....', '.....#.....', '....###....', '...#####...', '..##.####..', '...#####...', '..####.##..', '.#########.', '..##.####..', '.######.##.', '###########', '....###....', '....###....'] },
+    newyear: { label: 'New Year', air: 'fireworks', twig: [-14, 5], hat: mirror([
+      '....###########', '...############', '...############', '...############', '...############', '...############', '....###########', '....###########',
+      '....ooooooooooo', '....ooooooooooo', '....###########', '###############', '.##############']),
+      left: ['#.......#', '#.......#', '#########', '#..#....#', '.#....##.', '..#...#..', '...###...', '....#....', '....#....', '....#....', '..#####..'],
+      right: ['...##...', '...##...', '..####..', '...##...', '...##...', '..####..', '.######.', '.######.', '.#....#.', '.#.##.#.', '.#....#.', '.######.', '.######.', '.######.'] },
+    birthday: { label: 'Birthday', air: 'confetti', twig: [-11, 7], hat: mirror([
+      '............##', '...........###', '............##', '.............#', '............##', '............##', '...........###', '...........###', '..........oooo', '..........####', '.........#####', '.........#####', '........oooooo', '........######', '.......#######']),
+      left: ['...#...#...', '...........', '...#...#...', '...#...#...', '..#######..', '..#.#.#.#..', '..#######..', '###########', '#.........#', '###########', '#.#.#.#.#.#', '###########'],
+      right: ['.##.....##.', '#..#...#..#', '.##.#.#.##.', '...##.##...', '###########', '####.#.####', '###########', '.###.#.###.', '.###.#.###.', '.###.#.###.', '.###.#.###.', '.#########.'] },
+    valentine: { label: 'Valentine', air: 'hearts', twig: [0, 7], hat: mirror([
+      '.##.##........', '#######.......', '#######.......', '#######.......', '.#####........', '..###.........', '...#..........', '....#.........',
+      '....#.........', '.....#........', '.....#........', '......#.......', '......########', '....##########', '...###oooooooo']),
+      left: ['..###..', '.#.#.#.', '#.#.#.#', '#.###.#', '.#...#.', '..###..', '...#...', '...#.##', '##.###.', '.####..', '...#...', '...#...', '...#...'],
+      right: ['###########', '##.......##', '#.#.....#.#', '#..##.##..#', '#.#######.#', '#..#####..#', '#...###...#', '#....#....#', '###########'] },
+    easter: { label: 'Easter', air: 'petals', twig: [0, 8], hat: mirror([
+      '.....####.....', '....#oooo#....', '....#o##o#....', '....#o##oo#...', '....#o##oo#...', '....#oo##o#...', '.....#o##o#...', '.....#o##o#...',
+      '.....#oo##o#..', '......#o##o#..', '......#o##o#..', '......#oooo#..', '......########', '....##########', '...###oooooooo']),
+      left: ['...####...', '..######..', '.########.', '.#.##.##.#', '#.#..#..#.', '##########', '##########', '#.##.##.##', '.##.##.##.', '.########.', '..######..', '...####...'],
+      right: ['...####....', '..######...', '..#.####...', '####.###...', '..######..#', '..#########', '.#######.##', '.######.##.', '.########..', '..######...', '...#..#....', '..##.##....'] },
+    midsummer: { label: 'Midsummer', air: 'petals', twig: [0, 0], hat: mirror([
+      '...............', '...............', '...............', '..........##...', '.........####..', '....##..##oo##.', '...####.##oo##.', '..##oo##.####.#', '..##oo##..##.##',
+      '.#.####.######o', '##..##.###oo##o', '####oo###o##o##', '.####..##oooo##', '..###...#......']),
+      left: ['....#....', '..#.#.#..', '...###...', '..#.#.#..', '....#....', '.#..#..#.', '#.#.#.#.#', '.#.###.#.', '#########', '#...#...#', '#...#...#', '....#....', '....#....', '....#....'],
+      right: ['...#.#...', '..#####..', '.##.#.##.', '####.####', '##.###.##', '####.####', '.##.#.##.', '.#######.', '..#####..', '...###...', '....#....'] },
+    summer: { label: 'Summer', air: 'gulls', twig: [0, 0], hat: mirror([
+      '...............', '...............', '...............', '...............', '.........######', '.......####.###', '......######.##', '......##.######', '.....#######.##', '.....###.######',
+      '.....oooooooooo', '.....oooooooooo', '..#############', '##############.', '.##.###.###.###']),
+      left: ['..##..##...', '.#..##..#..', '#..####..#.', '..##.#.##..', '.#...#...#.', '.....##....', '.....##....', '......##...', '......##...', '......##...', '......##...', '.#########.', '###########'],
+      right: ['...####...', '.##.##.##.', '#..#..#..#', '#..#..#..#', '##########', '#..#..#..#', '#..#..#..#', '.##.##.##.', '...####...'] },
+    autumn: { label: 'Autumn', air: 'leaves', twig: [-9, 1], hat: mirror([
+      '..........####', '.........#####', '.........#####', '..........####', '.......####ooo', '.....##o#ooo##', '....#oo#oooo#o', '...#oo#oooo#oo', '...#oo#oooo#oo',
+      '..#oo#ooooo#oo', '.#############', '.##.##.##.##.#', '.##.##.##.##.#', '.#############']),
+      left: ['...#####...', '..##.####..', '.####..###.', '.##.##.###.', '###########', '...#...#...', '...#...#...', '...#...#...', '...#####...'],
+      right: ['.....#...', '....#....', '..#####..', '.#######.', '#########', '.#.....#.', '.#.....#.', '.#.....#.', '..#...#..', '...###...', '....#....'] },
+    rain: { label: 'Rainy day', air: 'rain', twig: [0, 9], hat: mirror([
+      '..............#', '..............#', '..........#####', '.......########', '.....##########', '...############', '..#####.#######', '.#####.########', '.#####.########',
+      '#######.#######', '##..####..###..', '#....##....#..#', '..............#', '..............#', '..............#']),
+      left: ['...###.....', '..#####....', '..##.##....', '####.##....', '..#####....', '...###....#', '..########.', '.####...##.', '.#####.###.', '.#########.', '..#######..'],
+      right: ['..######...', '..#....#...', '..######...', '..#....#...', '..#....#...', '..#....#...', '..#....###.', '..#.......#', '..#.......#', '..#########', '..#########'] },
+    halloween: { label: 'Halloween', air: 'bats', twig: [-11, 5], hat: [
+      '.................#####........', '...............########.......', '..............######.###......', '.............#######..##......', '............########..........', '...........##########.........', '..........###########.........', '..........############........', '.........#############........', '.........ooooo###ooooo........', '........oooooo#o#oooooo.......', '........oooooo###oooooo.......', '...########################...', '##############################', '..##########################..'],
+      left: ['.....##....', '.....#.....', '..#######..', '.#########.', '##..###..##', '#...###...#', '#####.#####', '###########', '##.#.#.#.##', '.##.....##.', '..#######..'],
+      right: ['..#####..', '.#######.', '.#..#..#.', '##..#..##', '#########', '####.####', '###...###', '####.####', '#########', '#########', '#########', '##.###.##', '#...#...#'] },
+    space: { label: 'Space', air: 'stars', twig: [0, 7], hat: mirror([
+      '..###.........', '.#####........', '.#####........', '.#####........', '..###.........', '...##.........', '....#.........', '....##........', '.....#........',
+      '.....##.......', '......#.......', '......##......', '.....#########', '...###########', '...###oooooooo']),
+      left: ['....#....', '...###...', '..#####..', '..##.##..', '..#...#..', '..##.##..', '..#####..', '..#####..', '.#######.', '##.###.##', '#..###..#', '....#....', '...#.#...', '....#....'],
+      right: ['....####....', '...######...', '..########.#', '..#######.#.', '..######.##.', '..####..##..', '.#....####..', '#.#######...', '...#####....'] },
+    pirate: { label: 'Pirate', air: 'gulls', twig: [-11, 0], hat: mirror([
+      '..........#####', '........#######', '......#######oo', '.....#######ooo', '#...########ooo', '##.#########o##', '############ooo', '#######oo####oo', '########oo###o#', '###########oooo', '#########oo##oo', '.#####oo##oo###', '.##############', '..####.........']),
+      left: ['...###...', '...#.#...', '...###...', '....#....', '..#####..', '....#....', '....#....', '#...#...#', '##..#..##', '#...#...#', '.##.#.##.', '...###...'],
+      right: ['..#######..', '.#..#.#..#.', '#...#.#...#', '#...#.#...#', '###########', '#...###...#', '#...#.#...#', '#...###...#', '#.........#', '###########'] },
+    wizard: { label: 'Wizard', air: 'glitter', twig: [-10, 4], hat: [
+      '.................#####........', '...............###oo##........', '..............#oooo##.........', '.............#ooooo#..........', '............#ooo#oo#..........', '...........#ooo###oo#.........',
+      '...........#oooo#ooo#.........', '..........#ooooooooo#.........', '.........#oo#ooooo#oo#........', '.........#o###ooo###o#........', '........#ooo#ooooo#ooo#.......', '........#oooooooooooooo#......',
+      '....#######################...', '.############################.', '....#######################...'],
+      left: ['...####...', '....##....', '....##....', '....##....', '...#..#...', '..#....#..', '.#......#.', '#.##.##.##', '##########', '####.#####', '.########.', '..######..'],
+      right: ['...#####...', '..#.....#..', '.#.##....#.', '#.##......#', '#.#....#..#', '#.....###.#', '#......#..#', '.#.......#.', '..#.....#..', '...#####...', '..#######..', '.#########.'] },
+    royal: { label: 'Royal', air: 'glitter', twig: [0, 0], hat: mirror([
+      '..............', '..............', '..............', '...##.........', '...##.......##', '............##', '...#........##', '...##......###', '...###....####', '...####..#####',
+      '...###########', '...##o####o###', '...#ooo##ooo##', '...##o####o###', '...###########']),
+      left: ['#.#.#.#.#', '#########', '.#######.', '.#######.', '.###.###.', '.##...##.', '.##...##.', '.#######.', '.#######.', '.###.###.', '.##...##.', '.##...##.', '.##...##.'],
+      right: ['..#######..', '.#.#...#.#.', '#..#...#..#', '###########', '#..#...#..#', '.#..#.#..#.', '..#.#.#.#..', '...#.#.#...', '....###....', '.....#.....'] },
+    western: { label: 'Wild West', air: 'dust', twig: [-9, 0], hat: mirror([
+      '...............', '.........###...', '........######.', '.......########', '.......########', '......#########', '......#########', '......#########', '......ooooooooo',
+      '......ooooooooo', '##....#########', '####.##########', '.##############', '...############', '......#########']),
+      left: ['....##....', '...####...', '...####...', '...####..#', '#..####.##', '##.####.##', '##.#######', '##.######.', '#######...', '.######...', '...####...', '...####...', '...####...'],
+      right: ['.###...###.', '.#.#...#.#.', '.###...###.', '##.#...#.##', '####...####', '#.##...##.#', '####...####', '##.##.##.##', '.#########.', '..##.#.##..', '....###....'] },
+    chef: { label: 'Chef', air: 'steam', twig: [0, 0], hat: mirror([
+      '..............', '..............', '..............', '.....###...###', '...######.####', '..############', '..############', '..############', '...###.####.##', '....##.####.##',
+      '.....#.####.##', '.....#########', '.....ooooooooo', '.....#########', '.....#########']),
+      left: ['...###...', '...###...', '#########', '.........', '#########', '#########', '###...###', '#########', '#########', '.#######.'],
+      right: ['###########', '###########', '.#.......#.', '.#.##....#.', '..###..#.#.', '..#...##...', '...#...#...', '...#.#.....', '....##.....', '.....#.....'] },
+    cat: { label: 'Cat', air: 'paws', twig: [0, 5], hat: mirror([
+      '...............', '...##..........', '...###.........', '..##o##........', '..##oo##.......', '..##ooo##......', '.##oooo###.....', '.##ooooo###....', '.##oo#oo####...', '.##o###o#####..', '##oo####o#####.', '##o#####o######', '###############', '.##############']),
+      left: ['...####...', '.##..#.##.', '.#..#..##.', '#.##.##..#', '#..##..#.#', '#.#..##..#', '.##.#..##.', '.##..##.#.', '...####...', '........##'],
+      right: ['...####...#', '.########.#', '##.########', '###########', '.########.#', '...####...#'] },
+    ocean: { label: 'Under water', air: 'bubbles', twig: [0, 0], hat: mirror([
+      '...............', '.##.#..........', '###.##.........', '######.......##', '.####........##', '..##.........#.', '..##.....######', '...##..########', '....###########', '..#############',
+      '.#..##########o', '...############', '..#..##########', '.....#..#######', '....#...#......']),
+      left: ['..##.......', '...##...#..', '..##...##..', '.##...##...', '.##...##...', '..##...##..', '...##...##.', '..##...##..', '.##...##...', '.##..##....', '..##..##...', '...##..##..', '..##..##...'],
+      right: ['.....#.....', '....###....', '....###....', '...##.##...', '###########', '.####.####.', '..##.#.##..', '..#######..', '..###.###..', '.###...###.', '.#.......#.'] },
+    robot: { label: 'Robot', air: 'code', twig: [-9, 2], hat: mirror([
+      '............###', '...........####', '...........###o', '...........####', '............###', '..............#', '..............#', '....###########', '...#ooooooooooo', '...#oo###oooooo', '.###oo###oo#o#o', '.###oooooooo#o#', '...#ooooooooooo', '...############']),
+      left: ['....##....', '.#.####.#.', '.########.', '..##..##..', '###....###', '###....###', '..##..##..', '.########.', '.#.####.#.', '....##....'],
+      right: ['###########', '#.........#', '#.#.......#', '#..#......#', '#.#..###..#', '#.........#', '###########', '....###....', '..#######..'] },
+    viking: { label: 'Viking', air: 'snow', twig: [0, 0], hat: mirror([
+      '##.............', '##.............', '###............', '###............', '####......####o', '.####..######oo', '.#############o', '..###########oo', '....#########oo', '.....########oo', '.....ooooooooo#', '....#########o#', '....##o###o###o', '....###########']),
+      left: ['...#####...', '.##.###.##.', '.#..###..#.', '#...###...#', '####...####', '####.#.####', '####...####', '#...###...#', '.#..###..#.', '.##.###.##.', '...#####...'],
+      right: ['......#.....', '..#########.', '..#.##.##.#.', '..#.##.##.#.', '..#.##.##.#.', '..#########.', '......#.....', '##....#...##', '.##########.', '.##########.', '..########..'] },
+    student: { label: 'Graduation', air: 'confetti', twig: [0, 0], hat: [
+      '..............................', '..............................', '..............................', '..............##..............', '..........##########..........', '......##################......', '..##########################..', '.############################.',
+      '..##########################..', '......##################..#...', '.....oo..############..oo.#...', '.....oooooooo####oooooooo.#...', '......################....#...', '......################...###..', '......################...###..'],
+      left: ['.#########.', '#..#......#', '#.##......#', '#..#.####.#', '.#########.', '....#.#....', '...##.##...', '...#...#...'],
+      right: ['###########', '#...###...#', '#...###...#', '###########', '.#########.', '.#.......#.', '.#########.', '###########', '##.......##', '###########'] }
+  };
+  // The hat and what it covers, one number per row. Bit x is column x of a 32 wide box.
+  const shape = (rows, w = 32) => {
+    const at = (x, y) => (rows[y] || '')[x - Math.floor((w - rows[0].length) / 2)] || '.', lit = [], hide = [];
+    for (let y = -1; y <= rows.length; y++) {
+      let a = 0, b = 0;
+      for (let x = 0; x < w; x++) {
+        if (at(x, y) === '#') a += 2 ** x;
+        if (at(x, y) === 'o' || [-1, 0, 1].some(j => [-1, 0, 1].some(i => at(x + i, y + j) === '#'))) b += 2 ** x;
+      }
+      lit.push(a); hide.push(b);
+    }
+    return { lit, hide };
+  };
+  const HATS = Object.fromEntries(Object.entries(THEMES).map(([k, v]) => [k, shape(v.hat)]));
+  const stamp = (f, s, x, y) => s.lit.forEach((row, j) => {
+    for (let i = 0; i < 32; i++) if (Math.floor(s.hide[j] / 2 ** i) % 2) { const X = x + i, Y = y + j; if (X >= 0 && X < W && Y >= 0 && Y < H) f.px[Y * W + X] = Math.floor(row / 2 ** i) % 2; }
+  });
+  // Grodd's sprout, for on a hat. It still shows the mood.
+  const SPRIG = { calm: ['.##...##.', '####.####', '.###.###.', '...###...', '....#....', '....#....'], perky: ['##.....##', '###...###', '.###.###.', '..##.##..', '....#....', '....#....'],
+    droop: ['.........', '...#.#...', '.###.###.', '##..#..##', '#...#...#', '....#....'], bud: ['.........', '....#....', '...###...', '...###...', '....#....', '....#....'], heart: ['.##...##.', '####.####', '#########', '.#######.', '...###...', '....#....'] };
+  const SPRIGS = Object.fromEntries(Object.entries(SPRIG).map(([k, v]) => [k, shape(v)]));
+  // low is the row the hat ends on. Higher up than its own height there is no room.
+  function hat(f, name, cx, low = 15) {
+    const { hat: rows, twig: [x, y] } = THEMES[f.theme], top = Math.max(low - rows.length + 1, 0);
+    stamp(f, SPRIGS[name] || SPRIGS.calm, cx - 16 + x, top + y - 1);
+    stamp(f, HATS[f.theme], cx - 16, top - 1);
+  }
+  // The two things in the corners, where there is room.
+  function props(f, low) {
+    if (!f.theme) return;
+    const { left, right } = THEMES[f.theme];
+    for (const [art, x] of [[left, 0], [right, W - right[0].length]]) {
+      const y = low - art.length + 1; let free = true;
+      for (let j = y; j <= low; j++) for (let i = x; i < x + art[0].length; i++) if (f.px[j * W + i]) free = false;
+      if (free) f.art(art, x, y);
+    }
+  }
+  // Where the air is: dark pixels that reach the edge of the screen, not too close to
+  // anything lit. So nothing floats through an eye, a cover or a letter.
+  function openAir(f) {
+    const out = new Uint8Array(W * H), todo = [];
+    const go = (x, y) => { if (x >= 0 && x < W && y >= 0 && y < H && !out[y * W + x] && !f.px[y * W + x]) { out[y * W + x] = 1; todo.push([x, y]); } };
+    for (let x = 0; x < W; x++) { go(x, 0); go(x, H - 1); }
+    for (let y = 0; y < H; y++) { go(0, y); go(W - 1, y); }
+    while (todo.length) { const [x, y] = todo.pop(); go(x - 1, y); go(x + 1, y); go(x, y - 1); go(x, y + 1); }
+    const lit = f.px.slice(), near = (x, y) => { for (let j = -2; j < 3; j++) for (let i = -2; i < 3; i++) if (x + i >= 0 && x + i < W && y + j >= 0 && y + j < H && lit[(y + j) * W + x + i]) return true; return false; };
+    return (x, y) => x >= 0 && x < W && y >= 0 && y < H && out[y * W + x] && !near(x, y);
+  }
+  const SPARK = [[10, 0], [7, 7], [0, 10], [-7, 7], [-10, 0], [-7, -7], [0, -10], [7, -7]];
+  function air(f, t) {
+    if (!f.air) return;
+    const a = AIR[f.air], free = openAir(f), div = (a, b) => Math.floor(a / b);
+    const put = (x, y) => { if (free(x, y)) f.px[y * W + x] = 1; };
+    const draw = (art, x, y) => art.forEach((row, j) => [...row].forEach((c, i) => { if (c === '#') put(x + i, y + j); }));
+    if (a.corner) { const art = a.corner[div(t, 700) % a.corner.length]; draw(art, W - art[0].length, 0); }
+    if (a.bolt && (t % 3700 < 110 || (t % 3700 >= 170 && t % 3700 < 330))) { const c = div(t, 3700); draw(BOLT, c % 2 ? 4 + c * 13 % 12 : 104 + c * 7 % 12, 0); }
+    if (a.kind === 'burst') {
+      for (let i = 0; i < 2; i++) {
+        const p = t + i * 1300, c = div(p, 2600), q = p % 2600, x = (i ? 100 : 6) + c * 13 % 22, top = 12 + c * 7 % 14;
+        if (q < 700) { const y = 64 - div((64 - top) * q, 700); for (let j = 0; j < 4; j++) put(x, y + j); continue; }
+        const r = 2 + div(q - 700, 90), fall = div(q - 700, 350);
+        if (q < 1900) for (const k of [1, 2]) for (const [dx, dy] of SPARK) {
+          const s = v => Math.sign(v) * div(Math.abs(v) * r, 10 * k), X = x + s(dx), Y = top + s(dy) + fall;
+          if (q > 1500 && (X + Y) % 2) continue;                // they go out
+          put(X, Y); if (k < 2) put(X + 1, Y);
+        }
+      }
+      return;
+    }
+    for (let i = 0; i < a.n; i++) {
+      if (a.kind === 'twinkle') {
+        const life = 1500 + i % 4 * 400, p = t + i * 431, c = div(p, life), art = a.art[[0, 1, i % 3 ? 1 : 2, 1, 0][div(p % life * 5, life)]], m = art.length >> 1;
+        draw(art, (i * 47 + c * 59) % W - m, (i * 29 + c * 31) % H - m);
+        continue;
+      }
+      const s = a.step + i * 7 % 5 * (a.step >> 3), art = a.art[(a.flap ? div(t, 160) + i : i) % a.art.length];
+      const span = a.kind === 'across' ? W + art[0].length : 76, p = div(t + i * 1709, s) + i * div(span, a.n), k = p % span, c = div(p, span);
+      if (a.kind === 'across') draw(art, k - art[0].length, (i * 23 + c * 17) % a.tall);
+      else draw(art, (i * 53 + c * 37 + 5) % W + (a.sway ? [0, 1, 2, 1][(k >> 3) + i & 3] : 0), a.up ? 67 - k : k - 8);
+    }
   }
 
   // ---------------------------------------------------------------- mouths
@@ -197,7 +419,7 @@
     if ((open < 0.75 && !(m.corner && h >= 10)) || m.cheek) return;
     const lid = m.top * h;
     if (mini) {
-      const px = cx + look.x * 2, py = cy + lid / 2 + look.y;
+      const px = cx + Math.sign(look.x) * 2, py = cy + lid / 2 + look.y;
       f.round(px - 3, py - 4, 6, 8, 3, 0); f.rect(px, py - 3, 2, 2);
       return;
     }
@@ -312,6 +534,7 @@
   }
   function helmet(f, x, top = [1, 6, 11, 16, 23], tall = [5, 5, 5, 7, 7], w = 9) {
     HELMET.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '#') f.rect(x + c * w, top[r], w, tall[r]); }));
+    if (f.theme) hat(f, 'calm', x + 4 * w, 12);
   }
   function pickaxe(f, x, y) {
     PICKAXE.forEach((row, r) => [...row].forEach((tone, c) => {
@@ -421,7 +644,7 @@
     cyberpunk(f, t, open, wanted, raised) {
       const cx = 64, y0 = 20;
       stars(f, 'cyberpunk', wanted);
-      sprout(f, 'calm', cx, Math.round(wave(t, 3200) * 0.8));
+      sprout(f, 'calm', cx, Math.round(wave(t, 3200) * 0.8), 3, raised ? 14 : 15);
       if (raised) { beard(f, cx); lift(f, 10); aviators(f, cx, 16, t, true); }   // closer together
       else { aviators(f, cx, y0, t); beard(f, cx); }
       glitch(f, t);
@@ -1082,8 +1305,12 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
   }
   const CACTUS = ['...##...', '...##...', '...##.#.', '#..##.##', '##.##.##', '##.##.##', '##.#####', '#######.', '.####...', '...##...', '...##...', '.######.'];
   // What is left of Grodd: a small sprout, for which everything else moves down a bit.
-  const DOWN = 3, TWIG = { calm: ['.##...##.', '####.####', '.###.###.', '...###...', '....#....', '....#....'], perky: ['##.....##', '###...###', '.###.###.', '..##.##..', '....#....', '....#....'] };
-  const twig = (f, look, at, n, perky) => { if (look.human) f.art(TWIG[perky ? 'perky' : 'calm'], at - 4, look.top - 5 + n); };
+  const DOWN = 3, TWIG = { calm: SPRIG.calm, perky: SPRIG.perky };
+  const twig = (f, look, at, n, perky, big) => {
+    const mood = perky ? 'perky' : 'calm';
+    if (f.theme) { if (look.bare) hat(f, mood, at, Math.max((big ? look.brow : look.miniBrow) + 6, THEMES[f.theme].hat.length - 1) + n); }
+    else if (look.human) f.art(TWIG[mood], at - 4, look.top - 5 + n);
+  };
   for (const [name, p] of Object.entries(PORTRAIT)) {
     const small = new Frame(); portrait(small, p);
     const place = (f, dx) => { for (let y = 0; y < H - DOWN; y++) for (let x = 0; x < 42; x++) if (small.px[y * W + x]) f.set(x + dx, y + DOWN); };
@@ -1111,6 +1338,8 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
   for (const k in LOOK) {
     const l = LOOK[k]; for (const p of ['lit', 'glass', 'still', 'mini', 'miniGlass']) l[p] = new Frame();
     l.draw(l.lit, l.glass, l.still); MINI[k](l.mini, l.miniGlass);
+    const brow = (g, cx) => { for (let y = 0; y < H; y++) for (let x = cx - 2; x < cx + 2; x++) if (g.px[y * W + x]) return y; return 0; };
+    l.brow = l.human ? l.top : brow(l.lit, 64); l.miniBrow = l.human ? l.top : brow(l.mini, 21);   // where a hat goes
   }
   // Everyone on the song, as in 'kanye+jay'. The first twelve, which is plenty.
   const crowd = d => (d.look || '').split('+').slice(0, 12).filter(k => LOOK[k]).map(k => LOOK[k]);
@@ -1152,7 +1381,7 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
     const now = all.slice(Math.floor(page * all.length / pages), Math.floor((page + 1) * all.length / pages)), many = now.length;
     now.forEach((look, i) => {
       const at = [[36, 92], [21, 64, 107], [16, 48, 80, 112]][many - 2][i], half = many > 3 ? 15 : 21;
-      if (!look.bare) sprout(f, n > 1 ? 'perky' : 'calm', at, 0, n > 1 ? 1 : 0);
+      if (!look.bare) sprout(f, n > 1 ? 'perky' : 'calm', at, 0, n > 1 ? 1 : 0, 15 + n);
       if (look.eyes) face(f, 'calm', t, { open, mini: true, at, outfit: true, dy: n, mouth: false, look: { x: 0, y: 0 }, wear: { cheek: 0.55 } });
       const band = many === 2 ? 23 : 18;
       if (!look.cap && many < 4) for (let x = at - band; x < at + band; x++) f.rect(x, Math.round(32 + n - 15 * Math.sqrt(1 - ((x + 0.5 - at) / (band + 0.5)) ** 2)), 1, 2);
@@ -1222,15 +1451,18 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
         const u = (x + 0.5 - 64) / 34, top = y + 24 - 24 * Math.sqrt(1 - u * u);
         f.rect(x, Math.round(top), 1, Math.abs(x + 0.5 - 64) > 29 ? 5 : 3);
       }
-      if (!look?.bare) sprout(f, n > 2 ? 'perky' : 'calm', 64, 0, n > 2 ? 2 : 1);
+      if (!look?.bare) sprout(f, n > 2 ? 'perky' : 'calm', 64, 0, n > 2 ? 2 : 1, 14 + n);
       if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 14, look: { x: 0, y: 0 }, mouth: !look, chin: song ? 4 + n : 0, wear: { w: 20, h: 22, cheek: look?.lids ? 0 : 0.55, top: look?.lids ? 0.3 : 0, blush: false, mouth: 'smile' } });
       if (look) dress(f, look, n, t);
       if (look?.human) {
-        hoop(f, look, 64, n, 24); shut(f, look, 64, n, open); twig(f, look, 64, n, n > 2);
+        hoop(f, look, 64, n, 24); shut(f, look, 64, n, open);
         for (const x of [37, 82]) { f.round(x - 1, 27 + n, 11, 20, 4, 0); f.round(x, 28 + n, 9, 18, 3); f.rect(x === 37 ? 43 : 84, 31 + n, 1, 12, 0); f.rect(x === 37 ? 40 : 86, 27 + n, 2, 1); }
       } else for (const x of [25, 92]) { f.round(x, 27 + n, 11, 23, 4); f.rect(x === 25 ? 33 : 94, 30 + n, 1, 17, 0); }
+      if (look) twig(f, look, 64, n, n > 2, true);
+      props(f, song ? 54 : 63);
       for (const [i, x, o] of [[0, 8, 0], [1, 112, 0.5]]) {  // notes drift up in the corners
         const p = (t / 2600 + o) % 1;
+        if (i && AIR[f.air]?.corner) continue;                // the sun or moon is there
         if (p < 0.8) f.art(NOTES[i], x + Math.round(wave(t, 1300) * 1.5), Math.round(7 - p * 8));
       }
     },
@@ -1270,7 +1502,7 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
   // --------------------------------------------------------------- screens
   const PX = 49, PW = 76;                                   // content panel
   const label = (f, s) => f.text(s, PX, 5);
-  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, beat: 0, period: 0, look: '', title: '', artist: '', pos: 0, length: 0, paused: false, cover: null, left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
+  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, beat: 0, period: 0, look: '', theme: '', air: '', title: '', artist: '', pos: 0, length: 0, paused: false, cover: null, left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
 
   function cloud(f, x, y) {
     for (const [c, g] of [[1, 0], [0, 2]]) {
@@ -1552,16 +1784,19 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
   const CUT = 110, OPEN = 170;
   function render(name, t, o = {}) {
     const f = new Frame(), d = { ...DATA, ...o.data };
+    f.theme = THEMES[d.theme] ? d.theme : '';
+    f.air = AIR[d.air] ? d.air : d.air === 'none' || !f.theme ? '' : THEMES[f.theme].air;   // its own, unless told otherwise
     const draw = (n, tt, open) => {
       if (n === 'boot') boot(f, tt);
       else if (SCREENS[n]) SCREENS[n](f, tt, d);
       else if (ACTS[n]) ACTS[n](f, tt, open < 1 ? open : blink(tt), d);
       else if (OUTFITS[n]) game(f, n, tt, open < 1 ? open : blink(tt), o.seed ?? 0, d);
-      else face(f, n, tt, { open, noBlink: open < 1 });
+      else { face(f, n, tt, { open, noBlink: open < 1 }); props(f, 63); }
     };
     const since = o.since ?? Infinity;
     if (o.from && since < CUT) draw(o.from, t, 1 - since / CUT);
     else draw(name, o.local ?? t, o.from ? ease((since - CUT) / OPEN) : 1);
+    air(f, t);
     return f;
   }
 
@@ -1579,7 +1814,7 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
   })();
 
   // Raw art and still pictures for tools/firmware-art.js.
-  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, NOTE, PLAY, PAUSE, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, LOOK, DROP, BLOOD, LOOKS, TWIG, aviators, beard, SMALL, PROFILES };
-  const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), ACTS: Object.keys(ACTS).filter(a => a !== 'nodding'), SONG, COVER, LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
+  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, NOTE, PLAY, PAUSE, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, LOOK, DROP, BLOOD, LOOKS, TWIG, SPRIGS, HATS, AIR, BOLT, WEATHERS, THEMES, aviators, beard, SMALL, PROFILES };
+  const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), ACTS: Object.keys(ACTS).filter(a => a !== 'nodding'), SONG, COVER, THEMES: Object.entries(THEMES).map(([name, v]) => ({ name, label: v.label })), WEATHERS: Object.entries(WEATHERS).map(([name, label]) => ({ name, label })), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
   if (typeof module !== 'undefined') module.exports = api; else root.Companion = api;
 })(this);

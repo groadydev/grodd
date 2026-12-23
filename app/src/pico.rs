@@ -9,7 +9,7 @@ use windows_sys::Win32::Devices::Communication::{PurgeComm, SetCommTimeouts, COM
 // The IDs, serial number and version set in firmware/pico/src/main.rs.
 const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD";
 const SERIALS: [&str; 2] = ["GRODD", "DESKTOPCOMPANION"]; // the second one up to firmware 2.20
-const FIRMWARE: u16 = 0x0233;
+const FIRMWARE: u16 = 0x0234;
 const IMAGE: &[u8] = include_bytes!("../../firmware/grodd.uf2");
 
 /// What to send. firmware/scene/src/companion.rs reads it.
@@ -23,7 +23,7 @@ pub fn lines(s: &State, now: f64, version: u16) -> String {
         "controller" | "keyboard" if version < 0x0220 => "focused",
         scene => scene,
     };
-    let mut song = String::new();
+    let mut song = if version >= 0x0234 { format!("theme\t{}\t{}\n", s.theme, s.air) } else { String::new() };
     if version >= 0x0232 {
         if let Some(p) = &s.song {
             song = format!("song\t{}\t{}\t{}\t{}\t{}\n", p.song.title, p.song.artist, (p.at(now) * 1000.0) as i64, (p.song.length * 1000.0) as i64, p.held.is_some() as u8);

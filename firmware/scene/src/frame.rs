@@ -1,5 +1,6 @@
 //! A 128x64 picture with one bit per pixel, and the shapes drawn on it.
 use crate::art::{Art, FONT};
+use crate::themes::{Air, Theme};
 
 /// The degree sign, in Latin-1.
 pub const DEGREE: u8 = 0xb0;
@@ -16,11 +17,15 @@ pub fn round(v: f64) -> i32 {
 pub struct Frame {
     /// One number per row. Bit x is the pixel in column x.
     pub rows: [u128; H as usize],
+    /// What everyone on it wears.
+    pub theme: Option<&'static Theme>,
+    /// What the weather on it is.
+    pub air: Option<&'static Air>,
 }
 
 impl Default for Frame {
     fn default() -> Self {
-        Frame { rows: [0; H as usize] }
+        Frame { rows: [0; H as usize], theme: None, air: None }
     }
 }
 

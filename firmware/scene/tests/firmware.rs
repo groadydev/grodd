@@ -35,6 +35,25 @@ fn reads_messages() {
 }
 
 #[test]
+fn wears_themes() {
+    use scene::themes::{Air, Theme};
+    let plain = after("companion\tcalm\t-\t0\t-\t", 4000).rows;
+    let mut seen = vec![plain];
+    for name in Theme::names() {
+        let rows = after(&format!("theme\t{name}\ncompanion\tcalm\t-\t0\t-\t"), 4000).rows;
+        assert!(rows == render(Scene::Calm, None, 4000, 600, 0, &Data { theme: Theme::from_name(name), air: Air::choose("", Theme::from_name(name)), ..Data::default() }).rows);
+        assert!(Theme::from_name(name).is_some_and(|t| Air::names().any(|a| a == t.air)));
+        assert!(!seen.contains(&rows), "{name} looks like another");
+        seen.push(rows);
+    }
+    // Weather of its own, with a theme and without.
+    let look = |line: &str| after(&format!("{line}\ncompanion\tcalm\t-\t0\t-\t"), 4000).rows;
+    assert!(look("theme\t\train") != plain && look("theme\twinter\train") != look("theme\twinter\t"));
+    assert!(look("theme\twinter\tnone") != look("theme\twinter\t") && look("theme\t\tnone") == plain);
+    for off in ["theme\t", "theme\tnope"] { assert!(after(&format!("theme\twinter\n{off}\ncompanion\tcalm\t-\t0\t-\t"), 4000).rows == plain) }
+}
+
+#[test]
 fn uses_what_the_app_sends() {
     let info = "info\t 7:08\tTue 22 Dec\t-3\train\t18:42\t25\t2/4\tDrink water";
     let i = Info { time: b" 7:08", date: b"Tue 22 Dec", temp: b"-3", sky: scene::Sky::Rain, left: b"18:42", done: 25, round: b"2/4", note: b"Drink water" };

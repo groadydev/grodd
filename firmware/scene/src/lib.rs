@@ -10,6 +10,7 @@ pub mod companion;
 pub mod display;
 pub mod frame;
 mod screens;
+pub mod themes;
 mod words;
 
 use art::*;
@@ -17,6 +18,7 @@ use core::f64::consts::PI;
 pub use companion::{Companion, Look};
 pub use frame::{Frame, H, W};
 use frame::{glyph, in_round, round, text_width};
+use themes::{air, Air, hat, hat_on, props, Theme};
 use words::{mission_lines, wrap};
 
 /// An age for things that never happened, or happened too long ago to matter.
@@ -53,6 +55,9 @@ pub struct Data<'a> {
     pub beat: i64,
     pub period: i64,
     pub dress: Crowd,
+    pub theme: Option<&'static Theme>,
+    /// What the weather on the screen is, see Air::choose.
+    pub air: Option<&'static Air>,
     pub song: Song<'a>,
     /// Milliseconds between spoken lines, 0 for never.
     pub every: i64,
@@ -96,7 +101,7 @@ impl Default for Data<'_> {
     fn default() -> Self {
         Data {
             wanted: None, mission: b"", mission_age: LONG_AGO, dead: false, dead_age: LONG_AGO, profile: None,
-            profile_age: LONG_AGO, beat: 0, period: 0, dress: Crowd::NOBODY, song: Song::default(), every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
+            profile_age: LONG_AGO, beat: 0, period: 0, dress: Crowd::NOBODY, theme: None, air: None, song: Song::default(), every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
         }
     }
 }
@@ -174,9 +179,11 @@ const FULL: Pose = Pose { chin: 0, mini: false, at: 64, gap: 24, look: None, ope
 const MINI: Pose = Pose { mini: true, at: 21, gap: 9, ..FULL };
 
 fn sprout(f: &mut Frame, art: Art, cx: i32, lean: i32) {
-    sprout_at(f, art, cx, lean, 3);
+    sprout_at(f, art, cx, lean, 3, 15);
 }
-fn sprout_at(f: &mut Frame, art: Art, cx: i32, lean: i32, y: i32) {
+/// Or a hat, which ends on row `low`.
+fn sprout_at(f: &mut Frame, art: Art, cx: i32, lean: i32, y: i32, low: i32) {
+    if let Some(theme) = f.theme { return hat(f, theme, art, cx, low) }
     f.art(&art[..7], cx - 11 + lean, y); // leaves sway, roots stay put
     f.art(&art[7..], cx - 11, y + 7);
 }
@@ -205,7 +212,7 @@ fn eye(f: &mut Frame, cx: i32, cy: i32, side: i32, m: &Mood, open: f64, look: (i
     if (open < 0.75 && !(m.corner.is_some() && h >= 10)) || m.cheek != 0.0 { return }
     let lid = m.top * h as f64 / 2.0;
     if mini {
-        let px = cx + look.0 * 2;
+        let px = cx + look.0.signum() * 2;
         let py = cy as f64 + lid + look.1 as f64;
         f.round(px - 3, round(py - 4.0), 6, 8, 3, false);
         f.rect(px, round(py - 3.0), 2, 2, true);
@@ -335,6 +342,7 @@ fn helmet(f: &mut Frame, x: i32, top: [i32; 5], tall: [i32; 5], w: i32) {
             if c == b'#' { f.rect(x + i * w, top[r], w, tall[r], true) }
         }
     }
+    if let Some(theme) = f.theme { hat(f, theme, SPROUT_CALM, x + 4 * w, 12) }
 }
 
 /// Colour becomes texture: solid or checkered.
@@ -396,8 +404,8 @@ pub struct Dress {
     eyes: bool, bare: bool, cap: bool, calm: bool, lids: bool,
     /// A portrait: narrower, and perhaps with eyes to shut.
     human: bool, blink: bool,
-    /// Where its head begins, for a small sprout.
-    top: i32,
+    /// Where its head begins, for a small sprout, and for a hat, large and small.
+    top: i32, brow: i32, mini_brow: i32,
     lit: &'static [u128], glass: &'static [u128], still: &'static [u128],
     /// The same for the small face, which does not nod.
     mini: &'static [u128], mini_glass: &'static [u128],
@@ -436,7 +444,7 @@ fn small_face(f: &mut Frame, name: Scene, t: i64, look: Option<(i32, i32)>, dres
     f.picture(l.mini, 0);
     shine(f, l.mini_glass, 0, t);
     l.shut(f, 21, 0, blink(t));
-    l.twig(f, 21, 0, false);
+    l.twig(f, 21, 0, false, l.mini_brow);
 }
 
 impl Dress {
@@ -466,8 +474,10 @@ impl Dress {
     }
 
     /// What is left of Grodd on a portrait: a small sprout.
-    fn twig(&self, f: &mut Frame, at: i32, n: i32, perky: bool) {
-        if self.human { f.art(if perky { TWIG_PERKY } else { TWIG_CALM }, at - 4, self.top - 5 + n) }
+    fn twig(&self, f: &mut Frame, at: i32, n: i32, perky: bool, brow: i32) {
+        if let Some(theme) = f.theme {
+            if self.bare { hat_on(f, theme, if perky { SPROUT_PERKY } else { SPROUT_CALM }, at, brow, n) }
+        } else if self.human { f.art(if perky { TWIG_PERKY } else { TWIG_CALM }, at - 4, self.top - 5 + n) }
     }
 
     fn draw(&self, f: &mut Frame, n: i32, t: i64) {
@@ -487,7 +497,7 @@ fn tear(f: &mut Frame, seed: i64) {
 
 fn cyberpunk(f: &mut Frame, t: i64, open_line: bool, wanted: Option<u8>) {
     stars(f, Scene::Cyberpunk, wanted, 9);
-    sprout(f, SPROUT_CALM, 64, sway(t, 3200, 0.8));
+    sprout_at(f, SPROUT_CALM, 64, sway(t, 3200, 0.8), 3, 15 - open_line as i32);
     if open_line {
         f.picture(&BEARD, 0);
         f.lift(10);
@@ -578,7 +588,7 @@ fn group(f: &mut Frame, t: i64, open: f64, all: &[Option<&'static Dress>], n: i3
     let (half, band) = (if now.len() > 3 { 15 } else { 21 }, if now.len() == 2 { 23 } else { 18 });
     let down = n > 1;
     for (look, &at) in now.iter().flatten().zip(places) {
-        if !look.bare { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, at, 0, down as i32) }
+        if !look.bare { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, at, 0, down as i32, 15 + n) }
         if look.eyes {
             let wear = Mood { cheek: 0.55, ..mood(Scene::Calm) };
             face(f, Scene::Calm, t, wear, Pose { open, at, outfit: true, dy: n, mouth: false, look: Some((0, 0)), ..MINI });
@@ -592,7 +602,7 @@ fn group(f: &mut Frame, t: i64, open: f64, all: &[Option<&'static Dress>], n: i3
         for (glass, j) in look.mini_glass.iter().zip(0..H - n) { f.rows[(j + n) as usize] |= place(glass & glint(t, -3.0, j)) }
         if now.len() < 4 { look.hoop(f, at, n, if now.len() == 2 { 23 } else { 20 }) }
         look.shut(f, at, n, open);
-        look.twig(f, at, n, n > 1);
+        look.twig(f, at, n, n > 1, look.mini_brow);
         if now.len() == 2 {
             for (x, joint) in [(at - 26, at - 23), (at + 19, at + 21)] {
                 f.round(x - 1, 28 + n, 9, 17, 3, false);
@@ -696,7 +706,7 @@ fn nodding(f: &mut Frame, t: i64, open: f64, d: &Data) {
         f.rect(x, round(top), 1, if libm::fabs(from_middle) > 29.0 { 5 } else { 3 }, true);
     }
     let down = n > 2;
-    if !is(|l| l.bare) { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, 64, 0, 1 + down as i32) }
+    if !is(|l| l.bare) { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, 64, 0, 1 + down as i32, 14 + n) }
     if dress.is_none_or(|l| l.eyes) {
         let lids = is(|l| l.lids);
         let wear = Mood { w: 20, h: 22, cheek: if lids { 0.0 } else { 0.55 }, top: if lids { 0.3 } else { 0.0 }, blush: false, ..BASE };
@@ -706,7 +716,6 @@ fn nodding(f: &mut Frame, t: i64, open: f64, d: &Data) {
     if let Some(look) = dress.filter(|l| l.human) {
         look.hoop(f, 64, n, 24);
         look.shut(f, 64, n, open);
-        look.twig(f, 64, n, n > 2);
         for (x, seam, joint) in [(37, 43, 40), (82, 84, 86)] {
             f.round(x - 1, 27 + n, 11, 20, 4, false);
             f.round(x, 28 + n, 9, 18, 3, true);
@@ -719,7 +728,11 @@ fn nodding(f: &mut Frame, t: i64, open: f64, d: &Data) {
             f.rect(seam, 30 + n, 1, 17, false);
         }
     }
-    for (art, x, offset) in [(NOTES_0, 8, 0.0), (NOTES_1, 112, 0.5)] { // notes drift up in the corners
+    if let Some(look) = dress { look.twig(f, 64, n, n > 2, look.brow) }
+    props(f, if d.song.title.is_empty() { 63 } else { 54 });
+    // The sun or the moon goes before a note.
+    let notes = if f.air.is_some_and(|a| !a.corner.is_empty()) { 1 } else { 2 };
+    for (art, x, offset) in [(NOTES_0, 8, 0.0), (NOTES_1, 112, 0.5)].into_iter().take(notes) { // notes drift up in the corners
         let p = (t as f64 / 2600.0 + offset) % 1.0;
         if p < 0.8 { f.art(art, x + sway(t, 1300, 1.5), round(7.0 - p * 8.0)) }
     }
@@ -795,6 +808,7 @@ fn small(f: &mut Frame, game: Scene, t: i64, open: f64, talking: bool, d: &Data)
         }
         Scene::Cyberpunk => {
             stars(f, game, d.wanted, 8);
+            sprout(f, SPROUT_CALM, 21, 0);
             f.picture(if talking { &JOHNNY_TALKS } else { &JOHNNY }, 0);
         }
         _ => {
@@ -999,18 +1013,22 @@ fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
         Scene::Controller => controller(f, t, lids(open, t)),
         Scene::Keyboard => keyboard(f, t, lids(open, t)),
         Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message | Scene::Alone => screens::screen(f, scene, t, &d.info, d.dress),
-        _ => face(f, scene, t, mood(scene), Pose { open, no_blink: open < 1.0, ..FULL }),
+        _ => {
+            face(f, scene, t, mood(scene), Pose { open, no_blink: open < 1.0, ..FULL });
+            props(f, 63);
+        }
     }
 }
 
 /// One frame. `t` runs all the time; `since` counts from the change of scene.
 /// Scenes change through a blink: shut on the old one, open on the new one.
 pub fn render(scene: Scene, from: Option<Scene>, t: i64, since: i64, seed: i64, d: &Data) -> Frame {
-    let mut f = Frame::default();
+    let mut f = Frame { theme: d.theme, air: d.air, ..Frame::default() };
     match from {
         Some(old) if since < CUT => draw(&mut f, old, t, 1.0 - since as f64 / CUT as f64, seed, d),
         Some(_) => draw(&mut f, scene, since, ease((since - CUT) as f64 / OPEN as f64), seed, d),
         None => draw(&mut f, scene, since, 1.0, seed, d),
     }
+    air(&mut f, t);
     f
 }

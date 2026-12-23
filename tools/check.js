@@ -22,6 +22,11 @@ for (const n of [2, 3, 4]) names.forEach((_, i) => { const look = Array.from({ l
 // The heaviest ones together.
 for (const look of ['wayne+veronica', 'wayne+veronica+eminem', 'hakan+veronica+dropout+michael', 'hakan+veronica+michael+tyler']) cases.push([`music ${look}`, 'music', t => ({ data: { beat: t, period: 500, look } })]);
 for (const look in C.ART.LOOK) for (const s of ['clock', 'weather', 'focus', 'message']) cases.push([`${s} ${look}`, s, { data: { look } }]);
+// Themes, once with something in the air and once without: only that may cross the split.
+C.ART.AIR.none = { kind: 'twinkle', n: 0, art: [] };
+for (const { name } of C.THEMES) C.ART.THEMES[name + ' still'] = { ...C.ART.THEMES[name], air: 'none' }, C.ART.HATS[name + ' still'] = C.ART.HATS[name];
+for (const theme in C.ART.THEMES) for (const s of ['calm', 'clock', 'minecraft', 'cyberpunk', 'gta', 'keyboard', 'alone', 'music']) cases.push([`${s} ${theme}`, s, t => ({ data: { theme, wanted: 6, mission: 'Mission name', beat: t, period: 500 } })]);
+for (const { name: air } of C.WEATHERS) for (const s of ['calm', 'clock', 'gta', 'music', 'weather']) cases.push([`${s} in ${air}`, s, t => ({ data: { air, wanted: 6, beat: t, period: 500 } })]);
 const TITLES = ['X', 'The Rescue', 'Playing for Time', 'WWWWWWWWWWWWWWWWWWWWWWWW', 'A long mission name that keeps going and going and going and going'];
 for (const name of C.DEATHS) {
   cases.push([`${name} dead`, name, t => ({ data: { dead: true, deadAge: t } })]);
@@ -42,6 +47,7 @@ for (const [label, name, opt] of cases) {
     if (label.includes('on mission') && f.px.subarray(55 * 128, 56 * 128).some(Boolean)) crowded++;
     // Nothing may cross rows 15/16, where two-tone panels change colour. Portraits may:
     // a dark row through a face looks like a broken display.
+    if (o?.data?.air || o?.data?.theme && (name === 'music' || !o.data.theme.endsWith('still'))) continue;
     if (name === 'player') continue;                       // so does a cover
     if (String(o?.data?.look ?? '').split('+').some(l => C.ART.LOOK[l]?.cap)) continue;
     // A sleeping mood's drifting z's leave upwards, so they are clean too.

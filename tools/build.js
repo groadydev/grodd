@@ -13,6 +13,8 @@ const loop = (n, ms, total, o) => Array.from({ length: total / ms }, (_, i) => b
 const data = {
   sheets: [
     { name: 'moods', cols: 2, scale: 4, items: C.MOODS.map(m => [cap(m), bits(m, m === 'sad' ? 1000 : 2300)]) },
+    { name: 'themes', cols: 4, scale: 3, items: C.THEMES.map(t => [t.label, bits('calm', 3400, { data: { theme: t.name } })]) },
+    { name: 'weather', cols: 4, scale: 3, items: C.WEATHERS.map(w => [w.label, bits('calm', 7410, { data: { air: w.name } })]) },
     { name: 'games', cols: 3, scale: 4, items: C.OUTFITS.map(n => [{ minecraft: 'Minecraft', cyberpunk: 'Cyberpunk 2077', gta: 'GTA' }[n], bits(n, 2000)]).concat(C.OUTFITS.map(n => ['Speaking', bits(n, 5000)])) },
     { name: 'missions-and-deaths', cols: 3, scale: 4, items: C.DEATHS.flatMap(n => [
       ['On a mission', bits(n, 18500, { data: { mission: n === 'gta' ? 'Mission name' : 'Playing for Time' } })],

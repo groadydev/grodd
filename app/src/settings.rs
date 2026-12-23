@@ -53,6 +53,9 @@ enum Rule {
     Color,
     Hours,
     Time,
+    /// What Grodd wears, and the weather on the screen.
+    Theme,
+    Air,
     /// Text for the display, of at most this many letters.
     Text(usize),
     Lines,
@@ -73,6 +76,8 @@ impl Rule {
             Rule::Color => v.as_str().filter(|s| {
                 COLORS.contains(s) || s.strip_prefix('#').is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
             }).map(Value::from),
+            Rule::Theme => v.as_str().filter(|s| *s == "none" || scene::themes::Theme::from_name(s).is_some()).map(Value::from),
+            Rule::Air => v.as_str().filter(|s| ["theme", "none"].contains(s) || scene::themes::Air::names().any(|a| a == *s)).map(Value::from),
             Rule::Hours => v.as_i64().filter(|n| *n == 12 || *n == 24).map(Value::from),
             Rule::Time => {
                 let (h, m) = v.as_str()?.split_once(':')?;
@@ -113,6 +118,10 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("theme.tint", json!(false), Switch),
         ("theme.match", json!(false), Switch),
         ("name", json!("Grodd"), Text(16)),
+        ("wear.theme", json!("none"), Theme),
+        ("wear.calendar", json!(false), Switch),
+        ("wear.air", json!("theme"), Air),
+        ("wear.outside", json!(false), Switch),
         ("view", json!("character"), OneOf(&VIEWS)),
         ("follow", json!(true), Switch),
         ("mood", json!("calm"), Mood),

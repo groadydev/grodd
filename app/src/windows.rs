@@ -141,12 +141,12 @@ fn notices_a_controller() {
 }
 
 #[derive(Clone, Copy)]
-pub struct Today { pub hour: u16, pub minute: u16, pub weekday: u16, pub day: u16, pub month: u16 }
+pub struct Today { pub hour: u16, pub minute: u16, pub weekday: u16, pub day: u16, pub month: u16, pub year: u16 }
 
 pub fn today() -> Today {
     let mut t = unsafe { std::mem::zeroed::<SYSTEMTIME>() };
     unsafe { GetLocalTime(&mut t) };
-    Today { hour: t.wHour, minute: t.wMinute, weekday: t.wDayOfWeek, day: t.wDay, month: t.wMonth }
+    Today { hour: t.wHour, minute: t.wMinute, weekday: t.wDayOfWeek, day: t.wDay, month: t.wMonth, year: t.wYear }
 }
 
 // ----------------------------------------------------------------- registry

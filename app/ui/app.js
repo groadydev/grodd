@@ -172,10 +172,10 @@ const mirror = {
       ...s.info, done: s.info.done / 100, note: C.wrap(s.info.note), wanted: s.wanted, mission: s.mission, dead: s.dead, profile: s.profile,
       missionAge: s.announce ? t - this.missionAt : 1e9, deadAge: t - this.deadAt, profileAge: t - this.profileAt,
       period: s.music?.period || 0, beat: s.music?.period ? ((t - this.beatAt) % s.music.period + s.music.period) % s.music.period : 0,
-      look: s.dress, ...s.song, pos: s.song?.paused ? s.song.pos : t - this.songAt, every: s.talk.every * 1000, who: s.talk.who, say: this.say } });
+      look: s.dress, theme: s.theme, air: s.air, ...s.song, pos: s.song?.paused ? s.song.pos : t - this.songAt, every: s.talk.every * 1000, who: s.talk.who, say: this.say } });
   }
 };
-const hovered = { canvas: null, scene: null, since: 0 };
+const hovered = { canvas: null, scene: null, since: 0, theme: '', air: '' };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 let lastFrame = 0;
 function loop(t) {
@@ -184,7 +184,7 @@ function loop(t) {
   lastFrame = t;
   const f = mirror.frame(), look = live?.look;
   for (const c of document.querySelectorAll('canvas.live, #card canvas')) if (c.offsetParent) paint(c, f, look);
-  if (hovered.canvas?.isConnected) paint(hovered.canvas, C.render(hovered.scene, t - hovered.since + 1500, { data: { ...EXAMPLE_FOR(hovered.scene), pos: C.SONG.pos + t - hovered.since, beat: t - hovered.since, period: 560 } }));
+  if (hovered.canvas?.isConnected) paint(hovered.canvas, C.render(hovered.scene, t - hovered.since + 1500, { data: { ...EXAMPLE_FOR(hovered.scene), theme: hovered.theme, air: hovered.air, pos: C.SONG.pos + t - hovered.since, beat: t - hovered.since, period: 560 } }));
 }
 const EXAMPLE_FOR = s => s === 'player' ? C.SONG : {};
 const EXAMPLE = { sky: 'sun', temp: '21', done: 0.4, get note() { return [`Hi, I'm ${me()}!`]; }, date: 'Tue 22 Dec' };
@@ -193,9 +193,24 @@ function tiles(scenes) {
     const c = h('canvas', { width: 256, height: 128 }), rest = () => paint(c, C.render(s, s === 'sad' ? 1000 : 2300, { data: { ...EXAMPLE, ...EXAMPLE_FOR(s) } }));
     rest();
     const el = h('button', { type: 'button', class: 'tile', onclick: () => hold(live?.pinned === s ? null : s),
-      onmouseenter: () => Object.assign(hovered, { canvas: c, scene: s, since: performance.now() }), onmouseleave: () => { hovered.canvas = null; rest(); } },
+      onmouseenter: () => Object.assign(hovered, { canvas: c, scene: s, theme: '', air: '', since: performance.now() }), onmouseleave: () => { hovered.canvas = null; rest(); } },
       h('span', {}, c), h('em', {}, label(s)));
     updates.push(() => el.setAttribute('aria-pressed', live?.pinned === s));
+    return el;
+  }));
+}
+// What everyone wears. Pointing at one brings it to life.
+const costumes = () => gallery('wear.theme', [{ name: 'none', label: 'Just ' + me() }, ...C.THEMES], theme => ({ theme, air: '' }));
+// The weather, on whatever it wears now.
+const airs = () => gallery('wear.air', [{ name: 'theme', label: 'From the theme' }, { name: 'none', label: 'None' }, ...C.WEATHERS], air => ({ theme: S.wear.theme, air: air === 'theme' ? '' : air }));
+function gallery(path, all, data) {
+  return h('div', { class: 'tiles' }, all.map(({ name, label }) => {
+    const c = h('canvas', { width: 256, height: 128 }), rest = () => paint(c, C.render('calm', name === 'storm' ? 7410 : 3400, { data: data(name) }));
+    let drawn;
+    const el = h('button', { type: 'button', class: 'tile', onclick: () => set(path, name),
+      onmouseenter: () => Object.assign(hovered, { canvas: c, scene: 'calm', ...data(name), since: performance.now() - 1900 }), onmouseleave: () => { hovered.canvas = null; rest(); } },
+      h('span', {}, c), h('em', {}, label));
+    updates.push(() => { el.setAttribute('aria-pressed', at(S, path) === name); const now = JSON.stringify(data(name)); if (now !== drawn) { drawn = now; rest(); } });
     return el;
   }));
 }
@@ -459,7 +474,16 @@ const PAGES = {
       h('section', {}, h('h2', {}, 'Buttons, if you like'), h('div', { class: 'group' }, wire('Next screen', 'D2'), wire('Previous song', 'D3'), wire('Pause', 'D4'), wire('Next song', 'D5'), wire('Other side of each', 'GND')),
         h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen works like on the Pico. The Arduino is too small to draw Grodd itself, so this PC draws. When the PC is off, Grodd sleeps and says so.'))];
   } },
-  themes: { name: 'Themes', color: '#bf5af2', icon: '<path d="M8 2a6 6 0 1 0 0 12c1.300 0 1.500-.900 1.100-1.700-.500-1 .100-2 1.200-2H12a2 2 0 0 0 2-2C14 4.700 11.300 2 8 2zM5 8h.1M6.500 5h.1M10 5h.1"/>', page: () => {
+  wear: { name: 'Themes', color: '#ff375f', icon: '<path d="M2 12.500h12M3.500 12.500C4 7 6.500 3.500 11 3.500c1.800 0 2.500 1.200 2.500 3M12.500 12.500C12.300 9 11.500 6.500 10 5"/><circle cx="13.500" cy="7.500" r="1"/>', page: () => {
+    const now = h('div', { class: 'row' }, h('div', { class: 'name' }, h('span', {}, 'On right now'), h('span', { class: 'sub' })));
+    updates.push(() => { const today = live?.theme || '', own = S.wear.theme === 'none' ? '' : S.wear.theme; now.hidden = !S.wear.calendar || today === own; now.querySelector('.sub').textContent = `${C.THEMES.find(x => x.name === today)?.label || ''}, because of the date`; });
+    return [h('section', {}, h('h2', {}, 'What everyone wears'), h('div', { class: 'group' }, costumes()), h('p', { class: 'foot' }, 'A theme follows along to every screen, and everyone who shows up wears it too.')),
+      group('Calendar', [toggle('Dress up for the holidays', 'wear.calendar', { sub: 'Switches to a fitting theme at Christmas, New Year, Easter, Midsummer, Halloween and more. The rest of the year it wears what you picked above.' }), now]),
+      h('section', {}, h('h2', {}, 'Weather'), h('div', { class: 'group' },
+        toggle('Match the weather outside', 'wear.outside', { sub: () => !S.wear.outside ? 'Rain on the screen when it rains outside' : S.weather.on && live?.weather.ready ? `${C.WEATHERS.find(x => x.name === live.air)?.label || ''} right now` : `${S.weather.on ? 'Pick a town' : 'Turn on the weather'} under Clock & Weather first. Until then it shows what you pick here.` }), airs()),
+        h('p', { class: 'foot' }, 'Goes with any theme, or none. When it matches the weather outside, that goes before what you pick here.'))];
+  } },
+  themes: { name: 'Appearance', color: '#bf5af2', icon: '<path d="M8 2a6 6 0 1 0 0 12c1.300 0 1.500-.900 1.100-1.700-.500-1 .100-2 1.200-2H12a2 2 0 0 0 2-2C14 4.700 11.300 2 8 2zM5 8h.1M6.500 5h.1M10 5h.1"/>', page: () => {
     const T = () => S.theme, styles = [['macos', 'macOS'], ['windows', 'Windows'], ['material', 'Material You']];
     const press = (el, on) => { updates.push(() => el.setAttribute('aria-pressed', on())); return el; };
     const peek = s => { const i = () => h('i'); return h('span', { class: 'peek', 'data-style': s }, h('span', {}, [0, 1, 2, 3].map(() => h('span', {}, i()))), h('span', {}, [0, 1, 2].map(() => h('span', { class: 'r' }, i(), h('u'))))); };
@@ -468,7 +492,7 @@ const PAGES = {
     updates.push(() => { if (T().color[0] === '#') any.value = T().color; });
     const scheme = (c, name) => press(h('button', { type: 'button', class: 'scheme', onclick: () => set('theme.color', c) }, h('span', { class: 'swatch', 'data-color': c }), name), () => T().color === c);
     return [h('section', {}, h('h2', {}, 'Style'), h('div', { class: 'group' }, h('div', { class: 'styles' }, styles.map(([s, name]) => press(h('button', { type: 'button', class: 'style', onclick: () => set('theme.style', s) }, peek(s), h('em', {}, name)), () => T().style === s))))),
-      group('Colours', [choose('Appearance', 'theme.mode', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']]),
+      group('Colours', [choose('Light or dark', 'theme.mode', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']]),
         row('Colour', h('div', { class: 'swatches' }, ['blue', 'teal', 'green', 'yellow', 'orange', 'red', 'pink', 'purple', 'graphite'].map(c => swatch(c, cap(c))), press(h('span', { class: 'swatch any' }, any), () => T().color[0] === '#'))),
         h('div', { class: 'row' }, scheme('nightcity', 'Night City'), scheme('vice', 'Vice'), scheme('overworld', 'Overworld')),
         toggle('Tint the whole window', 'theme.tint', { when: () => T().style !== 'material' && !Object.values(SCHEMES).includes(T().color) }),
@@ -521,7 +545,7 @@ async function addMusic() {
 
 // -------------------------------------------------------------- navigation
 let current = 'companion', index = [];
-const ORDER = [['games', 'music', 'programs'], ['clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'arduino', 'general']];
+const ORDER = [['wear', 'games', 'music', 'programs'], ['clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'arduino', 'general']];
 function show(id, keep) {
   const top = keep ? $('main').scrollTop : 0;
   current = id; updates = [];

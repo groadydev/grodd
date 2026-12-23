@@ -42,6 +42,10 @@ pub struct State {
     pub beat: Option<(f64, f64)>,
     /// What it wears for this music, if anything.
     pub dress: String,
+    /// The theme that everyone wears, or nothing.
+    pub theme: String,
+    /// The weather on the screen: a name, "none", or nothing for what goes with the theme.
+    pub air: String,
     #[serde(skip)]
     pub song: Option<Playing>,
     /// The view that was chosen with the button.
@@ -69,6 +73,34 @@ pub struct Engine {
     /// Since when you have been at the PC, for reminders.
     active_since: Option<f64>,
     spoken: (String, i64, String),
+}
+
+/// The month and day of Easter Sunday.
+fn easter(year: i32) -> (i32, i32) {
+    let (a, b, c) = (year % 19, year / 100, year % 100);
+    let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30;
+    let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7;
+    let n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114;
+    (n / 31, n % 31 + 1)
+}
+
+/// The theme that goes with a day, if there is one.
+fn season(t: Today) -> Option<&'static str> {
+    let (month, day, days) = (t.month as i32, t.day as i32, |m: i32, d: i32| m * 31 + d);
+    let (m, d) = easter(t.year as i32);
+    // From Good Friday to Easter Monday. March has 31 days, so this counts right.
+    if (days(m, d) - 2..=days(m, d) + 1).contains(&days(month, day)) { return Some("easter") }
+    Some(match (month, day) {
+        (12, 31) | (1, 1) => "newyear",
+        (12, _) => "winter",
+        (2, 14) => "valentine",
+        (6, 19..=25) if t.weekday == 5 => "midsummer", // the eve, always a Friday, and the day after
+        (6, 20..=26) if t.weekday == 6 => "midsummer",
+        (6, 15..) | (7, _) | (8, ..=15) => "summer",
+        (10, 25..) => "halloween",
+        (9, 15..) | (10 | 11, _) => "autumn",
+        _ => return None,
+    })
 }
 
 /// Is "HH:MM" between two others? They may be on each side of midnight.
@@ -217,7 +249,9 @@ impl Engine {
         let resting = scene == "asleep" || asleep && view != "character" && self.note.is_none() && self.focus.is_none();
         let look = self.screen(s, today, resting, untouched);
         self.dark = look.off;
-        let mut out = State { reason, info, look, pinned: self.pin.as_ref().map(|p| p.0.clone()), view: view.into(), song: self.song.clone(), playing, timer, announce: true, beat: seen.music.as_ref().and_then(|m| m.beat), dress: seen.music.as_ref().map_or(String::new(), |m| m.dress.clone()), ..State::default() };
+        let wear = s.on("wear.calendar").then(|| season(today)).flatten().unwrap_or(s.text("wear.theme"));
+        let air = match weather { Some((_, sky)) if s.on("wear.outside") => sky, _ => s.text("wear.air") };
+        let mut out = State { reason, info, look, air: if air == "theme" { String::new() } else { air.into() }, theme: if wear == "none" { String::new() } else { wear.into() }, pinned: self.pin.as_ref().map(|p| p.0.clone()), view: view.into(), song: self.song.clone(), playing, timer, announce: true, beat: seen.music.as_ref().and_then(|m| m.beat), dress: seen.music.as_ref().map_or(String::new(), |m| m.dress.clone()), ..State::default() };
         if OUTFITS.contains(&&*scene) {
             let on = |key: &str| s.on(&format!("games.{scene}.{key}"));
             out.wanted = found.wanted.filter(|_| on("stars"));
@@ -303,7 +337,7 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("companion-test-{}-{name}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let mut w = World { e: Engine::default(), s: Settings::default(), seen: Seen::default(), weather: None, now: 1_000_055.0,
-                today: Today { hour: 13, minute: 5, weekday: 2, day: 22, month: 12 }, dir };
+                today: Today { hour: 13, minute: 5, weekday: 2, day: 22, month: 12, year: 2026 }, dir };
             w.see();
             w
         }
@@ -523,6 +557,44 @@ mod tests {
         assert_eq!(w.press().see().scene, "clock");
         assert_eq!(w.press().see().scene, "focus");
         assert_ne!(w.see().info.left, "25:00");
+    }
+
+    #[test]
+    fn has_weather_on_the_screen() {
+        let mut w = World::new("air");
+        assert_eq!(w.see().air, "", "what goes with the theme");
+        assert_eq!(w.set(json!({"wear": {"air": "hail", "theme": "cat"}})).see().air, "hail");
+        assert!(pico::lines(&w.see(), w.now, 0x0234).contains("\ntheme\tcat\thail\n"));
+        assert_eq!(w.set(json!({"wear": {"air": "sunny"}})).see().air, "hail", "only weather that exists");
+        assert_eq!(w.set(json!({"wear": {"outside": true}})).see().air, "hail", "until there is weather outside");
+        for sky in ["sun", "moon", "cloud", "fog", "rain", "storm", "snow"] {
+            w.weather = Some((3.0, sky));
+            assert_eq!(w.see().air, sky);
+            assert!(scene::themes::Air::names().any(|a| a == sky));
+        }
+        assert_eq!(w.set(json!({"wear": {"outside": false, "air": "none"}})).see().air, "none");
+    }
+
+    #[test]
+    fn wears_a_theme() {
+        let mut w = World::new("wears");
+        assert_eq!(w.see().theme, "");
+        assert_eq!(w.set(json!({"wear": {"theme": "pirate"}})).see().theme, "pirate");
+        assert!(w.set(json!({"wear": {"theme": "nonsense"}})).see().theme == "pirate", "only themes that exist");
+        let s = w.see();
+        assert!(pico::lines(&s, w.now, 0x0234).contains("\ntheme\tpirate\t\n") && !pico::lines(&s, w.now, 0x0233).contains("theme"));
+        // The calendar goes first, and what was picked is for the other days.
+        assert_eq!(w.set(json!({"wear": {"calendar": true}})).see().theme, "winter");
+        for (year, month, day, weekday, want) in [
+            (2026, 12, 31, 4, "newyear"), (2027, 1, 1, 5, "newyear"), (2027, 1, 2, 6, "pirate"), (2027, 2, 14, 0, "valentine"),
+            (2027, 3, 25, 4, "pirate"), (2027, 3, 26, 5, "easter"), (2027, 3, 29, 1, "easter"), (2027, 3, 30, 2, "pirate"),
+            (2026, 4, 3, 5, "easter"), (2026, 4, 6, 1, "easter"), (2026, 6, 19, 5, "midsummer"), (2026, 6, 20, 6, "midsummer"), (2026, 6, 21, 0, "summer"),
+            (2026, 8, 16, 0, "pirate"), (2026, 9, 15, 2, "autumn"), (2026, 10, 31, 6, "halloween"), (2026, 11, 1, 0, "autumn"),
+        ] {
+            w.today = Today { year, month, day, weekday, ..w.today };
+            assert_eq!(w.see().theme, want, "{year}-{month}-{day}");
+        }
+        assert_eq!([2024, 2025, 2026, 2027, 2038].map(easter), [(3, 31), (4, 20), (4, 5), (3, 28), (4, 25)]);
     }
 
     #[test]

@@ -41,6 +41,7 @@
   <div class="row"><span>Screens</span><div class="set" id="screens"></div></div>
   <div class="row" id="skyrow" hidden><span>Weather</span><div class="set" id="skies"></div></div>
   <div class="row"><span>Panel</span><div class="set" id="panels"></div></div>
+  <div class="row"><span>Theme</span><div class="set" id="themes"></div></div>
   <div class="row"><span>Real size</span><div class="actual"><div><canvas id="small" width="128" height="64" aria-hidden="true"></canvas></div><p>About the size of a 0.96 inch panel on most monitors.</p></div></div>
 </main>
 <script>/*COMPANION*/</script>
@@ -54,7 +55,7 @@ function go(name) { from = now === name || name === 'boot' ? null : now; now = n
 function buttons(box, names, pick, label = n => n[0].toUpperCase() + n.slice(1)) {
   names.forEach(n => { const b = document.createElement('button'); b.textContent = label(n); b.dataset.v = n; b.onclick = () => { pick(n); sync(); }; $(box).append(b); });
 }
-let wanted = '3';
+let wanted = '3', theme = 'none';
 const SAMPLE = { cyberpunk: ['The Rescue', 'Playing for Time'], gta: ['Mission name', 'A longer mission name'] };
 const fresh = () => ({ mission: null, missionAt: -Infinity, dead: false, deadAt: -Infinity, profile: null, profileAt: -Infinity });
 let tier = 0;
@@ -66,6 +67,7 @@ buttons('screens', ['boot', ...C.SCREENS, 'music', 'player'], pick, n => n === '
 buttons('wanted', ['0', '1', '2', '3', '4', '5', '6'], n => { wanted = n; sync(); });
 buttons('profiles', C.PROFILES, n => act(at => { manual.profile = tier = C.PROFILES.indexOf(n); manual.profileAt = at; manual.dead = false; }));
 buttons('skies', C.SKIES, n => { sky = n; });
+buttons('themes', ['none', ...C.THEMES.map(t => t.name)], n => { theme = n; }, n => C.THEMES.find(t => t.name === n)?.label || 'None');
 buttons('panels', Object.keys(PANELS), n => { panel = n; });
 function sync() {
   const max = C.MAX_STARS[now];
@@ -73,7 +75,7 @@ function sync() {
   $('profilerow').hidden = now !== 'gta';
   $('die').setAttribute('aria-pressed', manual.dead);
   for (const b of $('wanted').children) b.hidden = +b.dataset.v > max;
-  const cur = { profiles: C.PROFILES[manual.profile], wanted: String(Math.min(+wanted, max || 6)), moods: now, outfits: now, screens: now, skies: sky, panels: panel };
+  const cur = { profiles: C.PROFILES[manual.profile], wanted: String(Math.min(+wanted, max || 6)), moods: now, outfits: now, screens: now, skies: sky, panels: panel, themes: theme };
   for (const id in cur) for (const b of $(id).children) b.setAttribute('aria-pressed', b.dataset.v === cur[id]);
   $('skyrow').hidden = now !== 'weather';
 }
@@ -83,7 +85,7 @@ function tick(t) {
   const since = t - changed;
   if (now === 'boot' && auto && since > 3400) go('calm');
   const s = manual;
-  const f = C.render(now, t, { from, seed, since: Math.max(0, since), local: Math.max(0, since), data: { ...(['music', 'player'].includes(now) ? C.SONG : {}), pos: C.SONG.pos + since, beat: t, period: 560, sky, temp: TEMPS[sky], wanted: +wanted,
+  const f = C.render(now, t, { from, seed, since: Math.max(0, since), local: Math.max(0, since), data: { ...(['music', 'player'].includes(now) ? C.SONG : {}), pos: C.SONG.pos + since, beat: t, period: 560, theme, sky, temp: TEMPS[sky], wanted: +wanted,
     mission: s.mission, missionAge: t - s.missionAt, dead: s.dead, deadAge: Math.max(0, t - s.deadAt),
     profile: s.profile, profileAge: Math.max(0, t - s.profileAt) } });
   big.fillStyle = '#050608'; big.fillRect(0, 0, 1024, 512);

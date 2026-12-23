@@ -20,6 +20,8 @@ when it sleeps.
 Open `index.html` in a browser to try every mood and screen, animated.
 
 ![Moods](images/moods.png)
+![Themes](images/themes.png)
+![Weather](images/weather.png)
 ![Screens](images/screens.png)
 
 ## Build it
@@ -182,6 +184,19 @@ Professional, and more violent at every step down to Irredeemable.
 Install or remove them under Games in the app. Without the mods, only the outfits
 and lines are shown. Cyber Engine Tweaks must support your game version: after a
 game update, update it too.
+
+### Themes
+
+Under Themes in the app you choose what everyone wears: santa hats with snow, witch hats
+with bats, flower crowns, crab hats and more, 21 in all. The theme follows along to every
+screen, and Grodd keeps its sprout on top. It can also dress up for the holidays by
+itself, going by the date on your PC.
+
+The weather on the screen can be picked by itself too: sunshine, a clear night, clouds,
+fog, rain, thunder, snow, hail, wind or falling leaves, with any theme or none. A switch
+makes it match the weather outside, once you have picked a town.
+
+A Pico needs firmware 2.34 for all this. An Arduino needs nothing new.
 
 ## Design rules
 

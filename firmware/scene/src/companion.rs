@@ -1,5 +1,6 @@
 //! Follows the messages from the PC and decides what to show.
 use crate::words::TITLE_MAX;
+use crate::themes::{Air, Theme};
 use crate::{render, Cover, Data, Crowd, Frame, Info, Scene, Sky, Song, COVER, LONG_AGO, TALK_EVERY, TALK_FIRST, TALK_LAST};
 
 /// Every scene stays at least this long: the wake-up plays to its end, and
@@ -69,6 +70,8 @@ pub struct Companion {
     /// When there was a beat, and the time between beats.
     beat: (i64, i64),
     dress: Crowd,
+    theme: Option<&'static Theme>,
+    air: Option<&'static Air>,
     title: Text<64>,
     artist: Text<64>,
     /// When the song would have started, or how far it is when it is paused.
@@ -83,7 +86,7 @@ impl Companion {
     pub fn new(now: i64) -> Self {
         Companion {
             scene: Scene::Boot, from: None, changed: now, seed: 0, heard: None, began: now, say: Text::EMPTY,
-            dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO, beat: (0, 0), dress: Crowd::NOBODY,
+            dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO, beat: (0, 0), dress: Crowd::NOBODY, theme: None, air: None,
             title: Text::EMPTY, artist: Text::EMPTY, song_at: 0, paused: true, length: 0, cover: None,
             look: Look { brightness: 0x8f, flip: false, invert: false, off: false },
             now: State {
@@ -127,6 +130,11 @@ impl Companion {
             ("beat", 2..) => {
                 self.beat = (now + number(p[0], 5000).unwrap_or(0), number(p[1], 5000).unwrap_or(0));
                 self.dress = Crowd::from_names(p[3]);
+            }
+            // The name of a theme, or nothing, and of the weather, see Air::choose.
+            ("theme", 1..) => {
+                self.theme = Theme::from_name(p[0]);
+                self.air = Air::choose(p[1], self.theme);
             }
             // Title, artist, how far it is and how long, in milliseconds, and a 1 when paused.
             ("song", 5..) => {
@@ -185,7 +193,7 @@ impl Companion {
             wanted: s.wanted, mission: s.mission.get(), dead: s.dead, profile: s.profile,
             mission_age: if s.announce { now - self.mission_at } else { LONG_AGO },
             dead_age: now - self.dead_at, profile_age: now - self.profile_at,
-            beat: if self.beat.1 > 0 { (now - self.beat.0).rem_euclid(self.beat.1) } else { 0 }, period: self.beat.1, dress: self.dress,
+            beat: if self.beat.1 > 0 { (now - self.beat.0).rem_euclid(self.beat.1) } else { 0 }, period: self.beat.1, dress: self.dress, theme: self.theme, air: self.air,
             song: Song { title: self.title.get(), artist: self.artist.get(), pos: if self.paused { self.song_at } else { now - self.song_at }, length: self.length, paused: self.paused, cover: self.cover.as_ref() },
             every: s.every, who: s.who.get(), say: self.say.get(),
             info: Info {
