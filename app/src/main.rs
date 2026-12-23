@@ -7,6 +7,7 @@
 
 mod arduino;
 mod beat;
+mod cover;
 mod engine;
 mod mods;
 mod pico;
@@ -150,7 +151,9 @@ impl App {
 
     /// The button on the Pico or Arduino, or a click on the picture in the window.
     pub fn press(&self) {
-        self.engine.lock().unwrap().press(self.now());
+        let next = self.engine.lock().unwrap().press(&self.settings(), self.now());
+        // It changes even when it cannot be saved.
+        if let Some(view) = next { let _ = self.change(|s| s.with(&json!({"view": view}))); }
         self.think();
     }
 
@@ -166,6 +169,9 @@ impl App {
                 let mut out = serde_json::to_value(&*self.state.lock().unwrap()).unwrap();
                 let music = self.music.lock().unwrap().clone();
                 out["music"] = music.map_or(Value::Null, |m| json!({"name": m.name, "title": m.title, "heard": m.heard, "period": m.beat.map(|b| (b.1 * 1000.0).round()), "next": m.beat.map(|b| (b.0 - self.now()).rem_euclid(b.1) * 1000.0)}));
+                let song = self.state.lock().unwrap().song.clone();
+                out["song"] = song.map_or(Value::Null, |p| json!({"title": p.song.title, "artist": p.song.artist, "pos": (p.at(self.now()) * 1000.0).round(), "length": (p.song.length * 1000.0).round(), "paused": p.held.is_some(),
+                    "cover": p.song.cover.map(|c| c.map(|r| format!("{r:011x}")).to_vec())}));
                 out["songs"] = self.songs.lock().unwrap().count().into();
                 out["update"] = self.update.lock().unwrap().status();
                 out["device"] = self.pico.lock().unwrap().status();
@@ -200,7 +206,10 @@ impl App {
             "forget" => self.songs.lock().unwrap().forget(),
             "sounds" => return Ok(json!({"programs": sound::programs().iter().map(|(exe, loud)| json!({"exe": exe, "loud": loud, "known": watch::music_app(&self.settings(), exe).is_some()})).collect::<Vec<_>>()})),
             "say" => engine(&|e, s, now| e.say(s, &plain(text("text")).chars().take(48).collect::<String>(), now)),
-            "focus" => engine(&|e, s, now| e.control(s, text("action"), now)),
+            "focus" => {
+                engine(&|e, s, now| e.control(s, text("action"), now));
+                if text("action") == "start" { self.change(|s| s.with(&json!({"view": "focus"})))?; }
+            }
             "press" => self.press(),
             "hold" => {
                 let small = |key: &str, most| q[key].as_u64().filter(|n| *n <= most).map(|n| n as u8);

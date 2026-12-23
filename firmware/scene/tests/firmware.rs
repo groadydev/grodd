@@ -1,7 +1,7 @@
 //! What the firmware does apart from drawing. Run: cargo test
 use embedded_hal::i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation};
 use scene::display::Display;
-use scene::{render, Companion, Data, Frame, Info, Look, Scene};
+use scene::{render, Companion, Cover, Data, Frame, Info, Look, Scene, Song};
 use std::{cell::RefCell, rc::Rc};
 
 const PLAIN: Look = Look { brightness: 100, flip: false, invert: false, off: false };
@@ -109,7 +109,7 @@ fn sleeps_when_there_is_no_pc() {
 #[test]
 fn draws_anything_without_crashing() {
     let title = |n: usize| "Ww i. ~!".bytes().cycle().take(n).map(char::from).collect::<String>();
-    for scene in ["gta", "cyberpunk", "minecraft", "love", "music", "controller", "keyboard", "clock", "weather", "focus", "message"] {
+    for scene in ["gta", "cyberpunk", "minecraft", "love", "music", "player", "controller", "keyboard", "clock", "weather", "focus", "message"] {
         for n in 0..=100 {
             let mut c = Companion::new(0);
             c.show(3400, n as u32);
@@ -118,6 +118,8 @@ fn draws_anything_without_crashing() {
             let x = title(n);
             tell(&mut c, &format!("talk\t{n}\t{x}\t{x}"), 3550);
             tell(&mut c, &format!("info\t{x}\t{x}\t{x}\tsun\t{x}\t{n}\t{x}\t{x}"), 3550);
+            tell(&mut c, &format!("song\t{x}\t{x}\t{}\t{}\t{}", n * 9999, n * n * 9999, n % 2), 3550);
+            tell(&mut c, &format!("cover\t{n}\t{}", "f".repeat(n * 7)), 3550);
             tell(&mut c, &format!("companion\t{scene}\t6\t0\t{}\t{}", n % 5, title(n)), 3600);
             // far ahead too: a month of running
             for t in (3600..9000).step_by(600).chain([2_600_000_000]) { c.show(t, 0); }
@@ -214,4 +216,27 @@ fn nods_on_the_beat() {
         tell(&mut c, unknown, 7000);
         assert!(c.show(7100, 0).rows == want(7100, 0, 0), "{unknown}");
     }
+}
+
+#[test]
+fn plays_the_song() {
+    let mut c = Companion::new(0);
+    let cover: Cover = std::array::from_fn(|y| (y as u64 * 0x1234567) & 0xfff_ffff_ffff);
+    let send = |c: &mut Companion, song: &str, now| {
+        tell(c, song, now);
+        for (rows, i) in cover.chunks(11).zip(0..) { tell(c, &format!("cover\t{}\t{}", i * 11, rows.iter().map(|r| format!("{r:011x}")).collect::<String>()), now) }
+        tell(c, "companion\tplayer\t-\t0\t-\t", now);
+    };
+    send(&mut c, "song\tA song\tSomeone\t61000\t200000\t0", 100);
+    c.show(3400, 0);
+    send(&mut c, "song\tA song\tSomeone\t61000\t200000\t0", 5000);
+    let song = Song { title: b"A song", artist: b"Someone", pos: 63000, length: 200_000, paused: false, cover: Some(&cover) };
+    let want = |t, song| render(Scene::Player, None, t, t - 3400, 0, &Data { song, ..Data::default() }).rows;
+    assert!(c.show(7000, 0).rows == want(7000, song), "it goes on by itself between messages");
+    send(&mut c, "song\tA song\tSomeone\t64000\t200000\t1", 7000);
+    assert!(c.show(7900, 0).rows == want(7900, Song { pos: 64000, paused: true, ..song }), "and not when paused");
+    tell(&mut c, "cover\t0\t", 8000);
+    assert!(c.show(8000, 0).rows == want(8000, Song { pos: 64000, paused: true, cover: None, ..song }));
+    tell(&mut c, "song\t\t\t0\t0\t1", 8000);
+    assert!(c.show(8000, 0).rows == want(8000, Song::default()));
 }

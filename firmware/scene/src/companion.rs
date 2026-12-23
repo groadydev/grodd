@@ -1,6 +1,6 @@
 //! Follows the messages from the PC and decides what to show.
 use crate::words::TITLE_MAX;
-use crate::{render, Data, Crowd, Frame, Info, Scene, Sky, LONG_AGO, TALK_EVERY, TALK_FIRST, TALK_LAST};
+use crate::{render, Cover, Data, Crowd, Frame, Info, Scene, Sky, Song, COVER, LONG_AGO, TALK_EVERY, TALK_FIRST, TALK_LAST};
 
 /// Every scene stays at least this long: the wake-up plays to its end, and
 /// others open their eyes before the next one.
@@ -69,6 +69,13 @@ pub struct Companion {
     /// When there was a beat, and the time between beats.
     beat: (i64, i64),
     dress: Crowd,
+    title: Text<64>,
+    artist: Text<64>,
+    /// When the song would have started, or how far it is when it is paused.
+    song_at: i64,
+    paused: bool,
+    length: i64,
+    cover: Option<Cover>,
     look: Look,
 }
 
@@ -77,6 +84,7 @@ impl Companion {
         Companion {
             scene: Scene::Boot, from: None, changed: now, seed: 0, heard: None, began: now, say: Text::EMPTY,
             dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO, beat: (0, 0), dress: Crowd::NOBODY,
+            title: Text::EMPTY, artist: Text::EMPTY, song_at: 0, paused: true, length: 0, cover: None,
             look: Look { brightness: 0x8f, flip: false, invert: false, off: false },
             now: State {
                 scene: Scene::Calm, wanted: None, dead: false, profile: None, mission: Text::EMPTY, announce: true,
@@ -120,6 +128,25 @@ impl Companion {
                 self.beat = (now + number(p[0], 5000).unwrap_or(0), number(p[1], 5000).unwrap_or(0));
                 self.dress = Crowd::from_names(p[3]);
             }
+            // Title, artist, how far it is and how long, in milliseconds, and a 1 when paused.
+            ("song", 5..) => {
+                (self.title, self.artist, self.paused) = (Text::new(p[0]), Text::new(p[1]), p[4] == "1");
+                let pos = number(p[2], 360_000_000).unwrap_or(0);
+                self.song_at = if self.paused { pos } else { now - pos };
+                self.length = number(p[3], 359_999_000).unwrap_or(0);
+            }
+            // Some rows of the cover, from this one on, 11 hex digits each. Without
+            // them there is no cover.
+            ("cover", 2..) => {
+                let from = number(p[0], COVER as i64 - 1).unwrap_or(0) as usize;
+                if p[1].is_empty() { self.cover = None } else {
+                    let cover = self.cover.get_or_insert([0; COVER as usize]);
+                    for (row, i) in cover[from..].iter_mut().zip(0..) {
+                        let Some(bits) = p[1].get(i * 11..i * 11 + 11).and_then(|h| u64::from_str_radix(h, 16).ok()) else { break };
+                        *row = bits;
+                    }
+                }
+            }
             ("companion", 5..) => {
                 let Some(scene) = Scene::from_name(p[0]) else { return };
                 let mission = Text::new(p[4]);
@@ -159,6 +186,7 @@ impl Companion {
             mission_age: if s.announce { now - self.mission_at } else { LONG_AGO },
             dead_age: now - self.dead_at, profile_age: now - self.profile_at,
             beat: if self.beat.1 > 0 { (now - self.beat.0).rem_euclid(self.beat.1) } else { 0 }, period: self.beat.1, dress: self.dress,
+            song: Song { title: self.title.get(), artist: self.artist.get(), pos: if self.paused { self.song_at } else { now - self.song_at }, length: self.length, paused: self.paused, cover: self.cover.as_ref() },
             every: s.every, who: s.who.get(), say: self.say.get(),
             info: Info {
                 time: s.time.get(), date: s.date.get(), temp: s.temp.get(), sky: s.sky,

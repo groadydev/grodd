@@ -367,9 +367,9 @@ mod tests {
     #[test]
     fn an_uno_shows_the_same_picture() {
         let (mut link, mut c) = (uno(), Companion::new(0));
-        let info = "look\t200\t0\t0\t0\t1\ninfo\t13:05\tTue 22 Dec\t-3\tsnow\t24:10\t40\t1/4\tTime for a stretch?\nbeat\t100\t500\t1\tyeezus\n";
+        let info = "look\t200\t0\t0\t0\t1\ninfo\t13:05\tTue 22 Dec\t-3\tsnow\t24:10\t40\t1/4\tTime for a stretch?\nbeat\t100\t500\t1\tyeezus\nsong\tA long song title to scroll\tSomeone\t5000\t9000\t0\ncover\t0\t0123456789a55555555555aaaaaaaaaaa\n";
         let (mut now, mut slowest) = (0, 0.0f64);
-        for scene in ["calm", "music", "clock", "gta", "weather", "minecraft", "keyboard"] {
+        for scene in ["calm", "music", "player", "clock", "gta", "weather", "minecraft", "keyboard"] {
             for i in 0..45 {
                 now += 33;
                 let f = picture(&if i == 0 { format!("{info}companion\t{scene}\t3\t0\t4\tA job") } else { String::new() }, &mut c, now);

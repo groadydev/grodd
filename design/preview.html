@@ -62,7 +62,7 @@ let manual = fresh(), samples = 1;
 const pick = n => { auto = n === 'boot'; manual = { ...fresh(), mission: SAMPLE[n]?.[0] ?? null, profile: tier }; go(n); };
 buttons('moods', C.MOODS, pick);
 buttons('outfits', [...C.OUTFITS, 'controller', 'keyboard'], pick, n => ({ minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', controller: 'Controller', keyboard: 'Keyboard and mouse' })[n]);
-buttons('screens', ['boot', ...C.SCREENS, 'music'], pick, n => n === 'boot' ? 'Wake up' : n[0].toUpperCase() + n.slice(1));
+buttons('screens', ['boot', ...C.SCREENS, 'music', 'player'], pick, n => n === 'boot' ? 'Wake up' : n[0].toUpperCase() + n.slice(1));
 buttons('wanted', ['0', '1', '2', '3', '4', '5', '6'], n => { wanted = n; sync(); });
 buttons('profiles', C.PROFILES, n => act(at => { manual.profile = tier = C.PROFILES.indexOf(n); manual.profileAt = at; manual.dead = false; }));
 buttons('skies', C.SKIES, n => { sky = n; });
@@ -83,7 +83,7 @@ function tick(t) {
   const since = t - changed;
   if (now === 'boot' && auto && since > 3400) go('calm');
   const s = manual;
-  const f = C.render(now, t, { from, seed, since: Math.max(0, since), local: Math.max(0, since), data: { beat: t, period: 560, sky, temp: TEMPS[sky], wanted: +wanted,
+  const f = C.render(now, t, { from, seed, since: Math.max(0, since), local: Math.max(0, since), data: { ...(['music', 'player'].includes(now) ? C.SONG : {}), pos: C.SONG.pos + since, beat: t, period: 560, sky, temp: TEMPS[sky], wanted: +wanted,
     mission: s.mission, missionAge: t - s.missionAt, dead: s.dead, deadAge: Math.max(0, t - s.deadAt),
     profile: s.profile, profileAge: Math.max(0, t - s.profileAt) } });
   big.fillStyle = '#050608'; big.fillRect(0, 0, 1024, 512);

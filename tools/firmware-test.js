@@ -17,7 +17,7 @@ function add(scene, t, since, o = {}) {
     time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', left: '18:42', pct: 25, round: '2/4', note: 'Time for a stretch?', beat: 0, period: 0, ...o.data };
   const f = C.render(scene, t, { from: o.from, since, local: since, seed: o.seed ?? 0, data: { ...d, mission: d.mission || null, done: d.pct / 100, note: C.wrap(d.note) } });
   lines.push([scene, o.from ?? '-', t, since, o.seed ?? 0, d.wanted ?? '-', +d.dead, d.deadAge, d.profile ?? '-', d.profileAge, d.mission, d.missionAge, d.every, d.who, d.say,
-    d.time, d.date, d.temp, d.sky, d.left, d.pct, d.round, d.note, d.beat, d.period, d.look || '-', hash(f)].join('\t'));
+    d.time, d.date, d.temp, d.sky, d.left, d.pct, d.round, d.note, d.beat, d.period, d.look || '-', d.title || '', d.artist || '', d.pos ?? 0, d.length ?? 0, +!!d.paused, d.cover ? d.cover.join('') : '-', hash(f)].join('\t'));
 }
 const TITLES = ['X', 'The Rescue', 'Nocturne Op55N1', 'WWWWWWWWWWWWWWWWWWWWWWWW', 'A long mission name that keeps going and going and going and going', 'One Wwwwwwwwwwwwwwwwwww two Mmmmmmmmmmmmmmmmmmmmmm three four'];
 for (const s of ['boot', ...C.MOODS]) for (let t = 0; t < 13000; t += 37) add(s, t, t);
@@ -56,7 +56,13 @@ const names = Object.keys(C.ART.LOOK), groups = [2, 3, 4].flatMap(n => names.map
 for (const look of groups) for (let t = 0; t < 3500; t += 97) add('music', t, t, { data: { beat: t + 77, period: t < 2500 ? 500 : 0, look } });
 for (const n of [2, 5, 6, 7, 9, 12, 14]) for (const s of ['music', 'clock']) for (let t = 0; t < 40000; t += 331) add(s, t, t, { data: { beat: t, period: 600, look: names.slice(-n).join('+') + (n === 5 ? '+nobody' : '') } });
 for (const look in C.ART.LOOK) for (let t = 0; t < 7000; t += 23) add('music', t, t, { data: { beat: t + 77, period: t < 5000 ? 500 : 0, look } });
-for (const [from, to] of [['calm', 'music'], ['music', 'controller'], ['controller', 'keyboard'], ['keyboard', 'clock']])
+// The song under the head, and the player.
+const S = C.SONG, SONGS = [S, { ...S, artist: '' }, { ...S, title: 'A much longer title, with (feat. Someone Else)' }, { ...S, cover: null, length: 0 }, { ...S, paused: true }];
+for (const song of SONGS) for (const look of ['', 'kanye', 'donda', 'kanye+jay', 'dropout+cudi+drake']) for (let t = 0; t < 16000; t += 83) add('music', t, t, { data: { ...song, look, beat: t, period: 500 } });
+for (const song of [{}, ...SONGS]) for (let t = 0; t < 16000; t += 41) add('player', t, t, { data: { ...song, pos: t * 13, beat: t, period: t < 8000 ? 500 : 0 } });
+for (const length of [1000, 59999, 600000, 3599000, 3600000, 35999000, 36000000, 359999000]) for (const pos of [0, 0.3, 0.999, 1, 1.2]) add('player', 0, 500, { data: { ...S, length, pos: Math.round(length * pos) } });
+for (let t = 0; t < 4000; t += 47) add('focus', t, t, { data: { round: 'Break' } });
+for (const [from, to] of [['music', 'player'], ['player', 'clock'], ['calm', 'music'], ['music', 'controller'], ['controller', 'keyboard'], ['keyboard', 'clock']])
   for (let s = 0; s < 400; s += 7) add(to, 5000 + s, s, { from, data: { beat: s, period: 500 } });
 const run = spawnSync('cargo', ['run', '--release', '--quiet', '--example', 'compare'], { cwd: path.join(__dirname, '../firmware/scene'), input: lines.join('\n') + '\n', encoding: 'utf8' });
 process.stdout.write(run.stdout || ''); process.stderr.write(run.stderr || String(run.error || ''));

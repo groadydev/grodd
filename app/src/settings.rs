@@ -5,6 +5,8 @@ use unicode_normalization::UnicodeNormalization;
 
 pub const MOODS: [&str; 8] = ["calm", "happy", "curious", "surprised", "love", "sad", "focused", "asleep"];
 pub const OUTFITS: [&str; 3] = ["minecraft", "cyberpunk", "gta"];
+/// What the button steps through. The first one is the character itself.
+pub const VIEWS: [&str; 5] = ["character", "player", "clock", "weather", "focus"];
 /// The two general ways to play, for games without an outfit. In the settings both
 /// are "game", since the companion sees for itself which one it is.
 pub const PLAYS: [&str; 2] = ["controller", "keyboard"];
@@ -111,6 +113,7 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("theme.tint", json!(false), Switch),
         ("theme.match", json!(false), Switch),
         ("name", json!("Grodd"), Text(16)),
+        ("view", json!("character"), OneOf(&VIEWS)),
         ("follow", json!(true), Switch),
         ("mood", json!("calm"), Mood),
         ("sleep_minutes", json!(5), Number(0, 240)),
@@ -129,15 +132,11 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("screen.night_to", json!("07:00"), Time),
         ("screen.night_brightness", json!(10), Number(0, 100)),
         ("talk_seconds", json!(30), Number(10, 600)),
-        ("clock.show", json!("sometimes"), OneOf(&["off", "sometimes", "always"])),
         ("clock.hours", json!(24), Hours),
         ("clock.month_first", json!(false), Switch),
         ("weather.on", json!(true), Switch),
         ("weather.town", Value::Null, Town),
         ("weather.unit", json!("C"), OneOf(&["C", "F"])),
-        ("screens.every", json!(60), Number(20, 1800)),
-        ("screens.seconds", json!(10), Number(5, 60)),
-        ("screens.while_working", json!(true), Switch),
         ("focus.work", json!(25), Number(1, 90)),
         ("focus.rest", json!(5), Number(1, 60)),
         ("focus.rounds", json!(4), Number(1, 9)),

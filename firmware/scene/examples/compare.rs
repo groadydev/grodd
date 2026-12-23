@@ -1,5 +1,5 @@
 //! Reads test cases from tools/firmware-test.js and compares every frame.
-use scene::{render, Crowd, Data, Info, Scene, Sky};
+use scene::{render, Cover, Crowd, Data, Info, Scene, Sky, Song};
 use std::io::BufRead;
 
 fn main() {
@@ -8,7 +8,9 @@ fn main() {
         let p: Vec<&str> = line.split('\t').collect();
         let int = |i: usize| p[i].parse::<i64>().unwrap();
         let opt = |i: usize| p[i].parse::<u8>().ok();
+        let cover: Option<Cover> = (p[31] != "-").then(|| std::array::from_fn(|y| u64::from_str_radix(&p[31][y * 11..y * 11 + 11], 16).unwrap()));
         let d = Data {
+            song: Song { title: p[26].as_bytes(), artist: p[27].as_bytes(), pos: int(28), length: int(29), paused: p[30] == "1", cover: cover.as_ref() },
             wanted: opt(5), dead: p[6] == "1", dead_age: int(7), profile: opt(8), profile_age: int(9),
             mission: p[10].as_bytes(), mission_age: int(11),
             beat: int(23), period: int(24), dress: Crowd::from_names(p[25]), every: int(12), who: p[13].as_bytes(), say: p[14].as_bytes(),
@@ -21,9 +23,9 @@ fn main() {
         let mut hash = 0xcbf29ce484222325u64;
         for byte in (0..8).flat_map(|i| f.page(i)) { hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3) }
         frames += 1;
-        if format!("{hash:016x}") != p[26] {
+        if format!("{hash:016x}") != p[32] {
             bad += 1;
-            if bad <= 12 { println!("DIFFERENT {}", p[..23].join(" ")) }
+            if bad <= 12 { println!("DIFFERENT {}", p[..31].join(" ")) }
         }
     }
     println!("{}: {frames} frames, {bad} different", if bad == 0 && frames > 0 { "OK" } else { "FAIL" });

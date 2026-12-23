@@ -152,6 +152,7 @@ option { background: light-dark(#fff, #2c2c2f); color: var(--text) }
 .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--well) }
 .seg button { height: 23px; padding: 0 12px; border: 0; border-radius: 6px; background: none; white-space: nowrap; transition: background var(--quick) }
 .seg [aria-pressed=true] { background: var(--raise); box-shadow: 0 .5px 2.5px rgb(0 0 0 / .22); font-weight: 500 }
+.seg button:disabled { opacity: .4 }
 .seg.wide { display: flex } .seg.wide button { flex: 1 }
 input[type=range] { appearance: none; width: 190px; height: 20px; background: none }
 input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent) var(--at, 50%), var(--well) 0) }

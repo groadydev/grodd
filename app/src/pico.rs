@@ -9,7 +9,7 @@ use windows_sys::Win32::Devices::Communication::{PurgeComm, SetCommTimeouts, COM
 // The IDs, serial number and version set in firmware/pico/src/main.rs.
 const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD";
 const SERIALS: [&str; 2] = ["GRODD", "DESKTOPCOMPANION"]; // the second one up to firmware 2.20
-const FIRMWARE: u16 = 0x0231;
+const FIRMWARE: u16 = 0x0232;
 const IMAGE: &[u8] = include_bytes!("../../firmware/grodd.uf2");
 
 /// What to send. firmware/scene/src/companion.rs reads it.
@@ -18,15 +18,30 @@ pub fn lines(s: &State, now: f64, version: u16) -> String {
     let known = |n: Option<u8>| n.map_or("-".into(), |n| n.to_string());
     let (soon, period) = s.beat.map_or((0, 0), |(at, every)| (((at - now).rem_euclid(every) * 1000.0) as i64, (every * 1000.0).round() as i64));
     let scene = match &*s.scene { // what older firmware does not know yet
-        "music" if version < 0x0220 => "happy",
+        "player" if version < 0x0232 && version >= 0x0220 => "music",
+        "music" | "player" if version < 0x0220 => "happy",
         "controller" | "keyboard" if version < 0x0220 => "focused",
         scene => scene,
     };
+    let mut song = String::new();
+    if version >= 0x0232 {
+        if let Some(p) = &s.song {
+            song = format!("song\t{}\t{}\t{}\t{}\t{}\n", p.song.title, p.song.artist, (p.at(now) * 1000.0) as i64, (p.song.length * 1000.0) as i64, p.held.is_some() as u8);
+        } else { song += "song\t\t\t0\t0\t1\n" }
+        if scene == "player" { // in parts, as a line has to fit in 192 letters
+            match s.song.as_ref().and_then(|p| p.song.cover) {
+                Some(cover) => for (rows, i) in cover.chunks(11).zip(0..) {
+                    song += &format!("cover\t{}\t{}\n", i * 11, rows.iter().map(|r| format!("{r:011x}")).collect::<String>());
+                },
+                None => song += "cover\t0\t\n",
+            }
+        }
+    }
     let text = format!(
-        "look\t{}\t{}\t{}\t{}\t{}\ntalk\t{}\t{}\t{}\ninfo\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\nbeat\t{}\t{}{}\ncompanion\t{}\t{}\t{}\t{}\t{}\n",
+        "look\t{}\t{}\t{}\t{}\t{}\ntalk\t{}\t{}\t{}\ninfo\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\nbeat\t{}\t{}{}\n{}companion\t{}\t{}\t{}\t{}\t{}\n",
         look.brightness, look.flip as u8, look.invert as u8, look.off as u8, s.announce as u8,
         talk.every, talk.who, talk.say, i.time, i.date, i.temp, i.sky, i.left, i.done, i.round, i.note,
-        soon, period, if s.dress.is_empty() { String::new() } else { format!("\t1\t{}", s.dress) }, scene, known(s.wanted), s.dead as u8, known(s.profile), s.mission.as_deref().unwrap_or("").get(..96).unwrap_or(s.mission.as_deref().unwrap_or("")),
+        soon, period, if s.dress.is_empty() { String::new() } else { format!("\t1\t{}", if version < 0x0232 { s.dress.replace("throne", "kanye") } else { s.dress.clone() }) }, song, scene, known(s.wanted), s.dead as u8, known(s.profile), s.mission.as_deref().unwrap_or("").get(..96).unwrap_or(s.mission.as_deref().unwrap_or("")),
     );
     text.chars().map(|c| if c.is_ascii() { c } else { '?' }).collect()
 }

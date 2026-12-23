@@ -178,9 +178,10 @@ pub fn screen(f: &mut Frame, scene: Scene, t: i64, d: &Info, dress: Crowd) {
             f.text(d.sky.name(), PX, 54, 1);
         }
         Scene::Focus => {
-            small_face(f, Scene::Focused, t, None, dress);
-            f.text(b"Focus", PX, 5, 1);
-            f.text(d.round, PX + PW - text_width(d.round), 5, 1);
+            let rest = d.round == b"Break";
+            small_face(f, if rest { Scene::Happy } else { Scene::Focused }, t, None, dress);
+            f.text(if rest { d.round } else { b"Focus" }, PX, 5, 1);
+            if !rest { f.text(d.round, PX + PW - text_width(d.round), 5, 1) }
             big_time(f, d.left, true);
             f.round(PX, 54, PW, 7, 3, true);
             f.round(PX + 1, 55, PW - 2, 5, 2, false);

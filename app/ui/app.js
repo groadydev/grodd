@@ -135,7 +135,7 @@ const seconds = list => list.map(n => [n, n < 60 ? `${n} seconds` : n === 60 ? '
 
 // ---------------------------------------------------------------- the face
 const cap = s => s[0].toUpperCase() + s.slice(1);
-const NAMES = { minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', asleep: 'Asleep', boot: 'Wake up', message: 'Note', focus: 'Focus', controller: 'Controller', keyboard: 'Keyboard and mouse', other: 'Other games' };
+const NAMES = { minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', asleep: 'Asleep', boot: 'Wake up', message: 'Note', focus: 'Focus', controller: 'Controller', keyboard: 'Keyboard and mouse', music: 'Nodding to music', other: 'Other games' };
 const label = s => NAMES[s] || cap(s);
 const MOODS = [...C.MOODS];
 function paint(canvas, frame, { level = 100, off = false, invert = false } = {}) {
@@ -155,6 +155,7 @@ const mirror = {
     if (came || s.mission !== old.mission) this.missionAt = when;
     if (came || s.dead !== old.dead) this.deadAt = when;
     if (came || s.profile !== old.profile) this.profileAt = when;
+    this.songAt = t - (s.song?.pos || 0);
     if (s.music?.period) this.beatAt = t + s.music.next;
     this.now = s;
   },
@@ -171,7 +172,7 @@ const mirror = {
       ...s.info, done: s.info.done / 100, note: C.wrap(s.info.note), wanted: s.wanted, mission: s.mission, dead: s.dead, profile: s.profile,
       missionAge: s.announce ? t - this.missionAt : 1e9, deadAge: t - this.deadAt, profileAge: t - this.profileAt,
       period: s.music?.period || 0, beat: s.music?.period ? ((t - this.beatAt) % s.music.period + s.music.period) % s.music.period : 0,
-      look: s.dress, every: s.talk.every * 1000, who: s.talk.who, say: this.say } });
+      look: s.dress, ...s.song, pos: s.song?.paused ? s.song.pos : t - this.songAt, every: s.talk.every * 1000, who: s.talk.who, say: this.say } });
   }
 };
 const hovered = { canvas: null, scene: null, since: 0 };
@@ -183,12 +184,13 @@ function loop(t) {
   lastFrame = t;
   const f = mirror.frame(), look = live?.look;
   for (const c of document.querySelectorAll('canvas.live, #card canvas')) if (c.offsetParent) paint(c, f, look);
-  if (hovered.canvas?.isConnected) paint(hovered.canvas, C.render(hovered.scene, t - hovered.since + 1500, { data: { beat: t - hovered.since, period: 560 } }));
+  if (hovered.canvas?.isConnected) paint(hovered.canvas, C.render(hovered.scene, t - hovered.since + 1500, { data: { ...EXAMPLE_FOR(hovered.scene), pos: C.SONG.pos + t - hovered.since, beat: t - hovered.since, period: 560 } }));
 }
+const EXAMPLE_FOR = s => s === 'player' ? C.SONG : {};
 const EXAMPLE = { sky: 'sun', temp: '21', done: 0.4, get note() { return [`Hi, I'm ${me()}!`]; }, date: 'Tue 22 Dec' };
 function tiles(scenes) {
   return h('div', { class: 'tiles' }, scenes.map(s => {
-    const c = h('canvas', { width: 256, height: 128 }), rest = () => paint(c, C.render(s, s === 'sad' ? 1000 : 2300, { data: EXAMPLE }));
+    const c = h('canvas', { width: 256, height: 128 }), rest = () => paint(c, C.render(s, s === 'sad' ? 1000 : 2300, { data: { ...EXAMPLE, ...EXAMPLE_FOR(s) } }));
     rest();
     const el = h('button', { type: 'button', class: 'tile', onclick: () => hold(live?.pinned === s ? null : s),
       onmouseenter: () => Object.assign(hovered, { canvas: c, scene: s, since: performance.now() }), onmouseleave: () => { hovered.canvas = null; rest(); } },
@@ -198,6 +200,16 @@ function tiles(scenes) {
   }));
 }
 const demo = { wanted: 3, profile: 0, mission: false, dead: false };
+// The same as the button on the desk, only straight to the one you want.
+const VIEWS = [['character', () => me()], ['player', () => 'Player'], ['clock', () => 'Clock'], ['weather', () => 'Weather'], ['focus', () => 'Focus']];
+async function view(v) { if (live?.pinned) await hold(null); set('view', v); setTimeout(poll, 250); }
+const press = async () => { await attempt('press'); poll(); };
+function views() {
+  const el = segment(VIEWS.map(([v, name]) => [v, name()]), () => live?.pinned ? '' : S.view, view, true);
+  el.setAttribute('aria-label', 'What it shows');
+  updates.push(() => { const w = el.children[3]; w.disabled = !live?.weather.ready; w.title = w.disabled ? 'Pick a town under Clock & Weather first' : ''; });
+  return el;
+}
 async function hold(scene) {
   if (scene === null || scene !== live?.pinned) demo.dead = false;
   await attempt('hold', { scene, wanted: demo.wanted, profile: demo.profile, dead: demo.dead, mission: demo.mission ? 'Example job' : null });
@@ -218,13 +230,13 @@ function notes(text) {
 const me = () => S?.name.trim() || 'Grodd';
 const PAGES = {
   companion: { get name() { return me(); }, page: () => {
-    const title = h('b'), back = h('button', { type: 'button', class: 'link', onclick: () => hold(null) }, 'Back to automatic'), why = h('small');
+    const title = h('b'), back = h('button', { type: 'button', class: 'link', onclick: () => hold(null) }, 'Stop showing this'), why = h('small');
     updates.push(() => {
       title.textContent = away ? 'Something went wrong' : live ? live.reason : 'Starting';
       why.textContent = away ? 'Quit Grodd and start it again' : live?.look.off ? 'The screen is off right now' : live?.device.connected ? 'Live on your Pico' : live?.arduino?.connected ? 'Live on your Arduino' : 'Preview. No Pico or Arduino connected yet';
       back.hidden = !live?.pinned || away; why.hidden = !back.hidden;
     });
-    const set_ = { moods: MOODS, games: [...OUTFITS, ...PLAYS], screens: ['clock', 'weather', 'focus', 'message', 'music', 'boot'] };
+    const set_ = { moods: MOODS, games: [...OUTFITS, ...PLAYS], screens: ['clock', 'weather', 'focus', 'message', 'music', 'player', 'boot'] };
     const pick = k => v => { demo[k] = v; hold(live.pinned); };
     const tries = h('div', { class: 'try' },
       h('label', {}, 'Stars', menu([0, 1, 2, 3, 4, 5, 6].map(n => [n, String(n)]), () => demo.wanted, pick('wanted'))),
@@ -234,11 +246,13 @@ const PAGES = {
     updates.push(() => { tries.hidden = !['gta', 'cyberpunk'].includes(live?.pinned); tries.children[1].hidden = live?.pinned !== 'gta'; tries.lastChild.textContent = demo.dead ? 'Come back' : 'Die'; });
     const say = h('input', { type: 'text', class: 'field wide', maxLength: 48, placeholder: 'Write a note for the screen', 'aria-label': 'Note' });
     return [
-      h('div', { class: 'hero' }, h('button', { type: 'button', class: 'device', title: 'Next screen', 'aria-label': 'Next screen', onclick: async () => { await attempt('press'); poll(); } }, h('span', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
+      h('div', { class: 'hero' }, h('button', { type: 'button', class: 'device', title: 'Next screen', 'aria-label': 'Next screen', onclick: press }, h('span', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
         h('div', { class: 'now' }, title, back, why)),
-      h('section', {}, h('h2', {}, 'Show right now'), h('div', { class: 'group' },
+      h('section', {}, h('div', { class: 'group' }, h('div', { class: 'bar', style: 'padding-bottom:10px' }, views())),
+        h('p', { class: 'foot' }, 'It stays on the one you pick. Clicking the picture, or pressing the button on the Pico or Arduino, goes to the next one. The player joins in once there is music, and the weather once you pick a town.')),
+      h('section', {}, h('h2', {}, 'Try one out'), h('div', { class: 'group' },
         h('div', { class: 'bar' }, segment([['moods', 'Moods'], ['games', 'Games'], ['screens', 'Screens and music']], () => tab, v => { tab = v; redraw(); })), tiles(set_[tab]), tries),
-        h('p', { class: 'foot' }, 'Click one to keep it on the screen, and again to let go. Click the picture above, or press the button on the Pico or Arduino, to step through the character, clock, weather and focus timer.')),
+        h('p', { class: 'foot' }, 'Click one to keep it on the screen, and again to let go.')),
       group(null, [h('form', { class: 'row', onsubmit: e => { e.preventDefault(); if (say.value.trim()) { attempt('say', { text: say.value }); say.value = ''; setTimeout(poll, 60); } } }, say, h('button', { class: 'btn main' }, 'Send'))]),
       group('Behaviour', [
         row('Name', field(() => S.name, async v => { await set('name', v.trim() || 'Grodd'); redraw(); attempt('say', { text: `Hi, I'm ${me()}!` }); setTimeout(poll, 60); }, { maxLength: 16 }), { sub: 'It says hello with its new name' }),
@@ -328,8 +342,9 @@ const PAGES = {
     const mine = h('section', {}, h('h2', {}, 'Your music apps'), list, h('p', { class: 'foot' }, 'Spotify, Apple Music, iTunes, TIDAL, Deezer, YouTube Music, Amazon Music, Qobuz, foobar2000, MusicBee, AIMP, Winamp, Plexamp, Cider and Sonora already work. A browser works too, but then it nods to every sound the browser makes.'));
     updates.push(() => { mine.hidden = !on(); });
     return [
-      group(null, [toggle('Nod along to music', 'music.on', { sub: () => S.follow ? 'Games, notes and the focus timer go first' : `Turn on Follow what I do on the ${me()} page first` }),
-        row('Playing now', h('span', { class: 'sub' }), { when: on, sub: () => live?.playing ? 'Not listening during games' : !m() ? 'Nothing yet' : [m().title && m().title + ', ', m().name] }),
+      group(null, [toggle('Nod along to music', 'music.on', { sub: () => S.follow ? 'Games and notes go first' : `Turn on Follow what I do on the ${me()} page first` }),
+        row('On the screen', segment([['character', 'Nodding'], ['player', 'Player']], () => S.view, view), { when: on, sub: () => S.view === 'player' ? 'The player, with the cover and how far the song is' : S.view === 'character' ? 'Nodding, with the song under it' : `The ${S.view === 'focus' ? 'focus timer' : S.view}` }),
+        row('Playing now', h('span', { class: 'sub' }), { when: on, sub: () => live?.playing && !m() ? 'Not listening during games' : !m() ? 'Nothing yet' : [m().title || live.song?.title ? (m().title || live.song.title) + ', ' : '', m().name] }),
         row('Nodding', [['Half speed', false], ['Double speed', true]].map(([t, f]) => Object.assign(button(t, () => speed(f)), { ariaLabel: t })), { when: () => on() && m() && !live.playing,
           sub: () => m()?.period ? `${Math.round(60000 / m().period)} times a minute${m().heard ? '' : ', from memory'}` : 'Listening for the beat. This takes at least 10 seconds in a new song' })],
         'To find the beat, it listens to the sound your music app makes, only while music plays. On Windows 10 it has to listen to everything your speakers play. It never uses the microphone, and never sends anything anywhere.'),
@@ -349,15 +364,11 @@ const PAGES = {
     input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(look, 350); });
     const w = () => S.weather, on = () => w().on;
     return [
-      group('Clock', [popup('Show the clock', 'clock.show', [['off', 'Never'], ['sometimes', 'Now and then'], ['always', 'Whenever nothing is open']]),
-        choose('Time', 'clock.hours', [[24, '24-hour'], [12, '12-hour']], { when: () => S.clock.show !== 'off' }),
-        choose('Date', 'clock.month_first', [[false, '22 Dec'], [true, 'Dec 22']], { when: () => S.clock.show !== 'off' })]),
+      group('Clock', [choose('Time', 'clock.hours', [[24, '24-hour'], [12, '12-hour']]), choose('Date', 'clock.month_first', [[false, '22 Dec'], [true, 'Dec 22']])]),
       h('section', {}, h('h2', {}, 'Weather'), h('div', { class: 'group' }, toggle('Show the weather', 'weather.on'),
         row('Town', input, { when: on, sub: () => !w().town ? 'Pick one to get the weather' : [w().town.name + (w().town.region ? ', ' + w().town.region : ''), live?.weather.error ? ` (${live.weather.error})` : live?.weather.ready ? ` (${live.info.temp}° now)` : ''] }), found,
         choose('Temperature', 'weather.unit', [['C', '°C'], ['F', '°F']], { when: on })),
-        h('p', { class: 'foot' }, 'Weather by ', h('a', { href: 'https://open-meteo.com/', target: '_blank', rel: 'noreferrer' }, 'Open-Meteo.com'), '. It gets the names you search for, your town\'s position and your internet address, and nothing else.')),
-      group('Now and then', [popup('Come up every', 'screens.every', seconds([20, 30, 45, 60, 120, 300, 600, 1800])), popup('Stay for', 'screens.seconds', seconds([5, 8, 10, 15, 20, 30, 60])),
-        toggle('Also while I use other programs', 'screens.while_working', { sub: 'Never during games' })])];
+        h('p', { class: 'foot' }, 'Weather by ', h('a', { href: 'https://open-meteo.com/', target: '_blank', rel: 'noreferrer' }, 'Open-Meteo.com'), '. It gets the names you search for, your town\'s position and your internet address, and nothing else.'))];
   } },
   focus: { name: 'Focus Timer', color: '#ff9f0a', icon: '<circle cx="8" cy="9" r="5"/><path d="M8 9V6.4M6.4 1.8h3.2M12.2 4.6l.9-.9"/>', page: () => {
     const svg = h('span'); svg.innerHTML = '<svg viewBox="0 0 190 190"><circle class="track" cx="95" cy="95" r="88"/><circle class="part" cx="95" cy="95" r="88" pathLength="100" stroke-dasharray="100"/></svg>';
@@ -374,7 +385,7 @@ const PAGES = {
     });
     return [h('div', { class: 'hero' }, ring, h('div', { class: 'end' }, main, skip, stop)),
       group(null, [popup('Focus for', 'focus.work', minutes([10, 15, 20, 25, 30, 45, 50, 60, 90])), popup('Break for', 'focus.rest', minutes([3, 5, 10, 15, 20, 30])),
-        popup('Rounds', 'focus.rounds', [1, 2, 3, 4, 5, 6, 8].map(n => [n, String(n)]))], `${me()} shows the time left and tells you when to rest. New lengths count from the next round.`)];
+        popup('Rounds', 'focus.rounds', [1, 2, 3, 4, 5, 6, 8].map(n => [n, String(n)]))], `${me()} shows the time left when you press Start, and tells you when to rest. The timer goes on if you change the screen. New lengths count from the next round.`)];
   } },
   notes: { name: 'Notes & Reminders', color: '#30b0c7', icon: '<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5L4.5 14v-2.500H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1zM5 6.300h6M5 8.700h4"/>', page: () => [
     group(null, [popup('Keep notes on the screen for', 'notes.seconds', seconds([5, 8, 12, 20, 30, 60, 120]))], `Send notes from the ${me()} page.`),
@@ -406,7 +417,7 @@ const PAGES = {
       h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND, pin 38'), wire('VCC', '3V3 OUT, pin 36'), wire('SCL', 'GP5, pin 7'), wire('SDA', 'GP4, pin 6')),
         h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins. Unplug the USB cable first, and go by the names printed on your display, since the order varies.')),
       h('section', {}, h('h2', {}, 'Button'), h('div', { class: 'group' }, wire('On the Pico', 'BOOTSEL'), wire('Your own, if you like', 'Between GP6, pin 9, and GND, pin 8')),
-        h('p', { class: 'foot' }, 'Each press shows the next screen: the character, clock, weather, focus timer, and back to the character. The weather is skipped until you pick a town.'))];
+        h('p', { class: 'foot' }, 'Each press shows the next screen: the character, music player, clock, weather, focus timer, and back to the character. Nothing else changes it. The player is skipped until there is music, and the weather until you pick a town. If the screen is dark, the first press only lights it up.'))];
   } },
   arduino: { name: 'Arduino', color: '#00979d', icon: '<path d="M8 8C6.900 6.300 5.900 5.300 4.600 5.300a2.700 2.700 0 0 0 0 5.400C5.900 10.700 6.900 9.700 8 8zM8 8c1.100-1.700 2.100-2.700 3.400-2.700a2.700 2.700 0 0 1 0 5.400C10.100 10.700 9.100 9.700 8 8zM3.700 8h1.800M10.500 8h1.800M11.400 7.100v1.800"/>', page: () => {
     const d = () => live?.arduino || { ports: [] }, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install_arduino'), 'main');
@@ -542,6 +553,7 @@ document.addEventListener('keydown', e => {
 async function poll() {
   try {
     live = await api('state'); mirror.hear(live);
+    if (S && live.view && !waiting) S.view = live.view;
     if (away) { away = false; take(await api('everything')); }
   } catch { away = true; }
   theme();

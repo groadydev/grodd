@@ -23,7 +23,7 @@ use words::{mission_lines, wrap};
 pub const LONG_AGO: i64 = 1 << 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Music, Controller, Keyboard, Clock, Weather, Focus, Message, Alone }
+pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Music, Player, Controller, Keyboard, Clock, Weather, Focus, Message, Alone }
 
 impl Scene {
     pub fn from_name(name: &str) -> Option<Scene> {
@@ -32,7 +32,7 @@ impl Scene {
             "boot" => Boot, "calm" => Calm, "happy" => Happy, "curious" => Curious, "surprised" => Surprised,
             "love" => Love, "sad" => Sad, "focused" => Focused, "asleep" => Asleep,
             "minecraft" => Minecraft, "cyberpunk" => Cyberpunk, "gta" => Gta,
-            "music" => Music, "controller" => Controller, "keyboard" => Keyboard,
+            "music" => Music, "player" => Player, "controller" => Controller, "keyboard" => Keyboard,
             "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message, "alone" => Alone,
             _ => return None,
         })
@@ -53,12 +53,29 @@ pub struct Data<'a> {
     pub beat: i64,
     pub period: i64,
     pub dress: Crowd,
+    pub song: Song<'a>,
     /// Milliseconds between spoken lines, 0 for never.
     pub every: i64,
     /// Who speaks and what, instead of the built-in lines.
     pub who: &'a [u8],
     pub say: &'a [u8],
     pub info: Info<'a>,
+}
+
+/// The rows of a cover. Bit x is the pixel in column x.
+pub type Cover = [u64; COVER as usize];
+pub const COVER: i32 = 44;
+
+/// What is playing. No title means nothing is, and no length means it is unknown.
+#[derive(Clone, Copy, Default)]
+pub struct Song<'a> {
+    pub title: &'a [u8],
+    pub artist: &'a [u8],
+    /// In milliseconds.
+    pub pos: i64,
+    pub length: i64,
+    pub paused: bool,
+    pub cover: Option<&'a Cover>,
 }
 
 /// What the information screens show. Empty means unknown.
@@ -79,7 +96,7 @@ impl Default for Data<'_> {
     fn default() -> Self {
         Data {
             wanted: None, mission: b"", mission_age: LONG_AGO, dead: false, dead_age: LONG_AGO, profile: None,
-            profile_age: LONG_AGO, beat: 0, period: 0, dress: Crowd::NOBODY, every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
+            profile_age: LONG_AGO, beat: 0, period: 0, dress: Crowd::NOBODY, song: Song::default(), every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
         }
     }
 }
@@ -151,8 +168,9 @@ fn mood(scene: Scene) -> Mood {
     }
 }
 
-struct Pose { mini: bool, at: i32, gap: i32, look: Option<(i32, i32)>, open: f64, no_blink: bool, outfit: bool, mouth: bool, dy: i32 }
-const FULL: Pose = Pose { mini: false, at: 64, gap: 24, look: None, open: 1.0, no_blink: false, outfit: false, mouth: true, dy: 0 };
+/// chin is how much further up the mouth goes.
+struct Pose { chin: i32, mini: bool, at: i32, gap: i32, look: Option<(i32, i32)>, open: f64, no_blink: bool, outfit: bool, mouth: bool, dy: i32 }
+const FULL: Pose = Pose { chin: 0, mini: false, at: 64, gap: 24, look: None, open: 1.0, no_blink: false, outfit: false, mouth: true, dy: 0 };
 const MINI: Pose = Pose { mini: true, at: 21, gap: 9, ..FULL };
 
 fn sprout(f: &mut Frame, art: Art, cx: i32, lean: i32) {
@@ -265,7 +283,7 @@ fn face(f: &mut Frame, name: Scene, t: i64, m: Mood, pose: Pose) {
     if pose.mouth {
         let mut art = if mini { m.mouth.1 } else { m.mouth.0 };
         if name == Scene::Asleep && !mini && wave(t, 3600) > 0.0 { art = MOUTH_SMALL }
-        let y = if mini { 47 } else { 54 } - art.len() as i32 / 2 + bob;
+        let y = if mini { 47 } else { 54 } - art.len() as i32 / 2 + bob - pose.chin;
         let x = cx - art[0].len() as i32 / 2 + if mini { 0 } else { round(look.0 as f64 / 3.0) };
         f.art(art, x, y);
     }
@@ -591,7 +609,82 @@ fn group(f: &mut Frame, t: i64, open: f64, all: &[Option<&'static Dress>], n: i3
     }
 }
 
+/// One line of text in a box of its own. What does not fit scrolls: wait, scroll,
+/// wait, start over.
+fn ticker(f: &mut Frame, text: &[&[u8]], t: i64, x0: i32, w: i32, y: i32, middle: bool) {
+    let letters = || text.iter().flat_map(|part| part.iter());
+    let width = letters().map(|&c| glyph(c).len() as i32 + 1).sum::<i32>() - 1;
+    let extra = (width - w).max(0) as i64;
+    let p = t % (5000 + extra * 40);
+    let mut x = x0 + if middle && extra == 0 { (w - width) / 2 } else { 0 } - ((p - 2500).div_euclid(40)).clamp(0, extra) as i32;
+    for &c in letters() {
+        for &bits in glyph(c) {
+            if (x0..x0 + w).contains(&x) {
+                for j in 0..8 { if bits >> j & 1 == 1 { f.set(x, y + j, true) } }
+            }
+            x += 1;
+        }
+        x += 1;
+    }
+}
+
+/// How long the nodding head tells what the button does.
+const HINT: i64 = 5000;
+
 fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
+    nodding(f, t, open, d);
+    let s = &d.song;
+    if s.title.is_empty() { return }
+    f.rows[55..].fill(0); // the song goes under the head
+    if t >= HINT {
+        let all: [&[u8]; 3] = [s.title, b" - ", s.artist];
+        return ticker(f, &all[..if s.artist.is_empty() { 1 } else { 3 }], t - HINT, 0, W, 56, true);
+    }
+    f.round(15, 56, 7, 7, 4, true); // a button being pressed
+    f.round(17, 58, 3, 3, 1, t % 1000 >= 500);
+    f.text(b"Press for player", 27, 56, 1);
+}
+
+/// "1:23" or "1:02:03", at the left or right end of the bottom line.
+fn duration(f: &mut Frame, ms: i64, right: bool) {
+    let s = ms / 1000;
+    let (h, m) = (s / 3600, s / 60 % 60);
+    let digit = |n: i64| b'0' + (n % 10) as u8;
+    let all = [digit(h / 10), digit(h), b':', digit(m / 10), digit(m), b':', digit(s % 60 / 10), digit(s)];
+    let text = &all[if h > 9 { 0 } else if h > 0 { 1 } else if m > 9 { 3 } else { 4 }..];
+    f.text(text, if right { W - text_width(text) } else { 0 }, 56, 1);
+}
+
+/// The classic one: cover, title, artist, dancing bars and how far the song is.
+fn music_player(f: &mut Frame, t: i64, d: &Data) {
+    let s = &d.song;
+    f.rect(0, 0, COVER + 2, COVER + 2, true);
+    f.rect(1, 1, COVER, COVER, false);
+    match s.cover {
+        Some(cover) => for (row, to) in cover.iter().zip(&mut f.rows[1..]) { *to |= ((row & ((1 << COVER) - 1)) as u128) << 1 },
+        None => f.art(NOTE, 16, 17),
+    }
+    ticker(f, &[if s.title.is_empty() { b"No music" } else { s.title }], t, 51, 77, 4, false);
+    if !s.artist.is_empty() { ticker(f, &[s.artist], t, 51, 77, 18, false) }
+    if s.title.is_empty() { return }
+    f.art(if s.paused { PAUSE } else { PLAY }, 51, 35);
+    let kick = if d.period > 0 { 1.0 - (d.beat as f64 / d.period as f64 * 1.6).min(1.0) } else { 0.5 };
+    for i in 0..13 {
+        let k = if s.paused { 0.0 } else { 0.5 + 0.25 * wave(t, 610 + i * 83) + 0.25 * wave(t, 1130 - i * 47) };
+        let n = 1 + round(k * (2.0 + 2.0 * kick) * if i % 4 == 1 { 1.0 } else { 0.85 });
+        for j in 0..n { f.rect(63 + i as i32 * 5, 43 - j * 3, 4, 2, true) }
+    }
+    if s.length <= 0 { return }
+    let pos = s.pos.clamp(0, s.length);
+    let at = round(pos as f64 / s.length as f64 * 123.0);
+    f.rect(0, 51, W, 1, true);
+    f.rect(0, 50, at + 2, 3, true);
+    f.round(at, 49, 5, 5, 2, true);
+    duration(f, pos, false);
+    duration(f, s.length, true);
+}
+
+fn nodding(f: &mut Frame, t: i64, open: f64, d: &Data) {
     let (dress, many) = (d.dress.0[0], d.dress.len());
     let is = |what: fn(&Dress) -> bool| dress.is_some_and(what);
     let n = nod(t, d) >> (many > 1 || is(|l| l.calm)) as i32;
@@ -607,7 +700,7 @@ fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
     if dress.is_none_or(|l| l.eyes) {
         let lids = is(|l| l.lids);
         let wear = Mood { w: 20, h: 22, cheek: if lids { 0.0 } else { 0.55 }, top: if lids { 0.3 } else { 0.0 }, blush: false, ..BASE };
-        face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 14, look: Some((0, 0)), mouth: dress.is_none(), ..FULL });
+        face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 14, look: Some((0, 0)), mouth: dress.is_none(), chin: if d.song.title.is_empty() { 0 } else { 4 + n }, ..FULL });
     }
     if let Some(dress) = dress { dress.draw(f, n, t) }
     if let Some(look) = dress.filter(|l| l.human) {
@@ -902,6 +995,7 @@ fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
         Scene::Boot => boot(f, t),
         Scene::Minecraft | Scene::Cyberpunk | Scene::Gta => game(f, scene, t, lids(open, t), seed, d),
         Scene::Music => music(f, t, lids(open, t), d),
+        Scene::Player => music_player(f, t, d),
         Scene::Controller => controller(f, t, lids(open, t)),
         Scene::Keyboard => keyboard(f, t, lids(open, t)),
         Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message | Scene::Alone => screens::screen(f, scene, t, &d.info, d.dress),

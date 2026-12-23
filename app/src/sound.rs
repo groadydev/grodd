@@ -1,7 +1,7 @@
 //! Hears music, so the companion can nod along. It only listens to what the music
 //! app itself plays, only while it plays, and keeps nothing but the beats. It never
 //! uses the microphone.
-use crate::{beat::{Beat, Tracker, RATE}, settings::Settings, songs::{fingerprint, Guide}, watch, windows::program_of, App};
+use crate::{cover, settings::plain, beat::{Beat, Tracker, RATE}, settings::Settings, songs::{fingerprint, Guide}, watch, windows::program_of, App};
 use std::{mem::{size_of, ManuallyDrop}, sync::{atomic::Ordering::Relaxed, mpsc, Arc, Mutex}, thread::sleep, time::{Duration, Instant}};
 use windows_core::{implement, Interface, Ref, Result};
 use windows::Win32::Media::Audio::{Endpoints::IAudioMeterInformation, *};
@@ -16,7 +16,11 @@ const GAP: Duration = Duration::from_secs(4);
 
 /// What is playing, and when there is a beat, in seconds like App::now.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Music { pub name: String, pub title: Option<String>, pub beat: Option<(f64, f64)>, /** Heard, or only remembered. */ pub heard: bool, pub dress: String }
+pub struct Music { pub name: String, pub title: Option<String>, pub beat: Option<(f64, f64)>, /** Heard, or only remembered. */ pub heard: bool, pub dress: String, pub song: Option<Song> }
+
+/// The song itself, in letters the display has. Lengths are in seconds, 0 for unknown.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Song { pub title: String, pub artist: String, /** When it would have started, like App::now. */ pub began: f64, pub length: f64, pub cover: Option<scene::Cover> }
 
 struct Player { exe: String, process: u32, loud: bool, device: IMMDevice }
 
@@ -138,8 +142,11 @@ fn find(s: &Settings) -> Option<(Player, String)> {
 /// Follows the music for as long as the app runs.
 pub fn run(app: Arc<App>) {
     unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
-    // Not needed during a game, which goes before music.
-    let wanted = || { let s = app.settings(); (s.on("follow") && s.on("music.on") && !app.state.lock().unwrap().playing).then_some(s) };
+    // Not needed during a game, which goes before music, unless the player is on the screen.
+    let wanted = || {
+        let (s, state) = (app.settings(), app.state.lock().unwrap());
+        (s.on("follow") && s.on("music.on") && (!state.playing || state.scene == "player")).then_some(s)
+    };
     loop {
         if let Some((player, name)) = wanted().and_then(|s| find(&s)) {
             let _ = follow(&app, &player, name, &wanted);
@@ -165,7 +172,7 @@ fn dress(artist: &str, title: &str, album: &str) -> String {
     ];
     const ALBUMS: [(&str, &str); 12] = [
         ("college dropout", "dropout"), ("late registration", "late"), ("graduation", "graduation"), ("808s", "heartbreak"),
-        ("dark twisted fantasy", "fantasy"), ("watch the throne", "kanye"), ("yeezus", "yeezus"), ("life of pablo", "pablo"),
+        ("dark twisted fantasy", "fantasy"), ("watch the throne", "throne"), ("yeezus", "yeezus"), ("life of pablo", "pablo"),
         ("kids see ghosts", "kanye"), ("donda", "donda"), ("vultures", "vultures"), ("bully", "ye"),
     ];
     // Michael Jackson looked different up to Thriller. Collections and web players do not
@@ -192,21 +199,37 @@ fn dress(artist: &str, title: &str, album: &str) -> String {
     let is_ben = |text: &str| text.split(['(', '[', '-']).next().unwrap_or("").trim() == "ben";
     let early = is_ben(&album) || is_ben(&song) || EARLY_ALBUMS.iter().any(|a| album.contains(a)) || EARLY_SONGS.iter().any(|s| song.contains(s));
     let his = |all: &[&'static str]| all.iter().copied().find(|n| ["kanye", "ye"].contains(n));
-    let (own, group) = (his(&all), artist.contains("¥$"));
+    let (own, group) = (his(&all), if artist.contains("¥$") { Some("vultures") } else { artist.contains("the throne").then_some("throne") });
     // On his own albums he looks as he did then, and the people he made them with are there too.
     let era = own.and_then(|_| ALBUMS.iter().find(|a| album.contains(a.0)));
     match era.map_or("", |a| a.0) { "watch the throne" => all.push("jay"), "kids see ghosts" => all.push("cudi"), "vultures" => all.push("ty"), _ => {} }
     if let Some((_, end)) = guests { all.extend(faces(&title[end..])) }
     if early { for name in &mut all { if *name == "michael" { *name = "thriller" } } }
     // Kanye always comes first, then everyone in the order they are named.
-    let first = era.map(|a| a.1).or(group.then_some("vultures")).or((own.is_some() && album.split(['(', '[']).next().unwrap_or("").trim() == "ye").then_some("kanye")).or(own).or(his(&all));
+    let first = era.map(|a| a.1).or(group).or((own.is_some() && album.split(['(', '[']).next().unwrap_or("").trim() == "ye").then_some("kanye")).or(own).or(his(&all));
     let mut out: Vec<&str> = first.into_iter().collect();
     for name in all { if !["kanye", "ye"].contains(&name) && !out.contains(&name) { out.push(name) } }
     out.truncate(12);
     out.join("+")
 }
 
-fn now_playing(app: &App, exe: &str) -> Result<Option<Now>> {
+/// The cover of the song that is on. It may come a little after the name, or be the one
+/// from the song before at first, so it looks a few times.
+#[derive(Default)]
+struct Sleeve { song: String, looks: u32, cover: Option<scene::Cover> }
+impl Sleeve {
+    fn look(&mut self, song: String, get: impl FnOnce() -> Option<scene::Cover>) -> Option<scene::Cover> {
+        if self.song != song { *self = Sleeve { song, ..Sleeve::default() } }
+        if [0, 1, 3, 7, 15, 40].contains(&self.looks) { self.cover = get().or(self.cover) }
+        self.looks = self.looks.saturating_add(1);
+        self.cover
+    }
+}
+
+/// What is needed for the beat, and what to show.
+type Told = (Option<Now>, Option<Song>);
+
+fn now_playing(app: &App, exe: &str, sleeve: &mut Sleeve) -> Result<Told> {
     let name = exe.rsplit_once('.').map_or(exe, |e| e.0).to_lowercase();
     for s in GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?.GetSessions()? {
         let id = s.SourceAppUserModelId()?.to_string().to_lowercase();
@@ -216,26 +239,38 @@ fn now_playing(app: &App, exe: &str) -> Result<Option<Now>> {
         let (about, line) = (s.TryGetMediaPropertiesAsync()?.join()?, s.GetTimelineProperties()?);
         let (length, title) = (line.EndTime()?.Duration as f64 / 1e7, about.Title()?.to_string());
         let told = line.LastUpdatedTime()?.UniversalTime;
-        if length <= 0.0 || told <= 0 { return Ok(None) }
         let artist = about.Artist()?.to_string();
-        let Some(key) = fingerprint(&artist, &title, length) else { return Ok(None) };
+        if title.trim().is_empty() { return Ok((None, None)) }
+        let album = about.AlbumTitle()?.to_string();
+        let cover = sleeve.look(format!("{artist}\n{title}\n{length}"), || {
+            let by = about.AlbumArtist().map(|a| a.to_string()).unwrap_or_default();
+            cover::drawn(&format!("{artist}, {by}"), &album).or_else(|| cover::of(&about).ok())
+        });
+        let short = |text: &str| plain(text).chars().take(60).collect::<String>().trim().to_string();
+        let mut song = Song { title: short(&title), artist: short(&artist), cover, ..Song::default() };
+        if song.title.is_empty() { song.title = "Unknown title".into() } // written in letters the display does not have
+        if length <= 0.0 || told <= 0 { return Ok((None, Some(song))) }
         // The place it told, plus the time since then.
         let clock = unsafe { GetSystemTimePreciseAsFileTime() };
         let since = ((clock.dwHighDateTime as i64) << 32 | clock.dwLowDateTime as i64) - told;
-        return Ok(Some(Now { key, dress: dress(&artist, &title, &about.AlbumTitle()?.to_string()), title, began: app.now() - (line.Position()?.Duration + since) as f64 / 1e7 }));
+        let began = app.now() - (line.Position()?.Duration + since) as f64 / 1e7;
+        (song.began, song.length) = (began, length);
+        let now = fingerprint(&artist, &title, length).map(|key| Now { key, dress: dress(&artist, &title, &album), title: title.clone(), began });
+        return Ok((now, Some(song)));
     }
-    Ok(None)
+    Ok((None, None))
 }
 
 /// Keeps asking on a thread of its own, since the answer can take a while. It stops
 /// when nobody holds the other end any more.
-fn watch_song(app: &Arc<App>, exe: &str) -> Arc<Mutex<Option<Now>>> {
-    let out = Arc::new(Mutex::new(None));
+fn watch_song(app: &Arc<App>, exe: &str) -> Arc<Mutex<Told>> {
+    let out = Arc::new(Mutex::new((None, None)));
     let (app, exe, to) = (app.clone(), exe.to_string(), Arc::downgrade(&out));
     std::thread::spawn(move || {
         unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        let mut sleeve = Sleeve::default();
         while to.strong_count() > 0 {
-            let now = now_playing(&app, &exe).ok().flatten();
+            let now = now_playing(&app, &exe, &mut sleeve).unwrap_or_default();
             if let Some(to) = to.upgrade() { *to.lock().unwrap() = now }
             sleep(Duration::from_millis(400));
         }
@@ -274,7 +309,7 @@ fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Op
             if still { last_loud = Instant::now() } else if last_loud.elapsed() > GAP { break Ok(()) }
         }
         let faster = app.speed.swap(0, Relaxed);
-        let new = told.lock().unwrap().clone();
+        let (new, shown) = told.lock().unwrap().clone();
         let other = new.as_ref().map(|n| &n.key) != song.as_ref().map(|n| &n.key);
         if !other && faster == 0 && thought.elapsed() < Duration::from_millis(400) { continue }
         thought = Instant::now();
@@ -303,18 +338,28 @@ fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Op
         if let Some((at, every)) = guide.known().filter(|_| heard.is_none() && start < f64::MAX) { tracker.expect(Beat { at: (at - start) * 100.0, period: every * 100.0 }) }
         if saved.elapsed() > Duration::from_secs(20) { saved = Instant::now(); songs.save(); }
         drop(songs);
-        app.hear(Some(Music { name: name.clone(), title: song.as_ref().map(|s| s.title.clone()), beat, heard: heard.is_some(), dress: song.as_ref().map_or(String::new(), |s| s.dress.clone()) }));
+        app.hear(Some(Music { name: name.clone(), title: song.as_ref().map(|s| s.title.clone()), beat, heard: heard.is_some(), dress: song.as_ref().map_or(String::new(), |s| s.dress.clone()), song: shown }));
     };
     app.songs.lock().unwrap().save();
     done
 }
 
 #[test]
+fn covers_come_late() {
+    let (mut s, a, b) = (Sleeve::default(), Some([1; 44]), Some([2; 44]));
+    assert_eq!(s.look("x".into(), || None), None);
+    assert_eq!(s.look("x".into(), || a), a);
+    assert_eq!(s.look("x".into(), || panic!("not every time")), a);
+    assert_eq!(s.look("x".into(), || b), b, "the right one, at last");
+    assert_eq!(s.look("y".into(), || None), None, "never the one of another song");
+}
+
+#[test]
 fn what_to_wear() {
-    for (artist, look) in [("Kanye West", "kanye"), ("JAY-Z & Kanye West", "kanye+jay"), ("The Throne", "kanye+jay"), ("¥$, Ty Dolla $ign", "vultures+ty"), ("¥$", "vultures+ty"), ("Kids See Ghosts", "kanye+cudi"), ("Ye", "ye"),
+    for (artist, look) in [("Kanye West", "kanye"), ("JAY-Z & Kanye West", "kanye+jay"), ("The Throne", "throne+jay"), ("¥$, Ty Dolla $ign", "vultures+ty"), ("¥$", "vultures+ty"), ("Kids See Ghosts", "kanye+cudi"), ("Ye", "ye"),
         ("Ye, Ty Dolla $ign", "ye+ty"), ("Someone feat. Ye", "ye"), ("", ""), ("Yeah Yeah Yeahs", ""), ("Yeat", "")] { assert_eq!(dress(artist, "Ye", ""), look, "{artist}") }
     for (album, look) in [("The College Dropout", "dropout"), ("Late Registration (Deluxe)", "late"), ("Graduation", "graduation"), ("808s & Heartbreak", "heartbreak"),
-        ("My Beautiful Dark Twisted Fantasy", "fantasy"), ("Watch the Throne (Deluxe)", "kanye+jay"), ("Yeezus", "yeezus"), ("The Life of Pablo", "pablo"), ("ye", "kanye"),
+        ("My Beautiful Dark Twisted Fantasy", "fantasy"), ("Watch the Throne (Deluxe)", "throne+jay"), ("Yeezus", "yeezus"), ("The Life of Pablo", "pablo"), ("ye", "kanye"),
         ("KIDS SEE GHOSTS", "kanye+cudi"), ("Donda (Deluxe)", "donda"), ("VULTURES 1", "vultures+ty"), ("VULTURES 2", "vultures+ty"), ("BULLY", "ye")] {
         assert_eq!((dress("Kanye West", "x", album), dress("Ye", "x", album)), (look.into(), look.into()), "{album}");
     }

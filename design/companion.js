@@ -265,7 +265,7 @@
     if (opt.mouth !== false) {
       let art = (mini ? MINI_MOUTH : MOUTH)[m.mouth];
       if (name === 'asleep' && !mini && wave(t, 3600) > 0) art = MOUTH.small;
-      const my = (mini ? 47 : 54) - Math.floor(art.length / 2) + bob;
+      const my = (mini ? 47 : 54) - Math.floor(art.length / 2) + bob - (opt.chin || 0);
       f.art(art, cx - art[0].length / 2 + (mini ? 0 : Math.round(look.x / 3)), my);
     }
     if (!mini) accents(f, name, t);
@@ -685,6 +685,8 @@
   // Hollow cheeks, up to The Life of Pablo: where the left edge of the face runs, from row 40.
   const CHEEK = [7, 7, 7, 8, 8, 8, 9, 9, 10, 10, 11, 11, 12, 13, 14, 15];
   const HOLLOW = younger(Object.fromEntries(CHEEK.map((e, i) => [i + 40, '.'.repeat(e) + '#' + KANYE_ART[i + 40].slice(e + 1, 21)])));
+  // Watch the Throne: the slim face of the early days, with the full goatee of later.
+  const THRONE = younger(Object.fromEntries(Object.entries(YOUNG).map(([y, r]) => [y, y < 42 ? r : [...r].map((c, x) => x < 13 ? c : KANYE_ART[y][x]).join('')])));
   const KANYE_CHIN = [[44, 14], [48, 13], [50, 11.6], [53, 9.4], [55, 7], [57, 5], [58.02, 4]];
   // Clear of the chin, so clothes never touch the face.
   const k3Off = (u, y) => y > 58 || u > along(KANYE_CHIN, Math.min(y, 57)) + 1;
@@ -782,6 +784,7 @@
     dropout:{ ...KANYE, art: younger(YOUNG), extra: k3Polo },
     late:   { ...KANYE, art: younger(TRIM), glasses: k3Shield, extra: k3Suit(1) },
     graduation: { ...KANYE, art: HOLLOW, glasses: k3Slats() },
+    throne: { ...KANYE, art: THRONE },
     heartbreak: { ...KANYE, art: HOLLOW, glasses: k3Round, extra: (d, y) => k3Pin(d, y) ?? k3Suit(1)(d, y) },
     fantasy:{ ...KANYE, art: HOLLOW, glasses: k3Square, extra: k3Suit(0, 1) },
     pablo:  { ...KANYE, art: HOLLOW, hair: k3Cap, extra: k3Tee },
@@ -1163,16 +1166,64 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
       if (many === 3) for (const x of [at - 21, at + 17]) { f.rect(x === at + 17 ? x - 1 : x, 29 + n, 5, 14, 0); f.round(x, 29 + n, 4, 14, 1); f.rect(x + 1, 30 + n, 2, 12, 0); }
     });
   }
+  // One line of text in a box of its own. What does not fit scrolls: wait, scroll, wait,
+  // start over.
+  function ticker(f, text, t, x0, w, y, middle) {
+    const width = textWidth(text), extra = Math.max(0, width - w), p = t % (5000 + extra * 40);
+    let x = x0 + (middle && !extra ? Math.floor((w - width) / 2) : 0) - Math.min(extra, Math.max(0, Math.floor((p - 2500) / 40)));
+    for (const ch of text) {
+      const g = glyph(ch);
+      g.forEach((bits, i) => { if (x + i >= x0 && x + i < x0 + w) for (let j = 0; j < 8; j++) if (bits >> j & 1) f.set(x + i, y + j); });
+      x += g.length + 1;
+    }
+  }
+  // The song under the nodding head. At first it tells what the button does.
+  const HINT = { last: 5000, text: 'Press for player' };
+  function songLine(f, t, d) {
+    f.px.fill(0, 55 * W);
+    if (t >= HINT.last) { ticker(f, d.artist ? `${d.title} - ${d.artist}` : d.title, t - HINT.last, 0, W, 56, true); return; }
+    f.round(15, 56, 7, 7, 3.5); f.round(17, 58, 3, 3, 1, t % 1000 < 500 ? 0 : 1);   // a button being pressed
+    f.text(HINT.text, 27, 56);
+  }
+  const clock = ms => { const s = Math.floor(ms / 1000), two = n => String(n).padStart(2, '0'), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + two(m) : m) + ':' + two(s % 60); };
+  const COVER = 44, NOTE = ['.....#########', '.....#########', '.....#.......#', '.....#.......#', '.....#.......#', '.....#.......#', '.....#.......#', '.....#.......#', '..####....####', '.#####...#####', '.#####...#####', '..###.....###.'];
+  const PLAY = ['##.....', '####...', '######.', '#######', '######.', '####...', '##.....'], PAUSE = ['##..##', '##..##', '##..##', '##..##', '##..##', '##..##', '##..##'];
   const ACTS = {
+    // The classic one: cover, title, artist, dancing bars and how far the song is.
+    // A cover is 44 rows, each a number in hex. Bit x is column x.
+    player(f, t, open, d) {
+      f.rect(0, 0, COVER + 2, COVER + 2); f.rect(1, 1, COVER, COVER, 0);
+      if (d.cover) d.cover.forEach((row, y) => { const v = parseInt(row, 16); for (let x = 0; x < COVER; x++) if (Math.floor(v / 2 ** x) % 2) f.set(1 + x, 1 + y); });
+      else f.art(NOTE, 16, 17);
+      ticker(f, d.title || 'No music', t, 51, 77, 4);
+      if (d.artist) ticker(f, d.artist, t, 51, 77, 18);
+      if (!d.title) return;
+      f.art(d.paused ? PAUSE : PLAY, 51, 35);
+      const kick = d.period ? 1 - Math.min(1, d.beat / d.period * 1.6) : 0.5;
+      for (let i = 0; i < 13; i++) {
+        const k = d.paused ? 0 : 0.5 + 0.25 * wave(t, 610 + i * 83) + 0.25 * wave(t, 1130 - i * 47);
+        const n = 1 + Math.round(k * (2 + 2 * kick) * (i % 4 === 1 ? 1 : 0.85));
+        for (let j = 0; j < n; j++) f.rect(63 + i * 5, 43 - j * 3, 4, 2);
+      }
+      if (!d.length) return;
+      const pos = Math.min(Math.max(0, d.pos), d.length), at = Math.round(pos / d.length * 123), total = clock(d.length);
+      f.rect(0, 51, W, 1); f.rect(0, 50, at + 2, 3); f.round(at, 49, 5, 5, 2);
+      f.text(clock(pos), 0, 56); f.text(total, W - textWidth(total), 56);
+    },
     music(f, t, open, d) {
-      const all = crowd(d), look = all[0], n = nod(t, d) >> (look?.calm || all[1] ? 1 : 0), y = 16 + n;
+      const all = crowd(d), song = !!d.title;
+      ACTS.nodding(f, t, open, d, all, song);
+      if (song) songLine(f, t, d);
+    },
+    nodding(f, t, open, d, all, song) {
+      const look = all[0], n = nod(t, d) >> (look?.calm || all[1] ? 1 : 0), y = 16 + n;
       if (all[1]) return group(f, t, open, all, n);
       if (!look?.cap) for (let x = 30; x < 98; x++) {                       // the headband
         const u = (x + 0.5 - 64) / 34, top = y + 24 - 24 * Math.sqrt(1 - u * u);
         f.rect(x, Math.round(top), 1, Math.abs(x + 0.5 - 64) > 29 ? 5 : 3);
       }
       if (!look?.bare) sprout(f, n > 2 ? 'perky' : 'calm', 64, 0, n > 2 ? 2 : 1);
-      if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 14, look: { x: 0, y: 0 }, mouth: !look, wear: { w: 20, h: 22, cheek: look?.lids ? 0 : 0.55, top: look?.lids ? 0.3 : 0, blush: false, mouth: 'smile' } });
+      if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 14, look: { x: 0, y: 0 }, mouth: !look, chin: song ? 4 + n : 0, wear: { w: 20, h: 22, cheek: look?.lids ? 0 : 0.55, top: look?.lids ? 0.3 : 0, blush: false, mouth: 'smile' } });
       if (look) dress(f, look, n, t);
       if (look?.human) {
         hoop(f, look, 64, n, 24); shut(f, look, 64, n, open); twig(f, look, 64, n, n > 2);
@@ -1219,7 +1270,7 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
   // --------------------------------------------------------------- screens
   const PX = 49, PW = 76;                                   // content panel
   const label = (f, s) => f.text(s, PX, 5);
-  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, beat: 0, period: 0, look: '', left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
+  const DATA = { time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', wanted: 3, mission: null, missionAge: Infinity, dead: false, deadAge: Infinity, profile: null, profileAge: Infinity, beat: 0, period: 0, look: '', title: '', artist: '', pos: 0, length: 0, paused: false, cover: null, left: '18:42', done: 0.25, round: '2/4', note: ['Time for a', 'stretch?'] };
 
   function cloud(f, x, y) {
     for (const [c, g] of [[1, 0], [0, 2]]) {
@@ -1282,9 +1333,10 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
       f.text(SKY_NAME[d.sky], PX, 54);
     },
     focus(f, t, d) {
-      miniFace(f, 'focused', t, d);
-      label(f, 'Focus');
-      f.text(d.round, PX + PW - textWidth(d.round), 5);
+      const rest = d.round === 'Break';
+      miniFace(f, rest ? 'happy' : 'focused', t, d);
+      label(f, rest ? d.round : 'Focus');
+      if (!rest) f.text(d.round, PX + PW - textWidth(d.round), 5);
       bigTime(f, d.left, PX, 20, true);
       f.round(PX, 54, PW, 7, 3); f.round(PX + 1, 55, PW - 2, 5, 2, 0);
       f.round(PX + 2, 56, Math.max(3, Math.round((PW - 4) * d.done)), 3, 1);
@@ -1513,8 +1565,21 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
     return f;
   }
 
+  // A song to show the player with: this little one, in the sun.
+  const SONG = (() => {
+    const f = new Frame(), rows = [];
+    for (let y = 0; y < COVER; y++) for (let x = 0; x < COVER; x++) {
+      const r = Math.hypot(x - 21.5, y - 19);
+      if (y > 37 ? (x + y) % 2 : r < 17 || tone(x, y, 0.75 - r / 48)) f.set(x, y);
+    }
+    const g = new Frame(); sprout(g, 'calm', 22, 0, 0);
+    for (let y = 0; y < 14; y++) for (let x = 0; x < COVER; x++) if (g.px[y * W + x]) f.rect(x, 12 + y * 2, 1, 2, 0);
+    for (let y = 0; y < COVER; y++) { let v = 0; for (let x = 0; x < COVER; x++) if (f.px[y * W + x]) v += 2 ** x; rows.push(v.toString(16).padStart(11, '0')); }
+    return { title: 'Little sprout', artist: 'The Seedlings', pos: 83000, length: 214000, cover: rows };
+  })();
+
   // Raw art and still pictures for tools/firmware-art.js.
-  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, LOOK, DROP, BLOOD, LOOKS, TWIG, aviators, beard, SMALL, PROFILES };
-  const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), ACTS: Object.keys(ACTS), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
+  const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, NOTE, PLAY, PAUSE, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, LOOK, DROP, BLOOD, LOOKS, TWIG, aviators, beard, SMALL, PROFILES };
+  const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), ACTS: Object.keys(ACTS).filter(a => a !== 'nodding'), SONG, COVER, LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
   if (typeof module !== 'undefined') module.exports = api; else root.Companion = api;
 })(this);

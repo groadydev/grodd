@@ -14,6 +14,8 @@ C.PROFILES.forEach((who, profile) => {
   cases.push([`gta ${who} on mission`, 'gta', { data: { profile, wanted: 6, mission: 'Mission name' } }]);
   cases.push([`gta ${who} new mission`, 'gta', t => ({ data: { profile, mission: 'Mission name', missionAge: t } })]);
 });
+for (const song of [{}, C.SONG, { ...C.SONG, title: 'A much longer title, with (feat. Someone Else)', paused: true }]) cases.push([`player ${song.title}`, 'player', t => ({ data: { ...song, pos: t * 20, beat: t, period: 500 } })]);
+for (const look of ['', ...Object.keys(C.ART.LOOK)]) cases.push([`music on mission ${look}`, 'music', t => ({ data: { ...C.SONG, beat: t, period: 500, look } })]);
 for (const period of [375, 500, 857]) for (const look of ['', ...Object.keys(C.ART.LOOK)]) cases.push([`music ${period} ${look}`, 'music', t => ({ data: { beat: t, period, look } })]);
 const names = Object.keys(C.ART.LOOK);
 for (const n of [2, 3, 4]) names.forEach((_, i) => { const look = Array.from({ length: n }, (_, j) => names[(i + j * 5) % names.length]).join('+'); cases.push([`music ${look}`, 'music', t => ({ data: { beat: t, period: 500, look } })]); });
@@ -40,6 +42,7 @@ for (const [label, name, opt] of cases) {
     if (label.includes('on mission') && f.px.subarray(55 * 128, 56 * 128).some(Boolean)) crowded++;
     // Nothing may cross rows 15/16, where two-tone panels change colour. Portraits may:
     // a dark row through a face looks like a broken display.
+    if (name === 'player') continue;                       // so does a cover
     if (String(o?.data?.look ?? '').split('+').some(l => C.ART.LOOK[l]?.cap)) continue;
     // A sleeping mood's drifting z's leave upwards, so they are clean too.
     for (let x = 0; x < 128; x++) if (f.px[15 * 128 + x] && f.px[16 * 128 + x]) { split++; break; }

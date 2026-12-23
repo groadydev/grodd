@@ -19,7 +19,7 @@ const data = {
       ...[1000, 6000].map(a => ['Dead', bits(n, a, { data: { dead: true, deadAge: a } })])]) },
     { name: 'criminal-profiles', cols: 3, scale: 4, items: C.PROFILES.map((p, i) => [p, bits('gta', 2030, { data: { profile: i, wanted: i + 1 } })]) },
     { name: 'screens', cols: 2, scale: 4, items: C.SCREENS.map(s => [cap(s), bits(s, 4000)]) },
-    { name: 'music-and-other-games', cols: 3, scale: 4, items: [['Music', 'music'], ['Controller', 'controller'], ['Keyboard and mouse', 'keyboard']].map(([name, n]) => [name, bits(n, 1300, { data: { beat: 300, period: 600 } })]) }
+    { name: 'music-and-other-games', cols: 2, scale: 4, items: [['Music', 'music'], ['Music player', 'player'], ['Controller', 'controller'], ['Keyboard and mouse', 'keyboard']].map(([name, n]) => [name, bits(n, n === 'music' ? 9000 : 1300, { data: { ...(['music', 'player'].includes(n) ? C.SONG : {}), beat: 300, period: 600 } })]) }
   ],
   gifs: [{ name: 'music', ms: 50, frames: loop('music', 50, 5200).map((_, i) => bits('music', i * 50, { data: { beat: i * 50, period: 520 } })) }, { name: 'wake-up', ms: 50, frames: loop('boot', 50, 4000) },
     ...C.DEATHS.map(n => ({ name: `death-${n}`, ms: 50, frames: Array.from({ length: 130 }, (_, i) => bits(n, i * 50, { data: { dead: i >= 20, deadAge: i >= 20 ? (i - 20) * 50 : Infinity } })) }))]

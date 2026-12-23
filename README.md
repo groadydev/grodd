@@ -42,10 +42,12 @@ between displays, so go by the names printed on yours.
 3. In the app, open Pico and press Install. The Pico restarts and the companion
    wakes up. Later updates need no button.
 
-Press BOOTSEL while the companion is running to step through the character, the clock,
-the weather, the focus timer, and back to the character. If the button is hard to
+Press BOOTSEL while the companion is running to step through the character, the music
+player, the clock, the weather, the focus timer, and back to the character. It stays on
+the one you choose, and only the button or the app changes it. If the button is hard to
 reach, connect a push button between GP6 (pin 9) and GND (pin 8). It does the same.
-The button needs the app to be running, and skips the weather until you pick a town.
+The button needs the app to be running. It skips the player until there is music, and the
+weather until you pick a town.
 
 ### With an Arduino
 
@@ -105,7 +107,9 @@ talks: Johnny's lines in Cyberpunk, a random splash text in Minecraft, and "Okay
 "Cool" and "Yeah" in GTA.
 
 In any other game it plays along, with a controller or with a keyboard and mouse,
-whichever you use. When music plays, it puts on headphones and nods to the beat.
+whichever you use. When music plays, it puts on headphones and nods to the beat,
+with the song and artist under it. Press the button for a classic player instead, with the
+cover in black and white and how far the song is.
 
 ![Music and other games](images/music-and-other-games.png)
 
@@ -113,7 +117,7 @@ whichever you use. When music plays, it puts on headphones and nods to the beat.
 
 Games from Steam, Epic and other shops are found by themselves, and so are those
 Windows knows. Spotify, Apple Music, TIDAL and other well-known music apps are too.
-You can add the ones it misses, under Programs and Music. Firmware 2.20 or later is
+You can add the ones it misses, under Programs and Music. Firmware 2.32 or later is
 needed on the Pico: press Update on the Pico page.
 
 In the app you can change:
@@ -194,6 +198,7 @@ The time, weather and message in the pictures are sample data.
 | `firmware/grodd-arduino.bin` | The same, finished |
 | `mods/` | The game mods. The app installs them |
 | `tools/check.js` | Checks the rules above. Run `node tools/check.js` |
+| `tools/covers.js` | Draws the covers in `design/covers` for the app. Run `node tools/covers.js` |
 
 Building the images needs Python with Pillow. Test the app with `cargo test` in `app`.
 
