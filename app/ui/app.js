@@ -552,8 +552,11 @@ function show(id, keep) {
   const p = PAGES[id], page = h('div', { id: 'page' }, id !== 'companion' && h('h1', {}, p.name), p.page());
   if (keep) page.style.animation = 'none';
   $('page').replaceWith(page); refresh(); $('main').scrollTop = top;
-  if (!keep) { history.replaceState(null, '', '#' + id); list(); }
+  if (!keep) { history.replaceState(null, '', '#' + id); list(); lookForNew(); }
 }
+// The button there says Update right away when there is one.
+const lookForNew = () => { if (current === 'general') api('look').catch(() => {}); };
+addEventListener('focus', lookForNew);
 function iconOf(p) { const i = h('span', { class: 'icon', style: `--c:${p.color}` }); i.innerHTML = `<svg viewBox="0 0 16 16">${p.icon}</svg>`; return i; }
 function list() {
   const q = $('search').value.trim().toLowerCase(), item = (id, sub) => h('button', { type: 'button', 'data-id': sub ? '' : id, 'aria-current': id === current && !sub ? 'page' : 'false', onclick: () => open(id, sub) }, iconOf(PAGES[id].icon ? PAGES[id] : { ...PAGES.general, color: '#5e5ce6' }), h('span', {}, sub || PAGES[id].name, sub && h('small', {}, PAGES[id].name)));

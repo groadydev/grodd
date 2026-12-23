@@ -236,6 +236,10 @@ impl App {
                 let app = self.clone();
                 thread::spawn(move || update::check(&app, false));
             }
+            "look" => {
+                let app = self.clone();
+                thread::spawn(move || update::look(&app));
+            }
             "update" => {
                 let app = self.clone();
                 thread::spawn(move || update::install(app));
@@ -352,7 +356,7 @@ fn main() {
     let a = app.clone();
     thread::spawn(move || arduino::run(a));
     let a = app.clone();
-    thread::spawn(move || update::at_start(&a));
+    thread::spawn(move || update::run(&a));
 
     let hidden = env::args().any(|a| a == "--background");
     window::run(app, bell, stop, folder.join("window"), !hidden);

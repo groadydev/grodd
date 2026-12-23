@@ -110,7 +110,7 @@ node tools/app.js --installer
 ```
 
 It installs for the current user, without administrator rights, on 64-bit Windows
-10 (1809) or later. The app looks for a new version when it starts, and puts
+10 (1809) or later. The app looks for a new version by itself, and puts
 a dot next to General if there is one. Press Update there, or run a newer installer. Uninstall it in Windows Settings; take
 the game mods out first, under Games in the app. The installer is not signed, so
 Windows may warn about an unknown publisher.
@@ -155,7 +155,8 @@ a code instead of its name, so it is on the beat right away the next time. Music
 buttons for half and double speed, and to switch the memory off or empty it. It uses the internet for two things. The weather comes from
 [Open-Meteo.com](https://open-meteo.com), and only once you search for a town. Open-Meteo gets what you search for, the town's
 position and your internet address. It asks GitHub for a
-new version when it starts and when you press Check for updates. Settings are kept in
+new version when it starts, every few hours, when you open General and when you press
+Check for updates. Settings are kept in
 `%LOCALAPPDATA%\Grodd`.
 
 GTA 6 is recognised when it runs through VODKA. The launcher alone does not

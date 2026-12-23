@@ -1,15 +1,17 @@
-//! Finds new versions on GitHub and installs them. It looks by itself when
-//! the app starts, but only installs when asked to.
+//! Finds new versions on GitHub and installs them. It looks by itself, but only
+//! installs when asked to.
 use crate::windows::{download, sha256};
 use crate::App;
 use serde_json::{json, Value};
-use std::{env, fs, path::{Path, PathBuf}, process::Command, sync::Arc, thread::sleep, time::Duration};
+use std::{env, fs, path::{Path, PathBuf}, process::Command, sync::Arc, thread::sleep, time::{Duration, Instant}};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SETUP: &str = "Grodd.Setup.exe";
 /// The project by its number, which stays the same when the project gets another name.
 const LATEST: &str = "/repositories/1507105180/releases/latest";
 const DOWNLOADS: [&str; 2] = ["https://github.com/groadydev/grodd/releases/download/", "https://github.com/groadydev/desktop-companion/releases/download/"];
+/// An answer from GitHub is good for this long when you open the page about updates.
+const RECENT: Duration = Duration::from_secs(120);
 const MOST: usize = 50_000_000; // bytes, far more than an installer needs
 
 /// A version on GitHub.
@@ -18,7 +20,7 @@ struct Release { version: String, notes: String, url: String, sha256: String }
 
 /// The last answer from GitHub, and what is going on right now.
 #[derive(Default)]
-pub struct Update { latest: Option<Release>, step: &'static str, error: Option<String> }
+pub struct Update { latest: Option<Release>, answered: Option<Instant>, step: &'static str, error: Option<String> }
 
 fn number(version: &str) -> Option<[u32; 3]> {
     let parts = version.split('.').map(|p| p.parse().ok()).collect::<Option<Vec<u32>>>()?;
@@ -50,6 +52,7 @@ impl Update {
     fn newer(&self) -> Option<&Release> {
         self.latest.as_ref().filter(|r| number(&r.version) > number(VERSION))
     }
+    fn recent(&self) -> bool { self.answered.is_some_and(|at| at.elapsed() < RECENT) }
     pub fn status(&self) -> Value {
         let new = self.newer();
         json!({
@@ -59,14 +62,22 @@ impl Update {
     }
 }
 
-/// Looks once when the app starts. Wi-Fi is often late when the PC has just started,
-/// so without an answer it tries a few more times.
-pub fn at_start(app: &App) {
+/// Looks when the app starts and a few times a day after that, so the button says Update
+/// before you get there. Wi-Fi is often late when the PC has just started, so without an
+/// answer it soon tries again.
+pub fn run(app: &App) {
     let _ = fs::remove_file(app.folder().join("update").join(SETUP)); // from the last update
-    for wait in [0, 60, 300, 1800] {
+    let mut soon = [60, 300, 1800].into_iter();
+    loop {
+        let wait = if look(app) { 6 * 3600 } else { soon.next().unwrap_or(3600) };
         sleep(Duration::from_secs(wait));
-        if app.update.lock().unwrap().latest.is_some() || check(app, true) { return }
     }
+}
+
+/// Makes sure that the newest version is known, without a word when GitHub does not answer.
+pub fn look(app: &App) -> bool {
+    let recent = app.update.lock().unwrap().recent();
+    recent || check(app, true)
 }
 
 /// Only one thing at a time.
@@ -93,27 +104,34 @@ fn busy(answer: &str, now: u64) -> Option<String> {
     Some(format!("GitHub is busy. Try again in {minutes} minute{}", if minutes == 1 { "" } else { "s" }))
 }
 
+fn ask(app: &App) -> bool {
+    let answer = download("api.github.com", LATEST, 1_000_000);
+    let Some(latest) = answer.and_then(|a| read(&String::from_utf8_lossy(&a))) else { return false };
+    let mut u = app.update.lock().unwrap();
+    (u.latest, u.answered) = (Some(latest), Some(Instant::now()));
+    true
+}
+
 /// Asks GitHub what the newest version is. Tells whether it answered. A quiet check
 /// does not mention it when it did not.
 pub fn check(app: &App, quiet: bool) -> bool {
     if !begin(app, "checking") { return false }
-    let answer = download("api.github.com", LATEST, 1_000_000);
-    let latest = answer.and_then(|a| read(&String::from_utf8_lossy(&a)));
-    let answered = latest.is_some();
+    let answered = ask(app);
     let error = (!answered && !quiet).then(|| {
         let limit = download("api.github.com", "/rate_limit", 100_000); // asking this is always allowed
         busy(&String::from_utf8_lossy(&limit.unwrap_or_default()), now()).unwrap_or_else(|| "Can't reach GitHub right now".into())
     });
-    if latest.is_some() { app.update.lock().unwrap().latest = latest }
     end(app, error.as_deref());
     answered
 }
 
 /// Downloads the new version, checks it, and lets its installer take over.
 pub fn install(app: Arc<App>) {
-    let Some(new) = app.update.lock().unwrap().newer().cloned() else { return };
     let Some(home) = installed() else { return };
-    if !begin(&app, "downloading") { return }
+    if app.update.lock().unwrap().newer().is_none() || !begin(&app, "downloading") { return }
+    // An even newer one may have come out since. Then that is the one to get.
+    ask(&app);
+    let Some(new) = app.update.lock().unwrap().newer().cloned() else { return end(&app, None) };
     let error = match fetch(&new, &app.folder().join("update")) {
         Err(error) => error,
         Ok(setup) => {
@@ -173,6 +191,12 @@ mod tests {
         assert!(has(&format!("{a}.{b}.{}", c + 1)) && has(&format!("{a}.{}.0", b + 10)) && has(&format!("{}.0.0", a + 1)));
         assert!(!has("next"));
         assert!(number("1.10.0") > number("1.9.9"));
+    }
+
+    #[test]
+    fn asks_again_after_a_while() {
+        let u = |ago: u64| Update { answered: Instant::now().checked_sub(Duration::from_secs(ago)), ..Update::default() };
+        assert!(!Update::default().recent() && u(5).recent() && !u(130).recent());
     }
 
     #[test]
