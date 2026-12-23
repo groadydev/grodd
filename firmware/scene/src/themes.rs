@@ -1,5 +1,5 @@
 //! Themes: a hat for everyone, something in the air, and two small things in the corners.
-use crate::art::{AIRS, Art, BOLT, SPRIG_BUD, SPRIG_CALM, SPRIG_DROOP, SPRIG_HEART, SPRIG_PERKY, SPROUT_BUD, SPROUT_DROOP, SPROUT_HEART, SPROUT_PERKY, THEMES};
+use crate::art::{AIRS, Art, BOLT, THEMES};
 use crate::frame::{Frame, H, W};
 
 /// A small picture that hides what is behind it, 32 wide. Bit x is column x.
@@ -35,8 +35,6 @@ pub enum Motion {
 pub struct Theme {
     pub name: &'static str,
     pub hat: Stamp,
-    /// Where the sprout grows out of the hat, from its middle and top.
-    pub twig: (i32, i32),
     pub air: &'static str,
     pub left: Art,
     pub right: Art,
@@ -61,18 +59,14 @@ fn stamp(f: &mut Frame, s: &Stamp, x: i32, y: i32) {
     }
 }
 
-/// `sprout` is the big sprout it stands for. `low` is the row the hat ends on.
-pub fn hat(f: &mut Frame, theme: &Theme, sprout: Art, cx: i32, low: i32) {
-    let top = (low - theme.tall() + 1).max(0);
-    let sprig = if sprout == SPROUT_PERKY { &SPRIG_PERKY } else if sprout == SPROUT_DROOP { &SPRIG_DROOP }
-        else if sprout == SPROUT_BUD { &SPRIG_BUD } else if sprout == SPROUT_HEART { &SPRIG_HEART } else { &SPRIG_CALM };
-    stamp(f, sprig, cx - 16 + theme.twig.0, top + theme.twig.1 - 1);
-    stamp(f, &theme.hat, cx - 16, top - 1);
+/// `low` is the row the hat ends on. Higher up than its own height there is no room.
+pub fn hat(f: &mut Frame, cx: i32, low: i32) {
+    if let Some(theme) = f.theme { stamp(f, &theme.hat, cx - 16, (low - theme.tall()).max(-1)) }
 }
 
 /// The same on a head that begins at row `brow`, n lower.
-pub fn hat_on(f: &mut Frame, theme: &Theme, sprout: Art, cx: i32, brow: i32, n: i32) {
-    hat(f, theme, sprout, cx, (brow + 6).max(theme.tall() - 1) + n);
+pub fn hat_on(f: &mut Frame, cx: i32, brow: i32, n: i32) {
+    if let Some(theme) = f.theme { hat(f, cx, (brow + 6).max(theme.tall() - 1) + n) }
 }
 
 /// The two things in the corners, where there is room.

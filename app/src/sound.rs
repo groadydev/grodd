@@ -171,12 +171,31 @@ struct Now { key: String, title: String, dress: String, /** When it would have s
 /// Who to look like for this music: everyone on the song who has a face, as in
 /// "kanye+jay". The names are those in design/companion.js.
 pub fn dress(artist: &str, title: &str, album: &str) -> String {
-    const FACES: [(&str, &str); 38] = [
+    const FACES: [(&str, &str); 41] = [
         ("kanye west", "kanye"), ("kanye", "kanye"), ("ye", "ye"), ("jay-z", "jay"), ("jay z", "jay"), ("jaÿ-z", "jay"), ("ty dolla $ign", "ty"), ("ty dolla sign", "ty"),
         ("drake", "drake"), ("kid cudi", "cudi"), ("childish gambino", "gambino"), ("donald glover", "gambino"), ("frank ocean", "ocean"), ("big sean", "sean"),
         ("2 chainz", "chainz"), ("2chainz", "chainz"), ("pusha t", "pusha"), ("pusha-t", "pusha"), ("clipse", "pusha"), ("rick ross", "ross"), ("future", "future"), ("chief keef", "keef"),
         ("king von", "von"), ("eminem", "eminem"), ("slim shady", "eminem"), ("travis scott", "travis"), ("travi$ scott", "travis"), ("lil wayne", "wayne"), ("tyler the creator", "tyler"), ("michael jackson", "michael"), ("the jackson 5", "thriller"), ("jackson 5", "thriller"), ("the jacksons", "thriller"),
         ("håkan hellström", "hakan"), ("hakan hellstrom", "hakan"), ("veronica maggio", "veronica"), ("kendrick lamar", "kendrick"), ("kendrick", "kendrick"),
+        ("j. cole", "cole"), ("j cole", "cole"), ("j.cole", "cole"),
+    ];
+    // Others who changed over the years: on their own albums, and on songs of theirs.
+    const ERAS: [(&str, &str); 23] = [
+        ("so far gone", "takecare"), ("thank me later", "takecare"), ("take care", "takecare"), ("room for improvement", "takecare"), ("comeback season", "takecare"),
+        ("nothing was the same", "nothing"), ("reading this it's too late", "views"), ("what a time to be alive", "views"), ("views", "views"), ("more life", "views"), ("scorpion", "views"), ("care package", "nothing"),
+        ("honestly, nevermind", "dogs"), ("her loss", "dogs"), ("for all the dogs", "dogs"),
+        ("$ome $exy $ongs", "iceman"), ("some sexy songs", "iceman"), ("iceman", "iceman"), ("habibti", "iceman"), ("maid of honour", "iceman"), ("maid of honor", "iceman"),
+        ("mr. morale", "morale"), ("mr morale", "morale"),
+    ];
+    const ERA_SONGS: [(&str, &str); 55] = [
+        ("best i ever had", "takecare"), ("successful", "takecare"), ("forever", "takecare"), ("over", "takecare"), ("find your love", "takecare"), ("miss me", "takecare"), ("fancy", "takecare"),
+        ("headlines", "takecare"), ("marvins room", "takecare"), ("marvin's room", "takecare"), ("the motto", "takecare"), ("hyfr", "takecare"), ("make me proud", "takecare"), ("crew love", "takecare"), ("take care", "takecare"),
+        ("started from the bottom", "nothing"), ("hold on, we're going home", "nothing"), ("worst behavior", "nothing"), ("pound cake", "nothing"), ("from time", "nothing"), ("too much", "nothing"), ("furthest thing", "nothing"), ("0 to 100", "nothing"),
+        ("energy", "views"), ("know yourself", "views"), ("legend", "views"), ("back to back", "views"), ("hotline bling", "views"), ("jumpman", "views"), ("one dance", "views"), ("controlla", "views"), ("too good", "views"), ("pop style", "views"),
+        ("fake love", "views"), ("passionfruit", "views"), ("portland", "views"), ("god's plan", "views"), ("nice for what", "views"), ("in my feelings", "views"), ("nonstop", "views"),
+        ("massive", "dogs"), ("sticky", "dogs"), ("jimmy cooks", "dogs"), ("rich flex", "dogs"), ("search & rescue", "dogs"), ("slime you out", "dogs"), ("first person shooter", "dogs"), ("idgaf", "dogs"),
+        ("nokia", "iceman"), ("gimme a hug", "iceman"), ("what did i miss?", "iceman"), ("which one", "iceman"),
+        ("n95", "morale"), ("silent hill", "morale"), ("die hard", "morale"),
     ];
     const ALBUMS: [(&str, &str); 12] = [
         ("college dropout", "dropout"), ("late registration", "late"), ("graduation", "graduation"), ("808s", "heartbreak"),
@@ -211,6 +230,12 @@ pub fn dress(artist: &str, title: &str, album: &str) -> String {
     // On his own albums he looks as he did then, and the people he made them with are there too.
     let era = own.and_then(|_| ALBUMS.iter().find(|a| album.contains(a.0)));
     match era.map_or("", |a| a.0) { "watch the throne" => all.push("jay"), "kids see ghosts" => all.push("cudi"), "vultures" => all.push("ty"), _ => {} }
+    let plain = song.split(['(', '[', '-', '/']).next().unwrap_or("").trim();
+    for name in &mut all {
+        let theirs = |e: &&(&str, &'static str)| (if e.1 == "morale" { "kendrick" } else { "drake" }) == *name;
+        let now = ERAS.iter().filter(theirs).find(|e| album.replace('’', "'").contains(e.0)).or(ERA_SONGS.iter().filter(theirs).find(|e| plain == e.0));
+        if let Some(e) = now { *name = e.1 }
+    }
     if let Some((_, end)) = guests { all.extend(faces(&title[end..])) }
     if early { for name in &mut all { if *name == "michael" { *name = "thriller" } } }
     // Kanye always comes first, then everyone in the order they are named.
@@ -468,7 +493,11 @@ fn what_to_wear() {
         ("Michael Jackson", "Billie Jean", "Thriller", "thriller"), ("Michael Jackson", "Billie Jean (Official Video)", "", "thriller"), ("Michael Jackson", "Don’t Stop ’Til You Get Enough", "Number Ones", "thriller"), ("Michael Jackson", "x", "Off the Wall", "thriller"),
         ("Michael Jackson", "Ben - Single Version", "", "thriller"), ("Paul McCartney, Michael Jackson", "Say, Say, Say", "", "thriller"), ("The Jackson 5", "ABC", "", "thriller"), ("Someone", "Thriller", "Thriller", ""), ("Håkan Hellström", "x", "", "hakan"),
         ("HÅKAN HELLSTRÖM", "Song (feat. Veronica Maggio)", "", "hakan+veronica"), ("Rick Ross", "Song (feat. Drake, Chief Keef)", "", "ross+drake+keef"),
-        ("Someone", "Past, Present, Future", "", ""), ("Someone", "Drake", "", ""), ("Someone", "Left (Future)", "", ""), ("Someone", "Dancing with Drake", "", ""), ("Someone", "Gift Future", "", ""), ("Billy Ocean", "x", "", ""), ("Nick Drake", "Pink Moon", "", ""), ("Drake Bell", "x", "", "")] {
+        ("Someone", "Past, Present, Future", "", ""), ("Someone", "Drake", "", ""), ("Someone", "Left (Future)", "", ""), ("Someone", "Dancing with Drake", "", ""), ("Someone", "Gift Future", "", ""), ("Billy Ocean", "x", "", ""), ("Nick Drake", "Pink Moon", "", ""), ("Drake Bell", "x", "", ""),
+        ("J. Cole", "x", "", "cole"), ("Drake", "First Person Shooter (feat. J. Cole)", "For All The Dogs", "dogs+cole"), ("Drake", "Headlines", "Take Care (Deluxe)", "takecare"), ("Drake", "Hotline Bling (Official Video)", "", "views"),
+        ("Drake", "x", "Nothing Was The Same", "nothing"), ("Drake", "x", "If You’re Reading This It’s Too Late", "views"), ("Drake, Future", "x", "What A Time To Be Alive", "views+future"), ("Drake", "x", "Certified Lover Boy", "drake"), ("Drake & 21 Savage", "x", "Her Loss", "dogs"),
+        ("PARTYNEXTDOOR, Drake", "NOKIA", "$ome $exy $ongs 4 U", "iceman"), ("Drake", "x", "ICEMAN", "iceman"), ("Someone", "Over (feat. Drake)", "Views", "drake"), ("Drake", "Overdrive", "", "drake"), ("Someone", "One Dance", "Views", ""),
+        ("Kendrick Lamar", "x", "Mr. Morale & The Big Steppers", "morale"), ("Kendrick Lamar, SZA", "luther", "GNX", "kendrick"), ("Kanye West, Drake", "Forever", "", "kanye+takecare")] {
         assert_eq!(dress(artist, title, album), look, "{artist}: {title}");
     }
 }

@@ -144,7 +144,6 @@ struct Mood {
     top: f64, slant: f64, cheek: f64,
     eyes: Eyes,
     mouth: (Art, Art), // full size, mini
-    sprout: Art,
     blush: bool,
     pupil: (i32, i32),
     tilt: bool,
@@ -157,35 +156,26 @@ const SMIRK: (Art, Art) = (MOUTH_SMIRK, MINI_SMIRK);
 
 const BASE: Mood = Mood {
     w: 24, h: 26, mini_w: 10, top: 0.0, slant: 0.0, cheek: 0.0, eyes: Eyes::Open, mouth: SMILE,
-    sprout: SPROUT_CALM, blush: true, pupil: (14, 18), tilt: false, corner: None,
+    blush: true, pupil: (14, 18), tilt: false, corner: None,
 };
 
 fn mood(scene: Scene) -> Mood {
     match scene {
-        Scene::Happy => Mood { w: 26, h: 24, cheek: 0.62, mouth: (MOUTH_GRIN, MINI_GRIN), sprout: SPROUT_PERKY, ..BASE },
+        Scene::Happy => Mood { w: 26, h: 24, cheek: 0.62, mouth: (MOUTH_GRIN, MINI_GRIN), ..BASE },
         Scene::Curious => Mood { mouth: SMALL, tilt: true, blush: false, ..BASE },
-        Scene::Surprised => Mood { w: 26, h: 28, mouth: (MOUTH_OH, MINI_OH), sprout: SPROUT_PERKY, blush: false, pupil: (8, 10), ..BASE },
-        Scene::Love => Mood { eyes: Eyes::Heart, sprout: SPROUT_HEART, ..BASE },
-        Scene::Sad => Mood { h: 24, top: 0.16, slant: -0.36, mouth: (MOUTH_FROWN, MINI_FROWN), sprout: SPROUT_DROOP, blush: false, pupil: (12, 14), ..BASE },
+        Scene::Surprised => Mood { w: 26, h: 28, mouth: (MOUTH_OH, MINI_OH), blush: false, pupil: (8, 10), ..BASE },
+        Scene::Love => Mood { eyes: Eyes::Heart, ..BASE },
+        Scene::Sad => Mood { h: 24, top: 0.16, slant: -0.36, mouth: (MOUTH_FROWN, MINI_FROWN), blush: false, pupil: (12, 14), ..BASE },
         Scene::Focused => Mood { top: 0.24, slant: 0.1, mouth: (MOUTH_TONGUE, MINI_TONGUE), blush: false, pupil: (12, 14), ..BASE },
-        Scene::Asleep => Mood { eyes: Eyes::Closed, mouth: (MOUTH_BREATH, MINI_BREATH), sprout: SPROUT_BUD, ..BASE },
+        Scene::Asleep => Mood { eyes: Eyes::Closed, mouth: (MOUTH_BREATH, MINI_BREATH), ..BASE },
         _ => BASE,
     }
 }
 
-struct Pose { mini: bool, at: i32, gap: i32, look: Option<(i32, i32)>, open: f64, no_blink: bool, outfit: bool, mouth: bool, dy: i32 }
-const FULL: Pose = Pose { mini: false, at: 64, gap: 24, look: None, open: 1.0, no_blink: false, outfit: false, mouth: true, dy: 0 };
+/// `up` is how much higher the face sits when it wears no hat.
+struct Pose { mini: bool, at: i32, gap: i32, look: Option<(i32, i32)>, open: f64, no_blink: bool, outfit: bool, mouth: bool, dy: i32, up: i32 }
+const FULL: Pose = Pose { mini: false, at: 64, gap: 24, look: None, open: 1.0, no_blink: false, outfit: false, mouth: true, dy: 0, up: 0 };
 const MINI: Pose = Pose { mini: true, at: 21, gap: 9, ..FULL };
-
-fn sprout(f: &mut Frame, art: Art, cx: i32, lean: i32) {
-    sprout_at(f, art, cx, lean, 3, 15);
-}
-/// Or a hat, which ends on row `low`.
-fn sprout_at(f: &mut Frame, art: Art, cx: i32, lean: i32, y: i32, low: i32) {
-    if let Some(theme) = f.theme { return hat(f, theme, art, cx, low) }
-    f.art(&art[..7], cx - 11 + lean, y); // leaves sway, roots stay put
-    f.art(&art[7..], cx - 11, y + 7);
-}
 
 /// side is -1 (left) or 1 (right). open from 0 to 1 squashes the eye for blinks.
 fn eye(f: &mut Frame, cx: i32, cy: i32, side: i32, m: &Mood, open: f64, look: (i32, i32), mini: bool) {
@@ -227,10 +217,10 @@ fn eye(f: &mut Frame, cx: i32, cy: i32, side: i32, m: &Mood, open: f64, look: (i
     if pw > 12 { f.rect(px + 3, py + ph - 6, 2, 2, true) }
 }
 
-fn closed_eye(f: &mut Frame, cx: i32, cy: i32, w: i32, depth: i32, thick: i32) {
+fn closed_eye(f: &mut Frame, cx: i32, cy: i32, w: i32, depth: f64, thick: i32) {
     for i in 0..w {
         let u = (i as f64 + 0.5 - w as f64 / 2.0) / (w as f64 / 2.0);
-        let y = cy as f64 + depth as f64 * libm::sqrt(1.0 - u * u) - depth as f64 / 2.0;
+        let y = cy as f64 + depth * libm::sqrt(1.0 - u * u) - depth / 2.0;
         f.rect(cx - w / 2 + i, round(y), 1, thick, true);
     }
 }
@@ -247,14 +237,8 @@ fn face(f: &mut Frame, name: Scene, t: i64, m: Mood, pose: Pose) {
         Scene::Happy => round(libm::fabs(wave(t, 900)) * -2.0) + 1,
         Scene::Asleep => sway(t, 3600, 0.9),
         _ => pose.dy,
-    };
-    let lean = match name {
-        Scene::Curious => 1,
-        Scene::Calm => sway(t, 3200, 0.8),
-        _ => 0,
-    };
-    let clap = name == Scene::Happy && t % 450 > 225; // happy leaves clap
-    if !pose.outfit { sprout(f, if clap { SPROUT_CALM } else { m.sprout }, cx, lean) }
+    } - if f.theme.is_some() { 0 } else { pose.up };
+    if !pose.outfit { hat(f, cx, 15) } // hidden under a helmet
 
     let ey = if mini { 35 + bob + look.1.signum() } else { 33 + bob + look.1 };
     let ex = if mini { look.0.signum() } else { look.0 };
@@ -267,8 +251,8 @@ fn face(f: &mut Frame, name: Scene, t: i64, m: Mood, pose: Pose) {
         if mini { e.w = m.mini_w; e.h = round(e.h as f64 * 0.27) * 2 }
         let (x, y) = (cx + side * pose.gap + ex, ey + dy);
         match m.eyes {
-            Eyes::Closed if mini => closed_eye(f, x, y + 1, 10, 3, 2),
-            Eyes::Closed => closed_eye(f, x, y + 3, 22, 7, 3),
+            Eyes::Closed if mini => closed_eye(f, x, y + 1, 10, 3.0, 2),
+            Eyes::Closed => closed_eye(f, x, y + 3, 22, 7.0, 3),
             Eyes::Heart if open > 0.5 => {
                 let beat = if t % 1000 < 140 { -1 } else { 0 };
                 f.art(HEART, x - 11, y - 9 + beat);
@@ -298,8 +282,8 @@ fn face(f: &mut Frame, name: Scene, t: i64, m: Mood, pose: Pose) {
 
 fn accents(f: &mut Frame, name: Scene, t: i64, cx: i32) {
     match name {
-        Scene::Curious => f.text(b"?", 98, 1 + sway(t, 1600, 1.0), 2),
-        Scene::Surprised => for x in [94, 100] {
+        Scene::Curious => f.text(b"?", 107, 1 + sway(t, 1600, 1.0), 2),
+        Scene::Surprised => for x in [103, 109] {
             f.round(x, 1, 3, 8, 1, true);
             f.rect(x, 11, 3, 3, true);
         },
@@ -341,7 +325,7 @@ fn helmet(f: &mut Frame, x: i32, top: [i32; 5], tall: [i32; 5], w: i32) {
             if c == b'#' { f.rect(x + i * w, top[r], w, tall[r], true) }
         }
     }
-    if let Some(theme) = f.theme { hat(f, theme, SPROUT_CALM, x + 4 * w, 12) }
+    hat(f, x + 4 * w, 12);
 }
 
 /// Colour becomes texture: solid or checkered.
@@ -398,12 +382,12 @@ fn glint(t: i64, start: f64, j: i32) -> u128 {
 /// may show, and what stands still.
 pub struct Dress {
     pub name: &'static str,
-    /// Its own eyes show, there is no sprout or headband, it wears a cap, it nods less,
+    /// Its own eyes show, there is no hat of its own or headband, it wears a cap, it nods less,
     /// and its eyelids hang a little.
     eyes: bool, bare: bool, cap: bool, calm: bool, lids: bool,
     /// A portrait: narrower, and perhaps with eyes to shut.
     human: bool, blink: bool,
-    /// Where its head begins, for a small sprout, and for a hat, large and small.
+    /// Where its head begins, and where a hat goes, large and small.
     top: i32, brow: i32, mini_brow: i32,
     lit: &'static [u128], glass: &'static [u128], still: &'static [u128],
     /// The same for the small face, which does not nod.
@@ -434,16 +418,16 @@ fn shine(f: &mut Frame, glass: &[u128], n: i32, t: i64) {
 fn small_face(f: &mut Frame, name: Scene, t: i64, look: Option<(i32, i32)>, dress: Crowd) {
     let pose = Pose { look, ..MINI };
     // They take turns.
-    let Some(l) = dress.0[(t / 8000) as usize % dress.len().max(1)] else { return face(f, name, t, mood(name), pose) };
+    let Some(l) = dress.0[(t / 8000) as usize % dress.len().max(1)] else { return face(f, name, t, mood(name), Pose { up: 5, ..pose }) };
     if l.eyes {
         face(f, name, t, mood(name), Pose { mouth: false, outfit: l.bare, ..pose });
     } else if !l.bare {
-        sprout(f, SPROUT_CALM, 21, 0);
+        hat(f, 21, 15);
     }
     f.picture(l.mini, 0);
     shine(f, l.mini_glass, 0, t);
     l.shut(f, 21, 0, blink(t));
-    l.twig(f, 21, 0, false, l.mini_brow);
+    if l.bare { hat_on(f, 21, l.mini_brow, 0) }
 }
 
 impl Dress {
@@ -472,13 +456,6 @@ impl Dress {
         }
     }
 
-    /// What is left of Grodd on a portrait: a small sprout.
-    fn twig(&self, f: &mut Frame, at: i32, n: i32, perky: bool, brow: i32) {
-        if let Some(theme) = f.theme {
-            if self.bare { hat_on(f, theme, if perky { SPROUT_PERKY } else { SPROUT_CALM }, at, brow, n) }
-        } else if self.human { f.art(if perky { TWIG_PERKY } else { TWIG_CALM }, at - 4, self.top - 5 + n) }
-    }
-
     fn draw(&self, f: &mut Frame, n: i32, t: i64) {
         f.picture(self.still, 0);
         f.picture(self.lit, n);
@@ -496,7 +473,7 @@ fn tear(f: &mut Frame, seed: i64) {
 
 fn cyberpunk(f: &mut Frame, t: i64, open_line: bool, wanted: Option<u8>) {
     stars(f, Scene::Cyberpunk, wanted, 9);
-    sprout_at(f, SPROUT_CALM, 64, sway(t, 3200, 0.8), 3, 15 - open_line as i32);
+    hat(f, 64, 15 - open_line as i32);
     if open_line {
         f.picture(&BEARD, 0);
         f.lift(10);
@@ -601,9 +578,8 @@ fn group(f: &mut Frame, t: i64, open: f64, all: &[Option<&'static Dress>], n: i3
     let now = &all[page * all.len() / pages..(page + 1) * all.len() / pages];
     let places: &[i32] = match now.len() { 2 => &[36, 92], 3 => &[21, 64, 107], _ => &[16, 48, 80, 112] };
     let (half, band) = (if now.len() > 3 { 15 } else { 21 }, if now.len() == 2 { 23 } else { 18 });
-    let down = n > 1;
     for (look, &at) in now.iter().flatten().zip(places) {
-        if !look.bare { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, at, 0, down as i32, 15 + n) }
+        if !look.bare { hat(f, at, 15 + n) }
         if look.eyes {
             let wear = Mood { cheek: 0.55, ..mood(Scene::Calm) };
             face(f, Scene::Calm, t, wear, Pose { open, at, outfit: true, dy: n, mouth: false, look: Some((0, 0)), ..MINI });
@@ -617,7 +593,7 @@ fn group(f: &mut Frame, t: i64, open: f64, all: &[Option<&'static Dress>], n: i3
         for (glass, j) in look.mini_glass.iter().zip(0..H - n) { f.rows[(j + n) as usize] |= place(glass & glint(t, -3.0, j)) }
         if now.len() < 4 { look.hoop(f, at, n, if now.len() == 2 { 23 } else { 20 }) }
         look.shut(f, at, n, open);
-        look.twig(f, at, n, n > 1, look.mini_brow);
+        if look.bare { hat_on(f, at, look.mini_brow, n) }
         if now.len() == 2 {
             for (x, joint) in [(at - 26, at - 23), (at + 19, at + 21)] {
                 f.round(x - 1, 28 + n, 9, 17, 3, false);
@@ -703,8 +679,7 @@ fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
         let top = (16 + n) as f64 + 24.0 - 24.0 * libm::sqrt(1.0 - u * u);
         f.rect(x, round(top), 1, if libm::fabs(from_middle) > 29.0 { 5 } else { 3 }, true);
     }
-    let down = n > 2;
-    if !is(|l| l.bare) { sprout_at(f, if down { SPROUT_PERKY } else { SPROUT_CALM }, 64, 0, 1 + down as i32, 14 + n) }
+    if !is(|l| l.bare) { hat(f, 64, 14 + n) }
     if dress.is_none_or(|l| l.eyes) {
         let lids = is(|l| l.lids);
         let wear = Mood { w: 20, h: 22, cheek: if lids { 0.0 } else { 0.55 }, top: if lids { 0.3 } else { 0.0 }, blush: false, ..BASE };
@@ -726,7 +701,7 @@ fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
             f.rect(seam, 30 + n, 1, 17, false);
         }
     }
-    if let Some(look) = dress { look.twig(f, 64, n, n > 2, look.brow) }
+    if let Some(look) = dress.filter(|l| l.bare) { hat_on(f, 64, look.brow, n) }
     props(f, 63);
     // The sun or the moon goes before a note.
     let notes = if f.air.is_some_and(|a| !a.corner.is_empty()) { 1 } else { 2 };
@@ -806,7 +781,7 @@ fn small(f: &mut Frame, game: Scene, t: i64, open: f64, talking: bool, d: &Data)
         }
         Scene::Cyberpunk => {
             stars(f, game, d.wanted, 8);
-            sprout(f, SPROUT_CALM, 21, 0);
+            hat(f, 21, 15);
             f.picture(if talking { &JOHNNY_TALKS } else { &JOHNNY }, 0);
         }
         _ => {
@@ -903,7 +878,7 @@ fn cross_eye(f: &mut Frame, x: i32, y: i32, r: i32) {
 
 fn flatlined(f: &mut Frame, a: i64) {
     if a < 2400 {
-        sprout(f, if a < 600 { SPROUT_CALM } else { SPROUT_DROOP }, 64, 0);
+        hat(f, 64, 15);
         f.picture(&BEARD_DEAD, 0);
         if a >= 600 { for x in [43, 85] { cross_eye(f, x, 31, 6) } }
         let fall = ((a - 600) as f64 / 600.0).max(0.0);
@@ -917,7 +892,7 @@ fn flatlined(f: &mut Frame, a: i64) {
     };
     let t = a - 2400;
     let head = (t / 14).min(127) as i32;
-    sprout(f, SPROUT_DROOP, 64, 0);
+    hat(f, 64, 15);
     f.text(first(b"FLATLINED", t / 90), 64 - text_width(b"FLATLINED"), 20, 2);
     for x in 0..=head {
         let (y0, y1) = (50 + pulse((x - 1).max(0)), 50 + pulse(x));
@@ -930,7 +905,7 @@ fn wasted(f: &mut Frame, a: i64) {
     if a < 2200 {
         let hurt = a >= 300;
         let cx = 44 + if hurt { 0 } else if a / 50 % 2 == 1 { 2 } else { -2 };
-        sprout(f, if hurt { SPROUT_DROOP } else { SPROUT_PERKY }, cx, 0);
+        hat(f, cx, 15);
         for side in [-1, 1] {
             if hurt { cross_eye(f, cx + side * 20, 33, 7) }
             else { eye(f, cx + side * 20, 33, side, &Mood { w: 22, pupil: (8, 10), ..BASE }, 1.0, (0, 0), false) }
@@ -944,7 +919,7 @@ fn wasted(f: &mut Frame, a: i64) {
     }
     let t = a - 2200;
     let shake = if t > 180 && t < 480 { if t / 50 % 2 == 1 { 1 } else { -1 } } else { 0 };
-    sprout(f, SPROUT_DROOP, 64, 0);
+    hat(f, 64, 15);
     let half = round(56.0 * ease(t as f64 / 180.0));
     for y in [20, 58] { f.rect(64 - half, y, half * 2, 2, true) }
     let x = (128 - text_width(b"WASTED") * 3).div_euclid(2) + shake;
@@ -986,15 +961,21 @@ fn game(f: &mut Frame, name: Scene, t: i64, open: f64, seed: i64, d: &Data) {
     if on_mission { mission_bar(f, d.mission, t) }
 }
 
-/// Seed, bud, sprout, then the eyes open.
+/// How much higher the face sits without a hat, to be in the middle.
+const UP: i32 = 2;
+
+/// Two shut eyes appear, and then they open.
 fn boot(f: &mut Frame, t: i64) {
     if t < 1500 {
-        sprout(f, if t < 500 { SPROUT_SEED } else if t < 1000 { SPROUT_BUD } else { SPROUT_CALM }, 64, 0);
+        hat(f, 64, 15);
+        let w = 2 * round(11.0 * ease(t as f64 / 700.0));
+        let y = 36 - if f.theme.is_some() { 0 } else { UP };
+        for x in [40, 88] { if w > 0 { closed_eye(f, x, y, w, 7.0 * w as f64 / 22.0, 3) } }
         return;
     }
     let name = if t > 2300 { Scene::Happy } else { Scene::Calm };
     let open = ease((t - 1500) as f64 / 350.0);
-    face(f, name, t, mood(name), Pose { open, look: Some((0, 0)), mouth: t > 1900, no_blink: true, ..FULL });
+    face(f, name, t, mood(name), Pose { open, up: UP, look: Some((0, 0)), mouth: t > 1900, no_blink: true, ..FULL });
 }
 
 /// How open the eyes are: blinking, unless the scene is changing.
@@ -1013,7 +994,7 @@ fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
         Scene::Goodbye => goodbye(f, t, lids(open, t)),
         Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message | Scene::Alone => screens::screen(f, scene, t, &d.info, d.dress),
         _ => {
-            face(f, scene, t, mood(scene), Pose { open, no_blink: open < 1.0, ..FULL });
+            face(f, scene, t, mood(scene), Pose { open, up: UP, no_blink: open < 1.0, ..FULL });
             props(f, 63);
         }
     }

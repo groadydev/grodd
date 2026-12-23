@@ -58,7 +58,7 @@ for (const n of [2, 5, 6, 7, 9, 12, 14]) for (const s of ['music', 'clock']) for
 for (const look in C.ART.LOOK) for (let t = 0; t < 7000; t += 23) add('music', t, t, { data: { beat: t + 77, period: t < 5000 ? 500 : 0, look } });
 // The song under the head, and the player.
 const S = C.SONG, SONGS = [S, { ...S, artist: '' }, { ...S, title: 'A much longer title, with (feat. Someone Else)' }, { ...S, cover: null, length: 0 }, { ...S, paused: true }];
-for (const song of SONGS) for (const look of ['', 'kanye', 'donda', 'kanye+jay', 'dropout+cudi+drake']) for (let t = 0; t < 16000; t += 83) add('music', t, t, { data: { ...song, look, beat: t, period: 500 } });
+for (const song of SONGS) for (const look of ['', 'kanye', 'donda', 'kanye+jay', 'dropout+cudi+drake', 'cole+kendrick', 'takecare', 'dogs+morale+iceman']) for (let t = 0; t < 16000; t += 83) add('music', t, t, { data: { ...song, look, beat: t, period: 500 } });
 for (const song of [{}, ...SONGS]) for (let t = 0; t < 16000; t += 41) add('player', t, t, { data: { ...song, pos: t * 13, beat: t, period: t < 8000 ? 500 : 0 } });
 for (const length of [1000, 59999, 600000, 3599000, 3600000, 35999000, 36000000, 359999000]) for (const pos of [0, 0.3, 0.999, 1, 1.2]) add('player', 0, 500, { data: { ...S, length, pos: Math.round(length * pos) } });
 for (let t = 0; t < 4000; t += 47) add('focus', t, t, { data: { round: 'Break' } });

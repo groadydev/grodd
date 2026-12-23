@@ -8,8 +8,6 @@ const art = (name, r) => out.push(`pub const ${name}: Art = ${rows(r)};`);
 const glyphs = A.FONT.map(g => { g = g.slice(); while (g.length > 1 && !g[0]) g.shift(); while (g.length > 1 && !g[g.length - 1]) g.pop(); return g; });
 glyphs[0] = [0, 0, 0];                                     // space
 out.push(`pub const FONT: [&[u8]; ${glyphs.length}] = [${glyphs.map(g => `&[${g}]`).join(', ')}];`);
-for (const k in A.SPROUT) art(`SPROUT_${k.toUpperCase()}`, A.SPROUT[k]);
-for (const k in A.TWIG) art(`TWIG_${k.toUpperCase()}`, A.TWIG[k]);
 for (const k in A.MOUTH) art(`MOUTH_${k.toUpperCase()}`, A.MOUTH[k]);
 for (const k in A.MINI_MOUTH) art(`MINI_${k.toUpperCase()}`, A.MINI_MOUTH[k]);
 for (const k of ['BOLT', 'HEART', 'NOTE', 'PLAY', 'PAUSE', 'STAR', 'PISTOL', 'HELMET', 'PICKAXE', 'FLASH', 'DROP']) art(k, A[k]);
@@ -25,7 +23,7 @@ const picture = (name, f, from = 0, to = C.H) => {
   for (let y = from; y < to; y++) { let v = 0n; for (let x = 0; x < C.W; x++) if (f.px[y * C.W + x]) v |= 1n << BigInt(x); r.push('0x' + v.toString(16)); }
   out.push(`pub const ${name}: [u128; ${to - from}] = [${r.join(', ')}];`);
 };
-const draw = fn => { const f = new C.Frame(); f.bare = true; fn(f); return f; };
+const draw = fn => { const f = new C.Frame(); fn(f); return f; };
 const lit = draw(f => A.aviators(f, 64, 20, 0));           // at t = 0 the glint is off to the side
 const glass = draw(f => { f.px.fill(1); A.aviators(f, 64, 20, 0, true); for (let i = 0; i < f.px.length; i++) f.px[i] = !f.px[i] || lit.px[i] ? 1 : 0; });
 picture('AVIATORS', lit, 20, 45); picture('GLASS', glass, 20, 45);
@@ -36,13 +34,12 @@ const hex = f => { const r = []; for (let y = 0; y < C.H; y++) { let v = 0n; for
 out.push(`pub static DRESSES: [crate::Dress; ${Object.keys(A.LOOK).length}] = [`);
 for (const [name, l] of Object.entries(A.LOOK)) out.push(`    crate::Dress { name: ${str(name)}, eyes: ${!!l.eyes}, bare: ${!!l.bare}, cap: ${!!l.cap}, brow: ${l.brow}, mini_brow: ${l.miniBrow}, calm: ${!!l.calm}, lids: ${!!l.lids}, human: ${!!l.human}, blink: ${!!l.blink}, top: ${l.top || 0}, lit: ${hex(l.lit)}, glass: ${hex(l.glass)}, still: ${hex(l.still)}, mini: ${hex(l.mini)}, mini_glass: ${hex(l.miniGlass)} },`);
 out.push('];');
-// Themes: a hat, a sprig of sprout on it, what is in the air and what is in the corners.
+// Themes: a hat, what is in the air and what is in the corners.
 const stamp = s => `Stamp { lit: &[${s.lit}], hide: &[${s.hide}] }`;
-for (const k in A.SPRIGS) out.push(`pub static SPRIG_${k.toUpperCase()}: Stamp = ${stamp(A.SPRIGS[k])};`);
 const airs = Object.entries(A.AIR).map(([k, a]) => [k, a.kind === 'burst' ? 'Motion::Fireworks' : a.kind === 'twinkle' ? `Motion::Twinkle { n: ${a.n}, art: &[${a.art.map(rows)}] }`
   : `Motion::Drift { n: ${a.n}, step: ${a.step}, across: ${a.tall || 0}, sway: ${!!a.sway}, up: ${!!a.up}, flap: ${!!a.flap}, art: &[${a.art.map(rows)}] }`]);
 out.push(`pub static AIRS: [Air; ${airs.length}] = [${airs.map(([k, m]) => `Air { name: ${str(k)}, corner: &[${(A.AIR[k].corner || []).map(rows)}], bolt: ${!!A.AIR[k].bolt}, motion: ${m} }`).join(', ')}];`);
 out.push(`pub static THEMES: [Theme; ${Object.keys(A.THEMES).length}] = [`);
-for (const [k, h] of Object.entries(A.THEMES)) out.push(`    Theme { name: ${str(k)}, hat: ${stamp(A.HATS[k])}, twig: (${h.twig}), air: ${str(h.air)}, left: ${rows(h.left)}, right: ${rows(h.right)} },`);
+for (const [k, h] of Object.entries(A.THEMES)) out.push(`    Theme { name: ${str(k)}, hat: ${stamp(A.HATS[k])}, air: ${str(h.air)}, left: ${rows(h.left)}, right: ${rows(h.right)} },`);
 out.push('];');
 fs.writeFileSync(path.join(__dirname, '../firmware/scene/src/art.rs'), out.join('\n') + '\n');

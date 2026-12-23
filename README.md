@@ -2,7 +2,7 @@
 
 Meet **Grodd**, a small desk companion for a 128x64 display and a Raspberry Pi Pico W,
 or an Arduino Uno R3 or Nano.
-Grodd is Swedish for sprout, after the one on its head. You can give yours another name
+Grodd is Swedish for sprout. You can give yours another name
 in the app.
 
 **Status:** the design, the firmware and the Windows app are written. Grodd
@@ -16,9 +16,7 @@ your Arduino or Pico. It shows again after a reset, and you find it under Genera
 
 ## The idea
 
-The screen is the face. A sprout on top acts out the mood along with the eyes:
-its leaves clap when it is happy, droop when it is sad, and fold into a bud
-when it sleeps.
+The screen is the face, and nothing but the face: the eyes and the mouth act out the mood.
 
 Open `index.html` in a browser to try every mood and screen, animated.
 
@@ -212,7 +210,7 @@ game update, update it too.
 
 Under Themes in the app you choose what everyone wears: santa hats with snow, witch hats
 with bats, flower crowns, crab hats and more, 21 in all. The theme follows along to every
-screen, and Grodd keeps its sprout on top. It can also dress up for the holidays by
+screen. It can also dress up for the holidays by
 itself, going by the date on your PC.
 
 The weather on the screen can be picked by itself too: sunshine, a clear night, clouds,
@@ -224,7 +222,7 @@ A Pico needs firmware 2.34 for all this, and 2.35 to wave goodbye. An Arduino ne
 ## Design rules
 
 - 128x64, 1 bit per pixel. No greys: the blush is a checkerboard.
-- Rows 0-15 hold the sprout, labels and accents. Rows 16-63 hold the face or
+- Rows 0-15 hold hats, labels and accents. Rows 16-63 hold the face or
   content. Only the Minecraft helmet and some faces for music cross the line, so
   two-tone yellow/blue panels work too.
 - At most 30% of the pixels are lit, to go easy on an OLED. Several faces at once,
