@@ -129,6 +129,7 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("programs", EDITORS.map(|(name, exe)| json!({"name": name, "exe": exe, "scene": "focused"})).to_vec().into(), Programs),
         ("music.on", json!(true), Switch),
         ("music.remember", json!(true), Switch),
+        ("music.browser", json!(true), Switch),
         ("music.apps", json!([]), Apps),
         ("games.other.on", json!(true), Switch),
         ("screen.brightness", json!(60), Number(1, 100)),

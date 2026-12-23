@@ -145,7 +145,15 @@ cover in black and white and how far the song is.
 
 Games from Steam, Epic and other shops are found by themselves, and so are those
 Windows knows. Spotify, Apple Music, TIDAL and other well-known music apps are too.
-You can add the ones it misses, under Programs and Music. Firmware 2.32 or later is
+You can add the ones it misses, under Programs and Music.
+
+Songs in a browser count too, in Chrome, Edge, Firefox, Brave, Opera, Vivaldi and a few
+more. A browser tells Windows what it plays, but not if it is a song, so that is worked
+out from the rest: an album, a channel that belongs to an artist, or words like "Official
+Video" in the title. Other videos are left alone, and now and then a song is too. Turn it
+off with Songs in a browser, under Music.
+
+Firmware 2.32 or later is
 needed on the Pico: press Update on the Pico page.
 
 In the app you can change:
@@ -159,7 +167,7 @@ In the app you can change:
   colours, including one for each game
 
 The app looks at the names of open programs and window titles, and they stay on your
-PC. To find the beat it listens to the sound of your music app, only while music plays
+PC. To find the beat it listens to the sound of your music app or browser, only while music plays
 (on Windows 10, to everything your speakers play). It never uses the microphone.
 It remembers the speed and beats of each song in `songs.json` next to the settings, under
 a code instead of its name, so it is on the beat right away the next time. Music has

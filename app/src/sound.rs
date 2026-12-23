@@ -1,7 +1,7 @@
 //! Hears music, so the companion can nod along. It only listens to what the music
 //! app itself plays, only while it plays, and keeps nothing but the beats. It never
 //! uses the microphone.
-use crate::{cover, settings::plain, Button, beat::{Beat, Tracker, RATE}, settings::Settings, songs::{fingerprint, Guide}, watch, windows::program_of, App};
+use crate::{browser, cover, settings::plain, Button, beat::{Beat, Tracker, RATE}, settings::Settings, songs::{fingerprint, Guide}, watch, windows::program_of, App};
 use std::{mem::{size_of, ManuallyDrop}, sync::{atomic::Ordering::Relaxed, mpsc, Arc, Mutex}, thread::sleep, time::{Duration, Instant}};
 use windows_core::{implement, Interface, Ref, Result};
 use windows::Win32::Media::Audio::{Endpoints::IAudioMeterInformation, *};
@@ -136,7 +136,15 @@ impl Drop for Ear {
 fn find(s: &Settings) -> Option<(Player, String)> {
     // Lets a test play its own music next to yours.
     let only = if cfg!(debug_assertions) { std::env::var("COMPANION_ONLY").ok() } else { None };
-    players().ok()?.into_iter().filter(|p| p.loud && only.as_ref().is_none_or(|o| p.exe.eq_ignore_ascii_case(o))).find_map(|p| watch::music_app(s, &p.exe).map(|name| (p, name)))
+    let mut loud = players().ok()?.into_iter().filter(|p| p.loud && only.as_ref().is_none_or(|o| p.exe.eq_ignore_ascii_case(o))).collect::<Vec<_>>();
+    let known = loud.iter().enumerate().find_map(|(i, p)| Some((i, watch::music_app(s, &p.exe)?)));
+    // A browser only counts while it plays a song. One you added yourself always does.
+    let (i, name) = known.or_else(|| loud.iter().enumerate().find_map(|(i, p)| {
+        let name = browser::name(&p.exe).filter(|_| s.on("music.browser"))?;
+        playing(&p.exe, true).ok()??;
+        Some((i, name.into()))
+    }))?;
+    Some((loud.swap_remove(i), name))
 }
 
 /// Follows the music for as long as the app runs.
@@ -162,7 +170,7 @@ struct Now { key: String, title: String, dress: String, /** When it would have s
 
 /// Who to look like for this music: everyone on the song who has a face, as in
 /// "kanye+jay". The names are those in design/companion.js.
-fn dress(artist: &str, title: &str, album: &str) -> String {
+pub fn dress(artist: &str, title: &str, album: &str) -> String {
     const FACES: [(&str, &str); 38] = [
         ("kanye west", "kanye"), ("kanye", "kanye"), ("ye", "ye"), ("jay-z", "jay"), ("jay z", "jay"), ("jaÿ-z", "jay"), ("ty dolla $ign", "ty"), ("ty dolla sign", "ty"),
         ("drake", "drake"), ("kid cudi", "cudi"), ("childish gambino", "gambino"), ("donald glover", "gambino"), ("frank ocean", "ocean"), ("big sean", "sean"),
@@ -275,18 +283,37 @@ pub fn control(app: &App, button: Button) {
 /// What is needed for the beat, and what to show.
 type Told = (Option<Now>, Option<Song>);
 
-fn now_playing(app: &App, exe: &str, sleeve: &mut Sleeve) -> Result<Told> {
+/// What a program says that it plays.
+struct Playing { about: GlobalSystemMediaTransportControlsSessionMediaProperties, line: GlobalSystemMediaTransportControlsSessionTimelineProperties, title: String, artist: String, album: String, length: f64 }
+
+/// What this program plays now. With `songs`, only when that is a song.
+fn playing(exe: &str, songs: bool) -> Result<Option<Playing>> {
     let name = exe.rsplit_once('.').map_or(exe, |e| e.0).to_lowercase();
+    let mut all = Vec::new();
     for s in GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?.GetSessions()? {
-        let id = s.SourceAppUserModelId()?.to_string().to_lowercase();
+        all.push((s.SourceAppUserModelId()?.to_string().to_lowercase(), s));
+    }
+    // One that gives its name goes before those that do not.
+    all.sort_by_key(|(id, _)| !id.contains(&name));
+    for (id, s) in all {
         let ours = id.contains(&name) || nameless(&id);
         if !ours || s.GetPlaybackInfo()?.PlaybackStatus()? != GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing { continue }
         let (about, line) = (s.TryGetMediaPropertiesAsync()?.join()?, s.GetTimelineProperties()?);
-        let (length, title) = (line.EndTime()?.Duration as f64 / 1e7, about.Title()?.to_string());
+        let (length, album) = (line.EndTime()?.Duration as f64 / 1e7, about.AlbumTitle()?.to_string());
+        let (mut title, mut artist) = (about.Title()?.to_string(), about.Artist()?.to_string());
+        if songs {
+            let Some(song) = browser::song(&title, &artist, &album, length) else { continue };
+            (title, artist) = song;
+        }
+        return Ok(Some(Playing { about, line, title, artist, album, length }));
+    }
+    Ok(None)
+}
+
+fn now_playing(app: &App, exe: &str, songs: bool, sleeve: &mut Sleeve) -> Result<Told> {
+    if let Some(Playing { about, line, title, artist, album, length }) = playing(exe, songs)? {
         let told = line.LastUpdatedTime()?.UniversalTime;
-        let artist = about.Artist()?.to_string();
         if title.trim().is_empty() { return Ok((None, None)) }
-        let album = about.AlbumTitle()?.to_string();
         let cover = sleeve.look(format!("{artist}\n{title}\n{length}"), || {
             let by = about.AlbumArtist().map(|a| a.to_string()).unwrap_or_default();
             cover::drawn(&format!("{artist}, {by}"), &album).or_else(|| cover::of(&about).ok())
@@ -308,14 +335,14 @@ fn now_playing(app: &App, exe: &str, sleeve: &mut Sleeve) -> Result<Told> {
 
 /// Keeps asking on a thread of its own, since the answer can take a while. It stops
 /// when nobody holds the other end any more.
-fn watch_song(app: &Arc<App>, exe: &str) -> Arc<Mutex<Told>> {
+fn watch_song(app: &Arc<App>, exe: &str, songs: bool) -> Arc<Mutex<Told>> {
     let out = Arc::new(Mutex::new((None, None)));
     let (app, exe, to) = (app.clone(), exe.to_string(), Arc::downgrade(&out));
     std::thread::spawn(move || {
         unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
         let mut sleeve = Sleeve::default();
         while to.strong_count() > 0 {
-            let now = now_playing(&app, &exe, &mut sleeve).unwrap_or_default();
+            let now = now_playing(&app, &exe, songs, &mut sleeve).unwrap_or_default();
             if let Some(to) = to.upgrade() { *to.lock().unwrap() = now }
             sleep(Duration::from_millis(400));
         }
@@ -331,7 +358,9 @@ fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Op
     // When step 0 was, by our clock. Sound comes in lumps, so the earliest is the truest.
     let mut start = f64::MAX;
     let remember = app.settings().on("music.remember");
-    let told = watch_song(app, &player.exe);
+    // Then it only counts as music for as long as it is a song.
+    let songs = watch::music_app(&app.settings(), &player.exe).is_none();
+    let told = watch_song(app, &player.exe, songs);
     let (mut song, mut guide): (Option<Now>, _) = (None, Guide::default());
     app.speed.store(0, Relaxed);
     let done = loop {
@@ -351,7 +380,9 @@ fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Op
             looked = Instant::now();
             let Some(s) = wanted() else { break Ok(()) };
             if s.on("music.remember") != remember { break Ok(()) } // starts over with the new choice
-            let still = players()?.into_iter().any(|p| p.loud && p.process == player.process) && watch::music_app(&s, &player.exe).as_ref() == Some(&name);
+            let known = watch::music_app(&s, &player.exe);
+            let music = if songs { known.is_none() && s.on("music.browser") && told.lock().unwrap().1.is_some() } else { known.as_ref() == Some(&name) };
+            let still = music && players()?.into_iter().any(|p| p.loud && p.process == player.process);
             if still { last_loud = Instant::now() } else if last_loud.elapsed() > GAP { break Ok(()) }
         }
         let faster = app.speed.swap(0, Relaxed);

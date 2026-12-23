@@ -7,6 +7,7 @@
 
 mod arduino;
 mod beat;
+mod browser;
 mod cover;
 mod engine;
 mod mods;

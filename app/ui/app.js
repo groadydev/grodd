@@ -368,15 +368,16 @@ const PAGES = {
         h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${a.name}`, onclick: () => set('music.apps', S.music.apps.filter((_, j) => j !== i)) }, '×'))),
         h('div', { class: 'row' }, h('div', { class: 'name' }, S.music.apps.length ? '' : 'None added'), button('Add a music app', addMusic)));
     });
-    const mine = h('section', {}, h('h2', {}, 'Your music apps'), list, h('p', { class: 'foot' }, 'Spotify, Apple Music, iTunes, TIDAL, Deezer, YouTube Music, Amazon Music, Qobuz, foobar2000, MusicBee, AIMP, Winamp, Plexamp, Cider and Sonora already work. A browser works too, but then it nods to every sound the browser makes.'));
+    const mine = h('section', {}, h('h2', {}, 'Your music apps'), list, h('p', { class: 'foot' }, 'Spotify, Apple Music, iTunes, TIDAL, Deezer, YouTube Music, Amazon Music, Qobuz, foobar2000, MusicBee, AIMP, Winamp, Plexamp, Cider and Sonora already work. If you add a browser here, it nods to every sound the browser makes, not only to songs.'));
     updates.push(() => { mine.hidden = !on(); });
     return [
       group(null, [toggle('Nod along to music', 'music.on', { sub: () => S.follow ? 'Games and notes go first' : `Turn on Follow what I do on the ${me()} page first` }),
+        toggle('Songs in a browser', 'music.browser', { when: on, sub: 'YouTube, YouTube Music, Spotify and more. Other videos are left alone' }),
         row('On the screen', segment([['character', 'Nodding'], ['player', 'Player']], () => S.view, view), { when: on, sub: () => S.view === 'player' ? 'The player, with the cover and how far the song is' : S.view === 'character' ? 'Nodding, with the song under it' : `The ${S.view === 'focus' ? 'focus timer' : S.view}` }),
         row('Playing now', h('span', { class: 'sub' }), { when: on, sub: () => live?.playing && !m() ? 'Not listening during games' : !m() ? 'Nothing yet' : [m().title || live.song?.title ? (m().title || live.song.title) + ', ' : '', m().name] }),
         row('Nodding', [['Half speed', false], ['Double speed', true]].map(([t, f]) => Object.assign(button(t, () => speed(f)), { ariaLabel: t })), { when: () => on() && m() && !live.playing,
           sub: () => m()?.period ? `${Math.round(60000 / m().period)} times a minute${m().heard ? '' : ', from memory'}` : 'Listening for the beat. This takes at least 10 seconds in a new song' })],
-        'To find the beat, it listens to the sound your music app makes, only while music plays. On Windows 10 it has to listen to everything your speakers play. It never uses the microphone, and never sends anything anywhere.'),
+        'To find the beat, it listens to the sound your music app or browser makes, only while music plays. On Windows 10 it has to listen to everything your speakers play. It never uses the microphone, and never sends anything anywhere.'),
       group('Memory', [toggle('Remember songs', 'music.remember', { when: on, sub: 'To be on the beat right away the next time, at the speed you chose' }),
         row('Songs it knows', button('Forget all', () => ask('Forget all songs?', 'It has to find their beat again, and the speeds you chose are gone.', 'Forget', async () => { await attempt('forget'); poll(); })), { when: on, sub: () => String(live?.songs || 0) })],
         'It keeps the speed and the beats of each song, on this PC only, with a code in place of its name. This needs a music app that tells Windows what is playing, as many do.'), mine];
