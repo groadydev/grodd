@@ -434,13 +434,13 @@ const PAGES = {
       'Small OLED screens fade with use, so a dark screen lasts longer.')] },
   pico: { name: 'Pico', color: '#34c759', icon: '<rect x="4.500" y="1.800" width="7" height="12.400" rx="1.500"/><path d="M6.800 1.800v2h2.400v-2M2.800 5h1.700M2.800 8h1.700M2.800 11h1.700M11.500 5h1.700M11.500 8h1.700M11.500 11h1.700"/>', page: () => {
     const d = () => live?.device || {}, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install'), 'main');
-    const busy = () => ['waiting', 'copying'].includes(d().installing), gone = wipe('Pico', 'wipe', 'If it does not run Grodd, hold BOOTSEL while you plug it in.');
+    const busy = () => ['goodbye', 'waiting', 'copying'].includes(d().installing), gone = wipe('Pico', 'wipe', 'If it does not run Grodd, hold BOOTSEL while you plug it in.');
     updates.push(() => {
       dot.className = 'dot' + (d().connected ? ' on' : d().error ? ' warn' : ''); say.textContent = d().connected ? 'Connected' : d().drive ? 'Ready for its firmware' : d().error ? 'Not answering' : 'Not connected';
       go.textContent = d().connected ? d().outdated ? 'Update' : 'Install again' : 'Install'; go.disabled = gone.disabled = busy();
       go.classList.toggle('main', !d().connected || d().outdated);
     });
-    const wiping = { waiting: 'Waiting for the Pico. If nothing happens, hold BOOTSEL while you plug it in.', copying: 'Wiping. This can take a minute or two. Leave it plugged in.', done: 'Wiped. It is empty now. Press Install to put Grodd back.' };
+    const wiping = { goodbye: 'Saying goodbye. Leave it plugged in.', waiting: 'Waiting for the Pico. If nothing happens, hold BOOTSEL while you plug it in.', copying: 'Wiping. This can take a minute or two. Leave it plugged in.', done: 'Wiped. It is empty now. Press Install to put Grodd back.' };
     const step = { waiting: 'Waiting for the Pico. Hold BOOTSEL while you plug it in.', copying: 'Copying. Leave it plugged in.', done: 'Installed. It is waking up.' };
     const wire = (a, b) => h('div', { class: 'row' }, h('div', { class: 'name' }, a), h('span', { class: 'sub' }, b));
     return [group(null, [row('Raspberry Pi Pico W', h('span', {}, dot, say), { sub: () => d().connected ? `Firmware ${d().version} on ${d().port}` : d().error || 'Plug it in with a USB cable' }),
@@ -454,7 +454,7 @@ const PAGES = {
   } },
   arduino: { name: 'Arduino', color: '#00979d', icon: '<path d="M8 8C6.900 6.300 5.900 5.300 4.600 5.300a2.700 2.700 0 0 0 0 5.400C5.900 10.700 6.900 9.700 8 8zM8 8c1.100-1.700 2.100-2.700 3.400-2.700a2.700 2.700 0 0 1 0 5.400C10.100 10.700 9.100 9.700 8 8zM3.700 8h1.800M10.500 8h1.800M11.400 7.100v1.800"/>', page: () => {
     const d = () => live?.arduino || { ports: [] }, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install_arduino'), 'main'), gone = wipe('Arduino', 'wipe_arduino', '');
-    const busy = () => /^(waiting|copying)/.test(d().installing || ''), port = () => S.arduino.port, there = () => d().ports.some(p => p.port === port());
+    const busy = () => /^(goodbye|waiting|copying)/.test(d().installing || ''), port = () => S.arduino.port, there = () => d().ports.some(p => p.port === port());
     const pick = h('select', { 'aria-label': 'Port', onchange: () => set('arduino.port', pick.value) });
     let shown = null;
     updates.push(() => {
@@ -467,7 +467,7 @@ const PAGES = {
       go.textContent = d().connected ? d().outdated ? 'Update' : 'Install again' : 'Install'; go.disabled = gone.disabled = busy() || !there();
       go.classList.toggle('main', !d().connected || d().outdated);
     });
-    const wiping = () => { const i = d().installing; return !d().wiping || !i || i === 'done' && d().connected ? 'Erases everything on it' : i === 'waiting' ? 'Getting ready. Leave it plugged in.' : i.startsWith('copying') ? `Wiping, ${i.slice(8)}%. Leave it plugged in.` : i === 'done' ? 'Wiped. It is empty now. Press Install to put Grodd back.' : i; };
+    const wiping = () => { const i = d().installing; return !d().wiping || !i || i === 'done' && d().connected ? 'Erases everything on it' : i === 'goodbye' ? 'Saying goodbye. Leave it plugged in.' : i === 'waiting' ? 'Getting ready. Leave it plugged in.' : i.startsWith('copying') ? `Wiping, ${i.slice(8)}%. Leave it plugged in.` : i === 'done' ? 'Wiped. It is empty now. Press Install to put Grodd back.' : i; };
     const step = () => { const i = d().wiping ? '' : d().installing; return !i ? '' : i === 'waiting' ? 'Getting ready' : i.startsWith('copying') ? `Copying, ${i.slice(8)}%. Leave it plugged in.` : i === 'done' ? d().connected ? '' : 'Installed. It is waking up.' : i; };
     const wire = (a, b) => h('div', { class: 'row' }, h('div', { class: 'name' }, a), h('span', { class: 'sub' }, b));
     return [group(null, [row('Uno R3 or Nano', h('span', {}, dot, say), { sub: () => busy() ? '' : d().connected ? d().display ? `Program ${d().version} on ${port()}` : 'Check the four wires below' : d().error || (port() ? 'Plug it in with a USB cable' : 'Plug it in with a USB cable, then pick its port') }),
@@ -530,7 +530,13 @@ function sheet(title, text, body, buttons) {
   $('sheet').showModal();
 }
 // Empties a board, once you are sure.
-const wipe = (name, what, more) => button('Wipe', () => ask(`Wipe the ${name}?`, `Everything on it is erased, not only Grodd, and cannot be brought back. The ${name} itself still works, and your settings on this PC stay. ${more}`, 'Wipe', () => attempt(what).then(() => setTimeout(poll, 60))), 'warn');
+const wipe = (name, what, more) => button('Wipe', () => { let sure = false; ask(`Wipe the ${name}?`, `Everything on it is erased, not only Grodd, and cannot be brought back. The ${name} itself still works, and your settings on this PC stay. ${more}`, 'Wipe', () => { sure = true; attempt(what).then(() => setTimeout(poll, 60)); }); mourn(() => sure); }, 'warn');
+// Sad for as long as it asks. That ends by itself when it is not repeated.
+function mourn(sure) {
+  const on = () => { if (!document.hidden) attempt('mourn', { on: true }).then(() => setTimeout(poll, 60)); }, again = setInterval(on, 1000);
+  on();
+  $('sheet').addEventListener('close', () => { clearInterval(again); if (!sure()) attempt('mourn', { on: false }).then(() => setTimeout(poll, 60)); }, { once: true });
+}
 const ask = (title, text, yes, then) => sheet(title, text, null, button(yes, () => { $('sheet').close(); then(); }, 'main'));
 $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) $('sheet').close(); });
 async function addProgram() {

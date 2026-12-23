@@ -174,6 +174,12 @@ impl App {
         self.think();
     }
 
+    /// Waves goodbye on the screen, for engine::FAREWELL seconds.
+    pub fn farewell(&self) {
+        self.engine.lock().unwrap().farewell(self.now());
+        self.think();
+    }
+
     /// Answers the window. `name` is what it wants, `q` the details.
     pub fn answer(self: &Arc<Self>, name: &str, q: &Value) -> Result<Value, String> {
         let text = |key: &str| q[key].as_str().unwrap_or("");
@@ -249,6 +255,7 @@ impl App {
                 let app = self.clone();
                 thread::spawn(move || pico::install(app, false));
             }
+            "mourn" => engine(&|e, _, now| e.mourn(q["on"] == true, now)),
             "wipe" => {
                 let app = self.clone();
                 thread::spawn(move || pico::install(app, true));

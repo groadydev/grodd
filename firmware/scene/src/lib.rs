@@ -25,7 +25,7 @@ use words::{mission_lines, wrap};
 pub const LONG_AGO: i64 = 1 << 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Music, Player, Controller, Keyboard, Clock, Weather, Focus, Message, Alone }
+pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Music, Player, Controller, Keyboard, Clock, Weather, Focus, Message, Alone, Goodbye }
 
 impl Scene {
     pub fn from_name(name: &str) -> Option<Scene> {
@@ -35,7 +35,7 @@ impl Scene {
             "love" => Love, "sad" => Sad, "focused" => Focused, "asleep" => Asleep,
             "minecraft" => Minecraft, "cyberpunk" => Cyberpunk, "gta" => Gta,
             "music" => Music, "player" => Player, "controller" => Controller, "keyboard" => Keyboard,
-            "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message, "alone" => Alone,
+            "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message, "alone" => Alone, "goodbye" => Goodbye,
             _ => return None,
         })
     }
@@ -294,10 +294,10 @@ fn face(f: &mut Frame, name: Scene, t: i64, m: Mood, pose: Pose) {
         let x = cx - art[0].len() as i32 / 2 + if mini { 0 } else { round(look.0 as f64 / 3.0) };
         f.art(art, x, y);
     }
-    if !mini { accents(f, name, t) }
+    if !mini { accents(f, name, t, cx) }
 }
 
-fn accents(f: &mut Frame, name: Scene, t: i64) {
+fn accents(f: &mut Frame, name: Scene, t: i64, cx: i32) {
     match name {
         Scene::Curious => f.text(b"?", 98, 1 + sway(t, 1600, 1.0), 2),
         Scene::Surprised => for x in [94, 100] {
@@ -319,7 +319,7 @@ fn accents(f: &mut Frame, name: Scene, t: i64) {
             let p = (t % 2600) as f64 / 2600.0;
             let y = 45 + round((p - 0.35).max(0.0) * 18.0);
             let tear: Art = &["..##..", "..##..", ".####.", ".#.###", ".#####", "..###."];
-            if p > 0.1 { f.art(if p < 0.2 { &tear[3..] } else { tear }, 99, y) }
+            if p > 0.1 { f.art(if p < 0.2 { &tear[3..] } else { tear }, cx + 35, y) }
         }
         _ => {}
     }
@@ -571,6 +571,22 @@ fn nod(t: i64, d: &Data) -> i32 {
     let p = (if d.period > 0 { d.beat } else { t }).rem_euclid(period) as f64 / period as f64;
     let k = if p < 0.35 { 1.0 - ease(p / 0.35) } else if p > 0.8 { ease((p - 0.8) / 0.2) } else { 0.0 };
     round(k * if d.period > 0 { 5.0 } else { 2.0 })
+}
+
+/// The last thing it does before a board is wiped. Five seconds, then again.
+fn goodbye(f: &mut Frame, t: i64, open: f64) {
+    const HAND: Art = &[
+        ".......##........", "...##.####.##....", "..####.####.##...", "..####.####.###..", "..####.####.###..", "..####.####.###..",
+        "..####.####.###..", "..####.####.###..", "..#############..", "..#############..", "###############..", "###############..",
+        ".##############..", "..#############..", "...###########...", "....#########....", ".....#######.....", ".....#######.....",
+    ];
+    let sad = mood(Scene::Sad);
+    let eyes = if t % 5000 > 3500 { Eyes::Closed } else { sad.eyes };
+    face(f, Scene::Sad, t, Mood { pupil: (14, 16), eyes, ..sad }, Pose { at: 46, open, ..FULL });
+    let tilt = wave(t, 840) * 6.0;
+    for j in 0..HAND.len() { // it leans from the wrist
+        f.art(&HAND[j..j + 1], 100 + round(tilt * (17 - j as i32) as f64 / 17.0), 25 + j as i32);
+    }
 }
 
 fn paw(f: &mut Frame, x: i32, y: i32, w: i32, h: i32) {
@@ -1012,6 +1028,7 @@ fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
         Scene::Player => music_player(f, t, d),
         Scene::Controller => controller(f, t, lids(open, t)),
         Scene::Keyboard => keyboard(f, t, lids(open, t)),
+        Scene::Goodbye => goodbye(f, t, lids(open, t)),
         Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message | Scene::Alone => screens::screen(f, scene, t, &d.info, d.dress),
         _ => {
             face(f, scene, t, mood(scene), Pose { open, no_blink: open < 1.0, ..FULL });

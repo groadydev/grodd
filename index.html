@@ -536,10 +536,10 @@
       const my = (mini ? 47 : 54) - Math.floor(art.length / 2) + bob - (opt.chin || 0);
       f.art(art, cx - art[0].length / 2 + (mini ? 0 : Math.round(look.x / 3)), my);
     }
-    if (!mini) accents(f, name, t);
+    if (!mini) accents(f, name, t, cx);
   }
 
-  function accents(f, name, t) {
+  function accents(f, name, t, cx) {
     if (name === 'curious') f.text('?', 98, 1 + Math.round(wave(t, 1600)), 2);
     if (name === 'surprised') for (const x of [94, 100]) { f.round(x, 1, 3, 8, 1); f.rect(x, 11, 3, 3); }
     if (name === 'asleep') for (let i = 0; i < 3; i++) {
@@ -553,7 +553,7 @@
     });
     if (name === 'sad') {                                   // one tear: wells up, then falls
       const p = (t % 2600) / 2600, y = 45 + Math.round(Math.max(0, p - 0.35) * 18);
-      if (p > 0.1) f.art(['..##..', '..##..', '.####.', '.#.###', '.#####', '..###.'].slice(p < 0.2 ? 3 : 0), 99, y);
+      if (p > 0.1) f.art(['..##..', '..##..', '.####.', '.#.###', '.#####', '..###.'].slice(p < 0.2 ? 3 : 0), cx + 35, y);
     }
   }
 
@@ -1463,7 +1463,15 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
   const clock = ms => { const s = Math.floor(ms / 1000), two = n => String(n).padStart(2, '0'), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + two(m) : m) + ':' + two(s % 60); };
   const COVER = 44, NOTE = ['.....#########', '.....#########', '.....#.......#', '.....#.......#', '.....#.......#', '.....#.......#', '.....#.......#', '.....#.......#', '..####....####', '.#####...#####', '.#####...#####', '..###.....###.'];
   const PLAY = ['##.....', '####...', '######.', '#######', '######.', '####...', '##.....'], PAUSE = ['##..##', '##..##', '##..##', '##..##', '##..##', '##..##', '##..##'];
+  const HAND = ['.......##........', '...##.####.##....', '..####.####.##...', '..####.####.###..', '..####.####.###..', '..####.####.###..', '..####.####.###..', '..####.####.###..', '..#############..',
+    '..#############..', '###############..', '###############..', '.##############..', '..#############..', '...###########...', '....#########....', '.....#######.....', '.....#######.....'];
   const ACTS = {
+    // The last thing it does before a board is wiped. Five seconds, then again.
+    goodbye(f, t, open) {
+      const p = t % 5000, tilt = wave(t, 840) * 6;
+      face(f, 'sad', t, { at: 46, open, wear: { pupil: [14, 16], ...(p > 3500 && { eyes: 'closed' }) } });
+      HAND.forEach((row, j) => f.art([row], 100 + Math.round(tilt * (HAND.length - 1 - j) / 17), 25 + j));   // it leans from the wrist
+    },
     // The classic one: cover, title, artist, dancing bars and how far the song is.
     // A cover is 44 rows, each a number in hex. Bit x is column x.
     player(f, t, open, d) {

@@ -1,7 +1,7 @@
 //! An Arduino Uno R3 or Nano: finding it, drawing for it, and putting the program on it.
 //! It has no room to draw Grodd itself, so it only gets the pixels that changed.
 use crate::windows::Key;
-use crate::{pico, App, Button};
+use crate::{engine::FAREWELL, pico, App, Button};
 use scene::{Companion, Frame, Look};
 use serde_json::{json, Value};
 use std::{fs::{File, OpenOptions}, io::{self, Read, Write}, os::windows::io::AsRawHandle, sync::Arc, thread::sleep, time::{Duration, Instant}};
@@ -258,7 +258,28 @@ impl Arduino {
         })
     }
     fn wanted(&self) -> bool { self.installing.as_deref() == Some("waiting") }
+    fn leaving(&self) -> bool { self.installing.as_deref() == Some("goodbye") }
+
+    /// What to do with the Arduino that is connected. It waves before it is wiped, for
+    /// which `waved` tells how long it has been doing so.
+    fn step(&mut self, waved: Option<f64>, moved: bool) -> Step {
+        if moved { return Step::Go }
+        if self.leaving() {
+            if waved.is_some_and(|w| w < FAREWELL) { return Step::Stay }
+            self.installing = Some("waiting".into());
+            return Step::Dark;
+        }
+        match (self.wanted(), self.wiping) {
+            (false, _) => Step::Stay,
+            (true, false) => Step::Go,
+            (true, true) if self.display => { self.installing = Some("goodbye".into()); Step::Wave }
+            (true, true) => Step::Dark,
+        }
+    }
 }
+
+#[derive(PartialEq, Debug)]
+enum Step { Stay, Wave, /** Let go of the port. */ Go, /** The same, with the display off. */ Dark }
 
 fn chosen(app: &App) -> String {
     app.settings().get("arduino.port").as_str().unwrap_or("").into()
@@ -276,7 +297,7 @@ fn plain(error: io::Error, port: &str) -> String {
 /// The thread below does it, as it has the port.
 pub fn install(app: &App, wiping: bool) {
     let mut a = app.arduino.lock().unwrap();
-    if a.installing.as_deref().is_none_or(|i| i != "waiting" && !i.starts_with("copying")) { (a.installing, a.wiping) = (Some("waiting".into()), wiping) }
+    if a.installing.as_deref().is_none_or(|i| i != "waiting" && i != "goodbye" && !i.starts_with("copying")) { (a.installing, a.wiping) = (Some("waiting".into()), wiping) }
 }
 
 /// Keeps the Arduino up to date for as long as the app runs.
@@ -294,6 +315,7 @@ pub fn run(app: Arc<App>) {
         {
             let mut a = app.arduino.lock().unwrap();
             (a.connected, a.error) = (false, error);
+            if a.leaving() { a.installing = Some("The Arduino stopped answering, so nothing was wiped. Try again.".into()) }
         }
         // Not too eager with a port that does not answer.
         for _ in 0..if failed { 10 } else { 2 } {
@@ -332,7 +354,7 @@ fn follow(app: &App, port: &str) -> io::Result<()> {
     }
     let now = || (app.now() * 1000.0) as i64;
     let (mut companion, mut told, mut next) = (Companion::new(now()), None::<(String, Instant)>, Instant::now());
-    let mut looked = Instant::now();
+    let (mut looked, mut waving) = (Instant::now(), None::<Instant>);
     loop {
         // The same messages as the Pico gets, only read here.
         let lines = pico::lines(&app.state.lock().unwrap(), app.now(), u16::MAX);
@@ -347,12 +369,16 @@ fn follow(app: &App, port: &str) -> io::Result<()> {
             looked = Instant::now();
             let mut a = app.arduino.lock().unwrap();
             a.display = display;
-            if a.wanted() || chosen(app) != port {
-                let wiping = a.wanted() && a.wiping;
-                drop(a);
-                // An empty Arduino cannot turn its display off anymore.
-                if wiping { link.show(&companion.show(now(), 0), Look { off: true, ..companion.look(now()) })?; }
-                return Ok(());
+            let step = a.step(waving.map(|w| w.elapsed().as_secs_f64()), chosen(app) != port);
+            drop(a);
+            match step {
+                Step::Stay => {}
+                Step::Wave => { app.farewell(); waving = Some(Instant::now()) }
+                Step::Go => return Ok(()),
+                Step::Dark => { // an empty Arduino cannot turn its display off anymore
+                    link.show(&companion.show(now(), 0), Look { off: true, ..companion.look(now()) })?;
+                    return Ok(());
+                }
             }
         }
         next = (next + if display { FRAME } else { FRAME * 15 }).max(Instant::now());
@@ -381,6 +407,18 @@ mod tests {
     }
 
     #[test]
+    fn waves_before_it_is_wiped() {
+        let ask = |wiping, display| Arduino { display, wiping, installing: Some("waiting".into()), ..Arduino::default() };
+        let mut a = ask(true, true);
+        assert_eq!([a.step(None, false), a.step(Some(1.0), false), a.step(Some(FAREWELL), false)], [Step::Wave, Step::Stay, Step::Dark]);
+        assert!(a.wanted(), "and then it is wiped");
+        let mut a = ask(true, true);
+        assert_eq!([a.step(None, false), a.step(Some(1.0), true)], [Step::Wave, Step::Go]);
+        assert!(a.leaving() && !a.wanted(), "another port, so nothing is wiped");
+        assert_eq!([ask(true, false).step(None, false), ask(false, true).step(None, false), Arduino::default().step(None, false)], [Step::Dark, Step::Go, Step::Stay]);
+    }
+
+    #[test]
     fn only_sends_what_changed() {
         let old = [[0; 128]; 8];
         let mut new = old;
@@ -396,7 +434,7 @@ mod tests {
         let (mut link, mut c) = (uno(), Companion::new(0));
         let info = "look\t200\t0\t0\t0\t1\ninfo\t13:05\tTue 22 Dec\t-3\tsnow\t24:10\t40\t1/4\tTime for a stretch?\nbeat\t100\t500\t1\tyeezus\nsong\tA long song title to scroll\tSomeone\t5000\t9000\t0\ncover\t0\t0123456789a55555555555aaaaaaaaaaa\n";
         let (mut now, mut slowest) = (0, 0.0f64);
-        for scene in ["calm", "music", "player", "clock", "gta", "weather", "minecraft", "keyboard"] {
+        for scene in ["calm", "music", "player", "clock", "gta", "weather", "minecraft", "keyboard", "sad", "goodbye"] {
             for i in 0..45 {
                 now += 33;
                 let f = picture(&if i == 0 { format!("{info}companion\t{scene}\t3\t0\t4\tA job") } else { String::new() }, &mut c, now);

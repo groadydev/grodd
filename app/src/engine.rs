@@ -54,8 +54,15 @@ pub struct State {
 
 struct Focus { working: bool, round: i64, length: f64, left: f64, ends: Option<f64> } // no end while paused
 
+/// How long it waves before a board is wiped, in seconds.
+pub const FAREWELL: f64 = 4.2;
+#[derive(Clone, Copy)]
+struct Grief { leaving: bool, until: f64 }
+
 #[derive(Default)]
 pub struct Engine {
+    /// A board may be wiped, or is about to be.
+    grief: Option<Grief>,
     /// A scene chosen by hand, with example values for a game.
     pin: Option<(String, Found)>,
     /// A note, and when it goes away.
@@ -154,6 +161,16 @@ impl Engine {
         self.pin = scene.filter(|s| MOODS.contains(s) || OUTFITS.contains(s) || PLAYS.contains(s) || SCREENS.contains(s) || *s == "music" || *s == "player").map(|s| (s.to_string(), example));
     }
 
+    /// Sad for a moment, while you think about wiping a board. The window repeats it.
+    pub fn mourn(&mut self, on: bool, now: f64) {
+        if !matches!(self.grief, Some(Grief { leaving: true, .. })) { self.grief = on.then_some(Grief { leaving: false, until: now + 3.0 }) }
+    }
+
+    /// Waves until the board is wiped, and a little longer.
+    pub fn farewell(&mut self, now: f64) {
+        self.grief = Some(Grief { leaving: true, until: now + FAREWELL + 1.0 });
+    }
+
     pub fn control(&mut self, s: &Settings, action: &str, now: f64) {
         match (action, &mut self.focus) {
             ("start", _) => self.begin(s, true, 1, now),
@@ -224,6 +241,12 @@ impl Engine {
         }
         if self.note.is_some() { (scene, reason) = ("message".into(), "Showing a note".into()) }
 
+        // Goes before everything else, also when it was resting.
+        self.grief = self.grief.filter(|g| now < g.until);
+        if let Some(g) = &self.grief {
+            (scene, reason) = if g.leaving { ("goodbye".into(), "Saying goodbye".into()) } else { ("sad".into(), "Hoping you change your mind".into()) };
+        }
+
         let mut info = Self::clock(s, today);
         info.note = self.note.as_ref().map_or_else(|| hello(s), |n| n.0.clone());
         if let Some((celsius, sky)) = weather {
@@ -246,7 +269,7 @@ impl Engine {
 
         // Pressing the button lights the screen up again, for as long as moving the mouse would.
         let untouched = self.touched.map_or(seen.idle, |at| seen.idle.min(now - at));
-        let resting = scene == "asleep" || asleep && view != "character" && self.note.is_none() && self.focus.is_none();
+        let resting = self.grief.is_none() && (scene == "asleep" || asleep && view != "character" && self.note.is_none() && self.focus.is_none());
         let look = self.screen(s, today, resting, untouched);
         self.dark = look.off;
         let wear = s.on("wear.calendar").then(|| season(today)).flatten().unwrap_or(s.text("wear.theme"));
@@ -449,6 +472,33 @@ mod tests {
         assert_eq!(w.scenes(130), ["focus", "message", "focus", "message", "focus"], "and it stays there");
         assert!(w.see().timer.is_none());
         assert_eq!(w.see().info.left, "01:00");
+    }
+
+    #[test]
+    fn says_goodbye() {
+        let mut w = World::new("goodbye");
+        w.set(json!({"view": "clock"}));
+        w.e.say(&w.s, "Hi", w.now);
+        w.seen.idle = 1e5; // the screen is dark
+        w.now += 30.0;
+        w.e.mourn(true, w.now);
+        let s = w.see();
+        assert_eq!((&*s.scene, s.look.off), ("sad", false));
+        w.e.mourn(false, w.now);
+        assert_eq!(w.see().scene, "clock", "you changed your mind");
+        w.e.mourn(true, w.now);
+        w.now += 4.0;
+        assert_eq!(w.see().scene, "clock", "the window is gone");
+        w.play();
+        w.e.farewell(w.now);
+        w.e.mourn(false, w.now);
+        w.e.mourn(true, w.now);
+        w.now += FAREWELL;
+        let s = w.see();
+        assert_eq!((&*s.scene, s.wanted), ("goodbye", None), "also during a game");
+        assert!(pico::lines(&s, w.now, 0x0235).contains("\ncompanion\tgoodbye\t") && pico::lines(&s, w.now, 0x0234).contains("\ncompanion\tsad\t"));
+        w.now += 1.1;
+        assert_eq!(w.see().scene, "clock");
     }
 
     #[test]

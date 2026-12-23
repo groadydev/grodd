@@ -1,5 +1,5 @@
 //! The Pico: finding it, telling it what to show, and updating its firmware.
-use crate::engine::State;
+use crate::engine::{State, FAREWELL};
 use crate::windows::{drive_named, Key};
 use crate::{App, Button};
 use serde_json::{json, Value};
@@ -9,7 +9,7 @@ use windows_sys::Win32::Devices::Communication::{PurgeComm, SetCommTimeouts, COM
 // The IDs, serial number and version set in firmware/pico/src/main.rs.
 const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD";
 const SERIALS: [&str; 2] = ["GRODD", "DESKTOPCOMPANION"]; // the second one up to firmware 2.20
-const FIRMWARE: u16 = 0x0234;
+const FIRMWARE: u16 = 0x0235;
 const IMAGE: &[u8] = include_bytes!("../../firmware/grodd.uf2");
 
 /// What to send. firmware/scene/src/companion.rs reads it.
@@ -18,6 +18,7 @@ pub fn lines(s: &State, now: f64, version: u16) -> String {
     let known = |n: Option<u8>| n.map_or("-".into(), |n| n.to_string());
     let (soon, period) = s.beat.map_or((0, 0), |(at, every)| (((at - now).rem_euclid(every) * 1000.0) as i64, (every * 1000.0).round() as i64));
     let scene = match &*s.scene { // what older firmware does not know yet
+        "goodbye" if version < 0x0235 => "sad",
         "player" if version < 0x0232 && version >= 0x0220 => "music",
         "music" | "player" if version < 0x0220 => "happy",
         "controller" | "keyboard" if version < 0x0220 => "focused",
@@ -195,13 +196,21 @@ pub fn install(app: Arc<App>, wiping: bool) {
     let say = |what: &str| app.pico.lock().unwrap().installing = Some(what.into());
     {
         let mut p = app.pico.lock().unwrap();
-        if matches!(p.installing.as_deref(), Some("waiting" | "copying")) { return }
+        if matches!(p.installing.as_deref(), Some("goodbye" | "waiting" | "copying")) { return }
         p.wiping = wiping;
         if wiping && p.port.is_some() && drive().is_some() {
             p.installing = Some("Two boards are plugged in. Unplug the one you want to keep, then try again.".into());
             return;
         }
-        p.installing = Some("waiting".into());
+        p.installing = Some(if wiping && p.port.is_some() { "goodbye" } else { "waiting" }.into());
+    }
+    if app.pico.lock().unwrap().installing.as_deref() == Some("goodbye") {
+        app.farewell();
+        sleep(Duration::from_secs_f64(FAREWELL));
+        let mut p = app.pico.lock().unwrap();
+        // Whatever shows up next might be another one.
+        p.installing = Some(if p.port.is_none() || drive().is_some() { "The Pico was unplugged, so nothing was wiped. Try again." } else { "waiting" }.into());
+        if p.installing.as_deref() != Some("waiting") { return }
     }
     let start = Instant::now();
     let target = loop {

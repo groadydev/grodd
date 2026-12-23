@@ -70,7 +70,7 @@ pick the port and press Install. That replaces the program that is on the Arduin
 
 Under Pico or Arduino in the app, Wipe erases everything on the board, not only Grodd.
 That cannot be undone, but the board still works: press Install to put Grodd back, or
-use it for something else.
+use it for something else. Grodd is sad while you decide, and waves goodbye before it goes.
 
 - **Pico W:** all 2 MB of its memory. The part that shows up as a drive is built in and
   stays. Afterwards the Pico shows up as that drive each time you plug it in.
@@ -216,7 +216,7 @@ The weather on the screen can be picked by itself too: sunshine, a clear night, 
 fog, rain, thunder, snow, hail, wind or falling leaves, with any theme or none. A switch
 makes it match the weather outside, once you have picked a town.
 
-A Pico needs firmware 2.34 for all this. An Arduino needs nothing new.
+A Pico needs firmware 2.34 for all this, and 2.35 to wave goodbye. An Arduino needs nothing new.
 
 ## Design rules
 
