@@ -104,8 +104,15 @@ fn busy(answer: &str, now: u64) -> Option<String> {
     Some(format!("GitHub is busy. Try again in {minutes} minute{}", if minutes == 1 { "" } else { "s" }))
 }
 
+/// GitHub keeps its answers for a while, and gives the first one who asks after that
+/// the old one. It has none for a question that nobody asked before.
+fn question() -> String {
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_millis());
+    format!("{LATEST}?now={now}")
+}
+
 fn ask(app: &App) -> bool {
-    let answer = download("api.github.com", LATEST, 1_000_000);
+    let answer = download("api.github.com", &question(), 1_000_000);
     let Some(latest) = answer.and_then(|a| read(&String::from_utf8_lossy(&a))) else { return false };
     let mut u = app.update.lock().unwrap();
     (u.latest, u.answered) = (Some(latest), Some(Instant::now()));
@@ -194,6 +201,13 @@ mod tests {
     }
 
     #[test]
+    fn never_asks_the_same_twice() {
+        let first = question();
+        sleep(Duration::from_millis(5));
+        assert!(first.starts_with(LATEST) && first != question());
+    }
+
+    #[test]
     fn asks_again_after_a_while() {
         let u = |ago: u64| Update { answered: Instant::now().checked_sub(Duration::from_secs(ago)), ..Update::default() };
         assert!(!Update::default().recent() && u(5).recent() && !u(130).recent());
@@ -217,7 +231,7 @@ mod tests {
     #[ignore]
     fn downloads_the_real_one() {
         let folder = env::temp_dir().join(format!("companion-update-{}", std::process::id()));
-        let page = download("api.github.com", LATEST, 1_000_000).unwrap();
+        let page = download("api.github.com", &question(), 1_000_000).unwrap();
         let mut new = read(&String::from_utf8(page).unwrap()).unwrap();
         let setup = fetch(&new, &folder).unwrap();
         assert!(fs::read(&setup).unwrap().starts_with(b"MZ"));
