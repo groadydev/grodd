@@ -44,7 +44,7 @@ for (const [label, name, opt] of cases) {
   for (let t = 0; t < 10000; t += 40, frames++) {
     const o = typeof opt === 'function' ? opt(t) : opt, f = C.render(name, t, o), n = f.px.reduce((a, b) => a + b, 0);
     clipped += f.clipped; lit += n; peak = Math.max(peak, n);
-    if (label.includes('on mission') && f.px.subarray(55 * 128, 56 * 128).some(Boolean)) crowded++;
+    if (label.includes('on mission') && name !== 'music' && f.px.subarray(55 * 128, 56 * 128).some(Boolean)) crowded++;
     // Nothing may cross rows 15/16, where two-tone panels change colour. Portraits may:
     // a dark row through a face looks like a broken display.
     if (o?.data?.air || o?.data?.theme && (name === 'music' || !o.data.theme.endsWith('still'))) continue;

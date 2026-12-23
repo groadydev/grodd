@@ -173,9 +173,8 @@ fn mood(scene: Scene) -> Mood {
     }
 }
 
-/// chin is how much further up the mouth goes.
-struct Pose { chin: i32, mini: bool, at: i32, gap: i32, look: Option<(i32, i32)>, open: f64, no_blink: bool, outfit: bool, mouth: bool, dy: i32 }
-const FULL: Pose = Pose { chin: 0, mini: false, at: 64, gap: 24, look: None, open: 1.0, no_blink: false, outfit: false, mouth: true, dy: 0 };
+struct Pose { mini: bool, at: i32, gap: i32, look: Option<(i32, i32)>, open: f64, no_blink: bool, outfit: bool, mouth: bool, dy: i32 }
+const FULL: Pose = Pose { mini: false, at: 64, gap: 24, look: None, open: 1.0, no_blink: false, outfit: false, mouth: true, dy: 0 };
 const MINI: Pose = Pose { mini: true, at: 21, gap: 9, ..FULL };
 
 fn sprout(f: &mut Frame, art: Art, cx: i32, lean: i32) {
@@ -290,7 +289,7 @@ fn face(f: &mut Frame, name: Scene, t: i64, m: Mood, pose: Pose) {
     if pose.mouth {
         let mut art = if mini { m.mouth.1 } else { m.mouth.0 };
         if name == Scene::Asleep && !mini && wave(t, 3600) > 0.0 { art = MOUTH_SMALL }
-        let y = if mini { 47 } else { 54 } - art.len() as i32 / 2 + bob - pose.chin;
+        let y = if mini { 47 } else { 54 } - art.len() as i32 / 2 + bob;
         let x = cx - art[0].len() as i32 / 2 + if mini { 0 } else { round(look.0 as f64 / 3.0) };
         f.art(art, x, y);
     }
@@ -654,23 +653,6 @@ fn ticker(f: &mut Frame, text: &[&[u8]], t: i64, x0: i32, w: i32, y: i32, middle
     }
 }
 
-/// How long the nodding head tells what the button does.
-const HINT: i64 = 5000;
-
-fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
-    nodding(f, t, open, d);
-    let s = &d.song;
-    if s.title.is_empty() { return }
-    f.rows[55..].fill(0); // the song goes under the head
-    if t >= HINT {
-        let all: [&[u8]; 3] = [s.title, b" - ", s.artist];
-        return ticker(f, &all[..if s.artist.is_empty() { 1 } else { 3 }], t - HINT, 0, W, 56, true);
-    }
-    f.round(15, 56, 7, 7, 4, true); // a button being pressed
-    f.round(17, 58, 3, 3, 1, t % 1000 >= 500);
-    f.text(b"Press for player", 27, 56, 1);
-}
-
 /// "1:23" or "1:02:03", at the left or right end of the bottom line.
 fn duration(f: &mut Frame, ms: i64, right: bool) {
     let s = ms / 1000;
@@ -710,7 +692,7 @@ fn music_player(f: &mut Frame, t: i64, d: &Data) {
     duration(f, s.length, true);
 }
 
-fn nodding(f: &mut Frame, t: i64, open: f64, d: &Data) {
+fn music(f: &mut Frame, t: i64, open: f64, d: &Data) {
     let (dress, many) = (d.dress.0[0], d.dress.len());
     let is = |what: fn(&Dress) -> bool| dress.is_some_and(what);
     let n = nod(t, d) >> (many > 1 || is(|l| l.calm)) as i32;
@@ -726,7 +708,7 @@ fn nodding(f: &mut Frame, t: i64, open: f64, d: &Data) {
     if dress.is_none_or(|l| l.eyes) {
         let lids = is(|l| l.lids);
         let wear = Mood { w: 20, h: 22, cheek: if lids { 0.0 } else { 0.55 }, top: if lids { 0.3 } else { 0.0 }, blush: false, ..BASE };
-        face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 14, look: Some((0, 0)), mouth: dress.is_none(), chin: if d.song.title.is_empty() { 0 } else { 4 + n }, ..FULL });
+        face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: n + 1, gap: 14, look: Some((0, 0)), mouth: dress.is_none(), ..FULL });
     }
     if let Some(dress) = dress { dress.draw(f, n, t) }
     if let Some(look) = dress.filter(|l| l.human) {
@@ -745,7 +727,7 @@ fn nodding(f: &mut Frame, t: i64, open: f64, d: &Data) {
         }
     }
     if let Some(look) = dress { look.twig(f, 64, n, n > 2, look.brow) }
-    props(f, if d.song.title.is_empty() { 63 } else { 54 });
+    props(f, 63);
     // The sun or the moon goes before a note.
     let notes = if f.air.is_some_and(|a| !a.corner.is_empty()) { 1 } else { 2 };
     for (art, x, offset) in [(NOTES_0, 8, 0.0), (NOTES_1, 112, 0.5)].into_iter().take(notes) { // notes drift up in the corners

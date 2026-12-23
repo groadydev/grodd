@@ -487,7 +487,7 @@
     if (opt.mouth !== false) {
       let art = (mini ? MINI_MOUTH : MOUTH)[m.mouth];
       if (name === 'asleep' && !mini && wave(t, 3600) > 0) art = MOUTH.small;
-      const my = (mini ? 47 : 54) - Math.floor(art.length / 2) + bob - (opt.chin || 0);
+      const my = (mini ? 47 : 54) - Math.floor(art.length / 2) + bob;
       f.art(art, cx - art[0].length / 2 + (mini ? 0 : Math.round(look.x / 3)), my);
     }
     if (!mini) accents(f, name, t, cx);
@@ -1406,14 +1406,6 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
       x += g.length + 1;
     }
   }
-  // The song under the nodding head. At first it tells what the button does.
-  const HINT = { last: 5000, text: 'Press for player' };
-  function songLine(f, t, d) {
-    f.px.fill(0, 55 * W);
-    if (t >= HINT.last) { ticker(f, d.artist ? `${d.title} - ${d.artist}` : d.title, t - HINT.last, 0, W, 56, true); return; }
-    f.round(15, 56, 7, 7, 3.5); f.round(17, 58, 3, 3, 1, t % 1000 < 500 ? 0 : 1);   // a button being pressed
-    f.text(HINT.text, 27, 56);
-  }
   const clock = ms => { const s = Math.floor(ms / 1000), two = n => String(n).padStart(2, '0'), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + two(m) : m) + ':' + two(s % 60); };
   const COVER = 44, NOTE = ['.....#########', '.....#########', '.....#.......#', '.....#.......#', '.....#.......#', '.....#.......#', '.....#.......#', '.....#.......#', '..####....####', '.#####...#####', '.#####...#####', '..###.....###.'];
   const PLAY = ['##.....', '####...', '######.', '#######', '######.', '####...', '##.....'], PAUSE = ['##..##', '##..##', '##..##', '##..##', '##..##', '##..##', '##..##'];
@@ -1448,11 +1440,7 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
       f.text(clock(pos), 0, 56); f.text(total, W - textWidth(total), 56);
     },
     music(f, t, open, d) {
-      const all = crowd(d), song = !!d.title;
-      ACTS.nodding(f, t, open, d, all, song);
-      if (song) songLine(f, t, d);
-    },
-    nodding(f, t, open, d, all, song) {
+      const all = crowd(d);
       const look = all[0], n = nod(t, d) >> (look?.calm || all[1] ? 1 : 0), y = 16 + n;
       if (all[1]) return group(f, t, open, all, n);
       if (!look?.cap) for (let x = 30; x < 98; x++) {                       // the headband
@@ -1460,14 +1448,14 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
         f.rect(x, Math.round(top), 1, Math.abs(x + 0.5 - 64) > 29 ? 5 : 3);
       }
       if (!look?.bare) sprout(f, n > 2 ? 'perky' : 'calm', 64, 0, n > 2 ? 2 : 1, 14 + n);
-      if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 14, look: { x: 0, y: 0 }, mouth: !look, chin: song ? 4 + n : 0, wear: { w: 20, h: 22, cheek: look?.lids ? 0 : 0.55, top: look?.lids ? 0.3 : 0, blush: false, mouth: 'smile' } });
+      if (!look || look.eyes) face(f, 'calm', t, { open, outfit: true, dy: n + 1, gap: 14, look: { x: 0, y: 0 }, mouth: !look, wear: { w: 20, h: 22, cheek: look?.lids ? 0 : 0.55, top: look?.lids ? 0.3 : 0, blush: false, mouth: 'smile' } });
       if (look) dress(f, look, n, t);
       if (look?.human) {
         hoop(f, look, 64, n, 24); shut(f, look, 64, n, open);
         for (const x of [37, 82]) { f.round(x - 1, 27 + n, 11, 20, 4, 0); f.round(x, 28 + n, 9, 18, 3); f.rect(x === 37 ? 43 : 84, 31 + n, 1, 12, 0); f.rect(x === 37 ? 40 : 86, 27 + n, 2, 1); }
       } else for (const x of [25, 92]) { f.round(x, 27 + n, 11, 23, 4); f.rect(x === 25 ? 33 : 94, 30 + n, 1, 17, 0); }
       if (look) twig(f, look, 64, n, n > 2, true);
-      props(f, song ? 54 : 63);
+      props(f, 63);
       for (const [i, x, o] of [[0, 8, 0], [1, 112, 0.5]]) {  // notes drift up in the corners
         const p = (t / 2600 + o) % 1;
         if (i && AIR[f.air]?.corner) continue;                // the sun or moon is there
@@ -1823,6 +1811,6 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
 
   // Raw art and still pictures for tools/firmware-art.js.
   const ART = { FONT, SPROUT, MOUTH, MINI_MOUTH, HEART, NOTE, PLAY, PAUSE, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, LOOK, DROP, BLOOD, LOOKS, TWIG, SPRIGS, HATS, AIR, BOLT, WEATHERS, THEMES, aviators, beard, SMALL, PROFILES };
-  const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), ACTS: Object.keys(ACTS).filter(a => a !== 'nodding'), SONG, COVER, THEMES: Object.entries(THEMES).map(([name, v]) => ({ name, label: v.label })), WEATHERS: Object.entries(WEATHERS).map(([name, label]) => ({ name, label })), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
+  const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), ACTS: Object.keys(ACTS), SONG, COVER, THEMES: Object.entries(THEMES).map(([name, v]) => ({ name, label: v.label })), WEATHERS: Object.entries(WEATHERS).map(([name, label]) => ({ name, label })), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
   if (typeof module !== 'undefined') module.exports = api; else root.Companion = api;
 })(this);
