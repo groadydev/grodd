@@ -47,14 +47,14 @@ pub fn lines(s: &State, now: f64, version: u16) -> String {
 }
 
 #[derive(Default)]
-pub struct Pico { port: Option<String>, version: u16, error: Option<String>, installing: Option<String> }
+pub struct Pico { port: Option<String>, version: u16, error: Option<String>, installing: Option<String>, wiping: bool }
 
 impl Pico {
     pub fn status(&self) -> Value {
         json!({
             "connected": self.port.is_some(), "port": self.port, "error": self.error, "drive": drive(),
             "version": format!("{}.{:02x}", self.version >> 8, self.version & 255),
-            "outdated": self.port.is_some() && self.version < FIRMWARE, "installing": self.installing,
+            "outdated": self.port.is_some() && self.version < FIRMWARE, "installing": self.installing, "wiping": self.wiping,
         })
     }
 }
@@ -109,7 +109,11 @@ fn follow(app: &App, port: &str, version: u16) -> io::Result<()> {
         for button in presses(&mut pico, &mut line)? { app.press(button) }
         seen = app.changed.wait(seen, Duration::from_millis(40));
         if sent.is_some_and(|(what, at)| what == seen && at.elapsed().as_millis() < 900) { continue }
-        let restart = app.pico.lock().unwrap().installing.as_deref() == Some("waiting") && version >= 0x0200;
+        let (restart, wiping) = { let p = app.pico.lock().unwrap(); (p.installing.as_deref() == Some("waiting") && version >= 0x0200, p.wiping) };
+        if restart && wiping { // an empty Pico cannot turn its display off anymore
+            pico.write_all(b"look\t0\t0\t0\t1\t0\n")?;
+            sleep(Duration::from_millis(300));
+        }
         let message = if restart { "update\n".into() } else { lines(&app.state.lock().unwrap(), app.now(), version) };
         pico.write_all(message.as_bytes())?;
         if restart { return Ok(()) }
@@ -135,6 +139,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_empty_image_covers_everything() {
+        let (all, real) = (blank(), &IMAGE[..512]);
+        assert_eq!(all.len(), FLASH / 256 * 512);
+        let word = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+        for (n, b) in all.chunks(512).enumerate() {
+            // Marked just like the real firmware.
+            for i in [0, 4, 8, 16, 28, 508] { assert_eq!(word(b, i), word(real, i), "{i}") }
+            assert_eq!([word(b, 12), word(b, 20), word(b, 24)], [0x1000_0000 + n as u32 * 256, n as u32, 8192]);
+            assert!(b[32..288].iter().all(|b| *b == 0xff));
+        }
+    }
+
+    #[test]
     fn hears_the_buttons() {
         let mut line = Vec::new();
         use Button::*;
@@ -144,11 +161,48 @@ mod tests {
     }
 }
 
-/// Puts the firmware on a Pico. One that runs it already restarts by itself.
-pub fn install(app: Arc<App>) {
+/// The memory of a Pico W.
+const FLASH: usize = 2 << 20;
+
+/// Nothing at all, for every part of its memory. The Pico finds nothing to start after
+/// that, so it waits for new firmware. The part that does so is built in and stays.
+fn blank() -> Vec<u8> {
+    let count = (FLASH / 256) as u32;
+    (0..count).flat_map(|n| {
+        let mut block = [0u8; 512];
+        for (i, word) in [0x0a32_4655, 0x9e5d_5157, 0x2000, 0x1000_0000 + n * 256, 256, n, count, 0xe48b_ff56].into_iter().enumerate() {
+            block[i * 4..i * 4 + 4].copy_from_slice(&u32::to_le_bytes(word));
+        }
+        block[32..288].fill(0xff);
+        block[508..].copy_from_slice(&0x0ab1_6f30u32.to_le_bytes());
+        block
+    }).collect()
+}
+
+/// Waits until the drive is there, or gone.
+fn drive_is(there: bool, seconds: u64) -> bool {
+    let start = Instant::now();
+    while drive().is_some() != there {
+        if start.elapsed().as_secs() >= seconds { return false }
+        sleep(Duration::from_millis(100));
+    }
+    true
+}
+
+/// Puts the firmware on a Pico, or wipes everything on it. One that runs the firmware
+/// already restarts by itself.
+pub fn install(app: Arc<App>, wiping: bool) {
     let say = |what: &str| app.pico.lock().unwrap().installing = Some(what.into());
-    if matches!(app.pico.lock().unwrap().installing.as_deref(), Some("waiting" | "copying")) { return }
-    say("waiting");
+    {
+        let mut p = app.pico.lock().unwrap();
+        if matches!(p.installing.as_deref(), Some("waiting" | "copying")) { return }
+        p.wiping = wiping;
+        if wiping && p.port.is_some() && drive().is_some() {
+            p.installing = Some("Two boards are plugged in. Unplug the one you want to keep, then try again.".into());
+            return;
+        }
+        p.installing = Some("waiting".into());
+    }
     let start = Instant::now();
     let target = loop {
         if let Some(target) = drive() { break target }
@@ -156,6 +210,15 @@ pub fn install(app: Arc<App>) {
         sleep(Duration::from_millis(500));
     };
     say("copying");
+    if wiping {
+        if let Err(error) = fs::write(Path::new(&target).join("wipe.uf2"), blank()) {
+            sleep(Duration::from_secs(1));
+            if drive().is_some() { return say(&format!("The wipe stopped halfway: {error}. Try again.")) }
+        }
+        // It restarts when all of it has arrived, and comes back empty.
+        if !drive_is(false, 90) { return say("The Pico did not restart, so it may not be empty. Try again.") }
+        return say(if drive_is(true, 30) { "done" } else { "The Pico did not come back, so it may not be empty. Unplug it, plug it in while you hold BOOTSEL, and try again." });
+    }
     if let Err(error) = fs::write(Path::new(&target).join("grodd.uf2"), IMAGE) {
         sleep(Duration::from_secs(1));
         // If the drive is gone, it restarted with the new firmware before the copy was closed.

@@ -66,6 +66,17 @@ and says that there is no PC.
 The display must take 5 volts, which most of these do. Then open Arduino in the app,
 pick the port and press Install. That replaces the program that is on the Arduino.
 
+### Wiping a board
+
+Under Pico or Arduino in the app, Wipe erases everything on the board, not only Grodd.
+That cannot be undone, but the board still works: press Install to put Grodd back, or
+use it for something else.
+
+- **Pico W:** all 2 MB of its memory. The part that shows up as a drive is built in and
+  stays. Afterwards the Pico shows up as that drive each time you plug it in.
+- **Arduino:** its program and what it has saved (EEPROM). Only the bootloader stays,
+  since the Arduino needs it to accept new programs.
+
 ### Buttons
 
 You can add up to four push buttons, on either board. Each goes between its pin and GND.

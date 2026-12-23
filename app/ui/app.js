@@ -433,23 +433,26 @@ const PAGES = {
       'Small OLED screens fade with use, so a dark screen lasts longer.')] },
   pico: { name: 'Pico', color: '#34c759', icon: '<rect x="4.500" y="1.800" width="7" height="12.400" rx="1.500"/><path d="M6.800 1.800v2h2.400v-2M2.800 5h1.700M2.800 8h1.700M2.800 11h1.700M11.500 5h1.700M11.500 8h1.700M11.500 11h1.700"/>', page: () => {
     const d = () => live?.device || {}, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install'), 'main');
+    const busy = () => ['waiting', 'copying'].includes(d().installing), gone = wipe('Pico', 'wipe', 'If it does not run Grodd, hold BOOTSEL while you plug it in.');
     updates.push(() => {
       dot.className = 'dot' + (d().connected ? ' on' : d().error ? ' warn' : ''); say.textContent = d().connected ? 'Connected' : d().drive ? 'Ready for its firmware' : d().error ? 'Not answering' : 'Not connected';
-      go.textContent = d().connected ? d().outdated ? 'Update' : 'Install again' : 'Install'; go.disabled = ['waiting', 'copying'].includes(d().installing);
+      go.textContent = d().connected ? d().outdated ? 'Update' : 'Install again' : 'Install'; go.disabled = gone.disabled = busy();
       go.classList.toggle('main', !d().connected || d().outdated);
     });
+    const wiping = { waiting: 'Waiting for the Pico. If nothing happens, hold BOOTSEL while you plug it in.', copying: 'Wiping. This can take a minute or two. Leave it plugged in.', done: 'Wiped. It is empty now. Press Install to put Grodd back.' };
     const step = { waiting: 'Waiting for the Pico. Hold BOOTSEL while you plug it in.', copying: 'Copying. Leave it plugged in.', done: 'Installed. It is waking up.' };
     const wire = (a, b) => h('div', { class: 'row' }, h('div', { class: 'name' }, a), h('span', { class: 'sub' }, b));
     return [group(null, [row('Raspberry Pi Pico W', h('span', {}, dot, say), { sub: () => d().connected ? `Firmware ${d().version} on ${d().port}` : d().error || 'Plug it in with a USB cable' }),
-      row('Firmware', go, { sub: () => step[d().installing] || d().installing || (d().outdated ? 'A newer version is ready' : d().connected ? 'Up to date' : 'Puts the companion on a new Pico') })],
+      row('Firmware', go, { sub: () => !d().wiping && (step[d().installing] || d().installing) || (d().outdated ? 'A newer version is ready' : d().connected ? 'Up to date' : 'Puts the companion on a new Pico') })],
       'The first time, hold the BOOTSEL button on the Pico while you plug it in, then press Install. Later updates need no button.'),
+      group(null, [row('Wipe the Pico', gone, { sub: () => d().wiping && !(d().installing === 'done' && d().connected) && (wiping[d().installing] || d().installing) || 'Erases everything on it' })]),
       h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND, pin 38'), wire('VCC', '3V3 OUT, pin 36'), wire('SCL', 'GP5, pin 7'), wire('SDA', 'GP4, pin 6')),
         h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins. Unplug the USB cable first, and go by the names printed on your display, since the order varies.')),
       h('section', {}, h('h2', {}, 'Buttons, if you like'), h('div', { class: 'group' }, wire('Next screen', 'BOOTSEL on the Pico, or GP6, pin 9'), wire('Previous song', 'GP7, pin 10'), wire('Pause', 'GP8, pin 11'), wire('Next song', 'GP9, pin 12'), wire('Other side of each', 'GND, pin 8 or 13')),
         h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen goes through the character, music player, clock, weather, focus timer, and back to the character. Nothing else changes it. The player is skipped until there is music, and the weather until you pick a town. If the screen is dark, the first press only lights it up.'))];
   } },
   arduino: { name: 'Arduino', color: '#00979d', icon: '<path d="M8 8C6.900 6.300 5.900 5.300 4.600 5.300a2.700 2.700 0 0 0 0 5.400C5.900 10.700 6.900 9.700 8 8zM8 8c1.100-1.700 2.100-2.700 3.400-2.700a2.700 2.700 0 0 1 0 5.400C10.100 10.700 9.100 9.700 8 8zM3.700 8h1.800M10.500 8h1.800M11.400 7.100v1.800"/>', page: () => {
-    const d = () => live?.arduino || { ports: [] }, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install_arduino'), 'main');
+    const d = () => live?.arduino || { ports: [] }, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install_arduino'), 'main'), gone = wipe('Arduino', 'wipe_arduino', '');
     const busy = () => /^(waiting|copying)/.test(d().installing || ''), port = () => S.arduino.port, there = () => d().ports.some(p => p.port === port());
     const pick = h('select', { 'aria-label': 'Port', onchange: () => set('arduino.port', pick.value) });
     let shown = null;
@@ -459,16 +462,18 @@ const PAGES = {
       if (shown !== JSON.stringify(list)) { shown = JSON.stringify(list); pick.replaceChildren(...list.map(([v, text]) => h('option', { value: v }, text))); }
       pick.value = port(); pick.disabled = busy();
       dot.className = 'dot' + (d().connected && d().display ? ' on' : d().connected || d().error ? ' warn' : '');
-      say.textContent = busy() ? 'Installing' : d().connected ? d().display ? 'Connected' : 'No display found' : d().error ? 'Not answering' : 'Not connected';
-      go.textContent = d().connected ? d().outdated ? 'Update' : 'Install again' : 'Install'; go.disabled = busy() || !there();
+      say.textContent = busy() ? d().wiping ? 'Wiping' : 'Installing' : d().wiping && d().installing === 'done' && !d().connected ? 'Empty' : d().connected ? d().display ? 'Connected' : 'No display found' : d().error ? 'Not answering' : 'Not connected';
+      go.textContent = d().connected ? d().outdated ? 'Update' : 'Install again' : 'Install'; go.disabled = gone.disabled = busy() || !there();
       go.classList.toggle('main', !d().connected || d().outdated);
     });
-    const step = () => { const i = d().installing; return !i ? '' : i === 'waiting' ? 'Getting ready' : i.startsWith('copying') ? `Copying, ${i.slice(8)}%. Leave it plugged in.` : i === 'done' ? d().connected ? '' : 'Installed. It is waking up.' : i; };
+    const wiping = () => { const i = d().installing; return !d().wiping || !i || i === 'done' && d().connected ? 'Erases everything on it' : i === 'waiting' ? 'Getting ready. Leave it plugged in.' : i.startsWith('copying') ? `Wiping, ${i.slice(8)}%. Leave it plugged in.` : i === 'done' ? 'Wiped. It is empty now. Press Install to put Grodd back.' : i; };
+    const step = () => { const i = d().wiping ? '' : d().installing; return !i ? '' : i === 'waiting' ? 'Getting ready' : i.startsWith('copying') ? `Copying, ${i.slice(8)}%. Leave it plugged in.` : i === 'done' ? d().connected ? '' : 'Installed. It is waking up.' : i; };
     const wire = (a, b) => h('div', { class: 'row' }, h('div', { class: 'name' }, a), h('span', { class: 'sub' }, b));
     return [group(null, [row('Uno R3 or Nano', h('span', {}, dot, say), { sub: () => busy() ? '' : d().connected ? d().display ? `Program ${d().version} on ${port()}` : 'Check the four wires below' : d().error || (port() ? 'Plug it in with a USB cable' : 'Plug it in with a USB cable, then pick its port') }),
       row('Port', pick, { sub: 'The one that appears when you plug it in' }),
       row('Program', go, { sub: () => step() || (d().outdated ? 'A newer version is ready' : d().connected ? 'Up to date' : 'Puts Grodd on your Arduino') })],
       'Installing replaces the program that is on the Arduino now. Close the Arduino IDE first, since only one program can use the port.'),
+      group(null, [row('Wipe the Arduino', gone, { sub: wiping })]),
       h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND'), wire('VCC', '5V'), wire('SCL', 'A5'), wire('SDA', 'A4')),
         h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins that takes 5 volts, which most do. If yours only says 3.3V, do not connect it: the Arduino sends 5 volts. Unplug the USB cable first, and go by the names printed on your display.')),
       h('section', {}, h('h2', {}, 'Buttons, if you like'), h('div', { class: 'group' }, wire('Next screen', 'D2'), wire('Previous song', 'D3'), wire('Pause', 'D4'), wire('Next song', 'D5'), wire('Other side of each', 'GND')),
@@ -523,6 +528,8 @@ function sheet(title, text, body, buttons) {
   $('sheet').replaceChildren(h('header', {}, h('b', {}, title), h('small', {}, text)), ...[body].flat().filter(Boolean), h('footer', {}, button('Cancel', () => $('sheet').close()), buttons));
   $('sheet').showModal();
 }
+// Empties a board, once you are sure.
+const wipe = (name, what, more) => button('Wipe', () => ask(`Wipe the ${name}?`, `Everything on it is erased, not only Grodd, and cannot be brought back. The ${name} itself still works, and your settings on this PC stay. ${more}`, 'Wipe', () => attempt(what).then(() => setTimeout(poll, 60))), 'warn');
 const ask = (title, text, yes, then) => sheet(title, text, null, button(yes, () => { $('sheet').close(); then(); }, 'main'));
 $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) $('sheet').close(); });
 async function addProgram() {

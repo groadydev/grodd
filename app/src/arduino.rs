@@ -164,6 +164,25 @@ pub fn upload(port: &mut impl Port, program: &[u8], step: impl Fn(usize)) -> Res
     Ok(())
 }
 
+/// Clears the 1 KB that programs save things in (EEPROM), which the bootloader cannot
+/// reach. It takes three and a half seconds. In words:
+///   ldi r16,0xff; clr r24; clr r25; next: sbic EECR,EEPE; rjmp next; out EEARH,r25;
+///   out EEARL,r24; out EEDR,r16; sbi EECR,EEMPE; sbi EECR,EEPE; adiw r24,1; cpi r25,4;
+///   brne next; end: rjmp end
+const CLEAR: [u8; 28] = [
+    0x0f, 0xef, 0x88, 0x27, 0x99, 0x27, 0xf9, 0x99, 0xfe, 0xcf, 0x92, 0xbd, 0x81, 0xbd,
+    0x00, 0xbd, 0xfa, 0x9a, 0xf9, 0x9a, 0x01, 0x96, 0x94, 0x30, 0xb1, 0xf7, 0xff, 0xcf,
+];
+
+/// Empties all of its memory but the bootloader, which is what accepts new programs.
+/// The older one, at the slower speed, is 2 KB and the newer one half a KB.
+pub fn wipe(port: &mut impl Port, baud: u32, step: impl Fn(usize)) -> Result<(), String> {
+    upload(port, &CLEAR, |_| ())?;
+    let mut bytes = [0; 64];
+    for _ in 0..5000 / PATIENCE { let _ = port.read(&mut bytes); }
+    upload(port, &vec![0xff; if baud == 115_200 { 0x7e00 } else { 0x7800 }], step)
+}
+
 // ----------------------------------------------------------------- the cable
 struct Cable(File);
 
@@ -228,14 +247,14 @@ fn ports() -> Vec<(String, &'static str)> {
 
 // ------------------------------------------------------------------- the app
 #[derive(Default)]
-pub struct Arduino { connected: bool, version: u16, display: bool, error: Option<String>, installing: Option<String> }
+pub struct Arduino { connected: bool, version: u16, display: bool, error: Option<String>, installing: Option<String>, wiping: bool }
 
 impl Arduino {
     pub fn status(&self) -> Value {
         json!({
             "ports": ports().iter().map(|(port, name)| json!({"port": port, "name": name})).collect::<Vec<_>>(),
             "connected": self.connected, "version": self.version, "outdated": self.connected && self.version < VERSION,
-            "display": self.display, "error": self.error, "installing": self.installing,
+            "display": self.display, "error": self.error, "installing": self.installing, "wiping": self.wiping,
         })
     }
     fn wanted(&self) -> bool { self.installing.as_deref() == Some("waiting") }
@@ -253,10 +272,11 @@ fn plain(error: io::Error, port: &str) -> String {
     }
 }
 
-/// Asks for the program to be put on the Arduino. The thread below does it, as it has the port.
-pub fn install(app: &App) {
+/// Asks for the program to be put on the Arduino, or for everything on it to be wiped.
+/// The thread below does it, as it has the port.
+pub fn install(app: &App, wiping: bool) {
     let mut a = app.arduino.lock().unwrap();
-    if a.installing.as_deref().is_none_or(|i| i != "waiting" && !i.starts_with("copying")) { a.installing = Some("waiting".into()) }
+    if a.installing.as_deref().is_none_or(|i| i != "waiting" && !i.starts_with("copying")) { (a.installing, a.wiping) = (Some("waiting".into()), wiping) }
 }
 
 /// Keeps the Arduino up to date for as long as the app runs.
@@ -264,7 +284,8 @@ pub fn run(app: Arc<App>) {
     loop {
         let port = chosen(&app);
         if app.arduino.lock().unwrap().wanted() {
-            let end = put_on(&app, &port);
+            let wiping = app.arduino.lock().unwrap().wiping;
+            let end = put_on(&app, &port, wiping);
             app.arduino.lock().unwrap().installing = Some(end.err().unwrap_or("done".into()));
         }
         let there = !port.is_empty() && ports().iter().any(|(p, _)| *p == port);
@@ -282,17 +303,18 @@ pub fn run(app: Arc<App>) {
     }
 }
 
-fn put_on(app: &App, port: &str) -> Result<(), String> {
+fn put_on(app: &App, port: &str, wiping: bool) -> Result<(), String> {
     if port.is_empty() { return Err("Pick the port first.".into()) }
     let mut last = String::new();
     // Older Nanos, and most copies, listen at the slower speed.
     for baud in [115_200, 57_600, 115_200] {
         let mut cable = Cable::open(port, baud).map_err(|e| plain(e, port))?;
         let started = std::cell::Cell::new(false);
-        match upload(&mut cable, PROGRAM, |n| {
+        let step = |n| {
             started.set(true);
             app.arduino.lock().unwrap().installing = Some(format!("copying {n}"));
-        }) {
+        };
+        match if wiping { wipe(&mut cable, baud, step) } else { upload(&mut cable, PROGRAM, step) } {
             Ok(()) => return Ok(()),
             Err(e) => last = e,
         }
@@ -325,7 +347,13 @@ fn follow(app: &App, port: &str) -> io::Result<()> {
             looked = Instant::now();
             let mut a = app.arduino.lock().unwrap();
             a.display = display;
-            if a.wanted() || chosen(app) != port { return Ok(()) }
+            if a.wanted() || chosen(app) != port {
+                let wiping = a.wanted() && a.wiping;
+                drop(a);
+                // An empty Arduino cannot turn its display off anymore.
+                if wiping { link.show(&companion.show(now(), 0), Look { off: true, ..companion.look(now()) })?; }
+                return Ok(());
+            }
         }
         next = (next + if display { FRAME } else { FRAME * 15 }).max(Instant::now());
         sleep(next - Instant::now());
@@ -502,6 +530,20 @@ mod tests {
             uno.wait(0.5);
             let mut link = Link::new(uno);
             assert_eq!(link.hello().unwrap(), Some(VERSION), "{file}: it runs");
+            // And wiped again, with all that was on it before. Only the bootloader stays.
+            let mut uno = link.port;
+            (uno.baud, uno.eeprom) = (baud, vec![0x42; 1024]);
+            uno.flash[PROGRAM.len()..start].fill(0x42);
+            let boot = uno.flash[start..].to_vec();
+            assert_eq!(wipe(&mut uno, baud, |n| done.set(n)), Ok(()), "{file}");
+            assert_eq!(done.get(), 100);
+            assert!(uno.flash[..start].iter().all(|b| *b == 0xff) && uno.flash[start..] == boot, "{file}");
+            assert!(uno.eeprom.iter().all(|b| *b == 0xff), "{file}: what it saved");
+            uno.wait(1.0);
+            assert_eq!(upload(&mut uno, PROGRAM, |_| ()), Ok(()), "{file}: it can be used again");
+            uno.baud = BAUD;
+            uno.wait(0.5);
+            assert_eq!(Link::new(uno).hello().unwrap(), Some(VERSION));
             // At the wrong speed it only says so.
             let mut wrong = Uno::with_bootloader(&hex, start, baud);
             wrong.baud = 172_800 - baud;

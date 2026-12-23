@@ -10,6 +10,7 @@ const PIND: usize = 0x29;
 const TIFR0: usize = 0x35;
 const TIFR1: usize = 0x36;
 const MCUSR: usize = 0x54;
+const EECR: usize = 0x3f;
 const SPMCSR: usize = 0x57;
 const WDTCSR: usize = 0x60;
 const C: u8 = 0;
@@ -56,6 +57,8 @@ impl Screen {
 
 pub struct Uno {
     pub flash: Vec<u8>,
+    /// What programs saved.
+    pub eeprom: Vec<u8>,
     pub screen: Screen,
     /// The speed on the PC's side.
     pub baud: u32,
@@ -80,6 +83,8 @@ pub struct Uno {
     first: bool,
     loose: bool,
     page: [u8; 128],
+    /// Until when it saves, and when it was told that it may.
+    saving: (u64, u64),
 }
 
 impl Uno {
@@ -87,7 +92,7 @@ impl Uno {
         let mut flash = vec![0xff; 0x8000];
         flash[..program.len()].copy_from_slice(program);
         let mut u = Uno {
-            flash, screen: Screen::new(), baud, buttons: 0, haste: 1, lost: 0, boot: 0, m: vec![0; 0x900], pc: 0, now: 0,
+            flash, eeprom: vec![0xff; 1024], saving: (0, 0), screen: Screen::new(), baud, buttons: 0, haste: 1, lost: 0, boot: 0, m: vec![0; 0x900], pc: 0, now: 0,
             coming: Default::default(), waiting: Default::default(), going: Default::default(), sent: 0, tick: 0, slow: (0, u64::MAX), dog: 0,
             wire: None, first: false, loose: false, page: [0xff; 128],
         };
@@ -136,6 +141,7 @@ impl Uno {
         match a {
             PIND => !(self.buttons << 2),
             0x46 => ((self.now - self.tick) * self.haste / 64) as u8, // TCNT0
+            EECR => ((self.now < self.saving.0) as u8) << 1,
             TIFR1 => (self.now >= self.slow.1) as u8,
             UCSR0A => self.m[a] & 2 | (!self.waiting.is_empty() as u8) << 7 | ((self.now >= self.sent) as u8 * 0x60),
             UDR => self.waiting.pop_front().unwrap_or(0),
@@ -147,6 +153,14 @@ impl Uno {
     fn set(&mut self, a: usize, v: u8) {
         match a {
             PIND => {}
+            EECR => {
+                if v & 2 != 0 && self.now >= self.saving.0 && self.now - self.saving.1 <= 4 {
+                    let to = u16::from_le_bytes([self.m[0x41], self.m[0x42]]) as usize & 1023;
+                    self.eeprom[to] = self.m[0x40];
+                    self.saving.0 = self.now + HZ * 34 / 10_000;
+                }
+                if v & 4 != 0 { self.saving.1 = self.now }
+            }
             TIFR0 => self.m[a] &= !v,
             TIFR1 => if v & 1 != 0 && self.now >= self.slow.1 { self.slow.1 = u64::MAX },
             0x84 => { self.m[a] = v; let from = (self.m[0x85] as u64) << 8 | v as u64; self.slow = (self.now, self.now + (65536 - from) * 1024) }

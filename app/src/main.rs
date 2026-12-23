@@ -246,9 +246,14 @@ impl App {
             }
             "install" => {
                 let app = self.clone();
-                thread::spawn(move || pico::install(app));
+                thread::spawn(move || pico::install(app, false));
             }
-            "install_arduino" => arduino::install(self),
+            "wipe" => {
+                let app = self.clone();
+                thread::spawn(move || pico::install(app, true));
+            }
+            "install_arduino" => arduino::install(self, false),
+            "wipe_arduino" => arduino::install(self, true),
             _ => return Err("Unknown request".into()),
         }
         Ok(json!({}))
