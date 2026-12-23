@@ -575,6 +575,32 @@ mod tests {
         assert_eq!(w.set(json!({"wear": {"outside": false, "air": "none"}})).see().air, "none");
     }
 
+    /// All the way from the settings to the picture on the Pico and the Arduino.
+    #[test]
+    fn themes_reach_the_screen() {
+        let song = Song { title: "A song".into(), artist: "Someone".into(), began: 1_000_000.0, length: 200.0, cover: Some(std::array::from_fn(|y| y as u64)) };
+        for playing in [None, Some(song.clone()), Some(Song { cover: None, ..song })] {
+            for view in ["character", "player", "clock"] {
+                let picture = |wear: Value| {
+                    let mut w = World::new("reach");
+                    w.set(json!({"view": view, "wear": wear}));
+                    w.seen.music = playing.clone().map(|song| crate::sound::Music { name: "Spotify".into(), song: Some(song), ..Default::default() });
+                    let (s, mut c) = (w.see(), scene::Companion::new(0));
+                    for ms in [0, 4000, 5000] {
+                        for l in pico::lines(&s, w.now, u16::MAX).lines() { c.hear(l.as_bytes(), ms) }
+                        c.show(ms, 7);
+                    }
+                    c.show(5100, 7).rows
+                };
+                let plain = picture(json!({}));
+                assert!(plain == picture(json!({})));
+                for wear in [json!({"theme": "pirate"}), json!({"air": "snow"})] {
+                    assert!(plain != picture(wear.clone()), "{wear} on {view}, song: {}", playing.is_some());
+                }
+            }
+        }
+    }
+
     #[test]
     fn wears_a_theme() {
         let mut w = World::new("wears");

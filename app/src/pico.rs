@@ -26,7 +26,7 @@ pub fn lines(s: &State, now: f64, version: u16) -> String {
     let mut song = if version >= 0x0234 { format!("theme\t{}\t{}\n", s.theme, s.air) } else { String::new() };
     if version >= 0x0232 {
         if let Some(p) = &s.song {
-            song = format!("song\t{}\t{}\t{}\t{}\t{}\n", p.song.title, p.song.artist, (p.at(now) * 1000.0) as i64, (p.song.length * 1000.0) as i64, p.held.is_some() as u8);
+            song += &format!("song\t{}\t{}\t{}\t{}\t{}\n", p.song.title, p.song.artist, (p.at(now) * 1000.0) as i64, (p.song.length * 1000.0) as i64, p.held.is_some() as u8);
         } else { song += "song\t\t\t0\t0\t1\n" }
         if scene == "player" { // in parts, as a line has to fit in 192 letters
             match s.song.as_ref().and_then(|p| p.song.cover) {
