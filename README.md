@@ -44,8 +44,7 @@ between displays, so go by the names printed on yours.
 
 Press BOOTSEL while the companion is running to step through the character, the music
 player, the clock, the weather, the focus timer, and back to the character. It stays on
-the one you choose, and only the button or the app changes it. If the button is hard to
-reach, connect a push button between GP6 (pin 9) and GND (pin 8). It does the same.
+the one you choose, and only the button or the app changes it.
 The button needs the app to be running. It skips the player until there is music, and the
 weather until you pick a town.
 
@@ -64,7 +63,23 @@ and says that there is no PC.
 
 The display must take 5 volts, which most of these do. Then open Arduino in the app,
 pick the port and press Install. That replaces the program that is on the Arduino.
-A push button between D2 and GND changes the screen.
+
+### Buttons
+
+You can add up to four push buttons, on either board. Each goes between its pin and GND.
+If a button has four legs, use two that are diagonal to each other.
+
+| Button | Pico W | Uno R3 or Nano |
+| --- | --- | --- |
+| Next screen, like BOOTSEL | GP6, pin 9 | D2 |
+| Previous song | GP7, pin 10 | D3 |
+| Pause, and play again | GP8, pin 11 | D4 |
+| Next song | GP9, pin 12 | D5 |
+| The other side of each | GND, pin 8 or 13 | GND |
+
+The music buttons work with apps that show their song in Windows, which most do. In most of
+them, Previous first goes back to the start of the song, and to the one before if you
+press again.
 
 ### Other displays
 

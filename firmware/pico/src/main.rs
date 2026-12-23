@@ -4,7 +4,9 @@
 //! pin 38. The PC talks to it over the USB cable, see app/src/pico.rs.
 //!
 //! The BOOTSEL button changes the screen. So does a push button between GP6 (pin 9)
-//! and GND (pin 8), if there is one. The PC is told, and answers with the next screen.
+//! and GND, if there is one. Three more can control the music: GP7 (pin 10) for the
+//! previous song, GP8 (pin 11) for pause and GP9 (pin 12) for the next one. The PC is
+//! told, and does the rest.
 #![no_std]
 #![no_main]
 
@@ -30,7 +32,7 @@ const FRAME: u64 = 33_000; // microseconds, about 30 pictures a second
 const LINE: usize = 192;
 const INBOX: usize = 4096; // a few messages, each with a cover
 /// Shown in the helper app. Raise it together with FIRMWARE in app/src/pico.rs.
-const VERSION: u16 = 0x0232;
+const VERSION: u16 = 0x0233;
 
 struct Usb {
     device: UsbDevice<'static, UsbBus>,
@@ -140,8 +142,13 @@ fn main() -> ! {
     );
     let mut display = Display::new(i2c);
 
-    let mut button = pins.gpio6.into_pull_up_input();
-    let mut held = true; // a button held since the start is not a press
+    let mut buttons = [
+        (pins.gpio6.into_pull_up_input().into_dyn_pin(), &b"button\n"[..]),
+        (pins.gpio7.into_pull_up_input().into_dyn_pin(), b"previous\n"),
+        (pins.gpio8.into_pull_up_input().into_dyn_pin(), b"pause\n"),
+        (pins.gpio9.into_pull_up_input().into_dyn_pin(), b"next\n"),
+    ];
+    let mut held = [true; 4]; // a button held since the start is not a press
 
     let micros = || timer.get_counter().ticks();
     let mut companion = Companion::new((micros() / 1000) as i64);
@@ -164,14 +171,16 @@ fn main() -> ! {
             }
             companion.hear(line, now);
         }
-        // Looked at once per picture, which also skips the button's bouncing.
-        let down = button.is_low().unwrap_or(false) || bootsel();
-        if down && !held && companion.connected(now) {
-            critical_section::with(|cs| {
-                if let Some(usb) = USB.borrow_ref_mut(cs).as_mut() { let _ = usb.serial.write(b"button\n"); }
-            });
+        // Looked at once per picture, which also skips a button's bouncing.
+        for (i, (pin, name)) in buttons.iter_mut().enumerate() {
+            let down = pin.is_low().unwrap_or(false) || i == 0 && bootsel();
+            if down && !held[i] && companion.connected(now) {
+                critical_section::with(|cs| {
+                    if let Some(usb) = USB.borrow_ref_mut(cs).as_mut() { let _ = usb.serial.write(name); }
+                });
+            }
+            held[i] = down;
         }
-        held = down;
         // Without a display it simply keeps looking for one.
         let _ = display.show(&companion.show(now, micros() as u32), companion.look(now));
         next = (next + FRAME).max(micros()); // a slow picture never causes a rush

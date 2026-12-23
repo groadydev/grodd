@@ -1,7 +1,7 @@
 // Grodd for an Arduino Uno R3 or Nano (ATmega328P) and a 128x64 display.
 //
-// Display: SDA on A4, SCL on A5, VCC on 5V, GND on GND. A push button between D2
-// and GND changes the screen, if there is one.
+// Display: SDA on A4, SCL on A5, VCC on 5V, GND on GND. Push buttons, if there are any,
+// go between GND and D2 (next screen), D3 (previous song), D4 (pause) or D5 (next song).
 //
 // All of Grodd does not fit in here, so the PC draws and sends what changed, see
 // app/src/arduino.rs. Without the PC, Grodd sleeps and says so.
@@ -17,8 +17,9 @@
 #include "sleep.h"
 
 // Shown in the app. Raise it together with VERSION in app/src/arduino.rs.
-const char HELLO[] = "grodd 2\n";
-const byte BUTTON = 2;
+const char HELLO[] = "grodd 3\n";
+const byte BUTTONS = 4, FIRST = 2; // on D2, D3 and so on
+const char *const PRESSED[BUTTONS] = { "button\n", "previous\n", "pause\n", "next\n" };
 const unsigned long SLEEP = 10000, DARK = 600000; // how long after the PC goes quiet
 const unsigned long START = 5000;                 // time for the PC to say something at first
 
@@ -191,7 +192,7 @@ void sleep(unsigned long now, unsigned long quiet) {
 }
 
 void setup() {
-  pinMode(BUTTON, INPUT_PULLUP);
+  for (byte i = 0; i < BUTTONS; i++) pinMode(FIRST + i, INPUT_PULLUP);
   digitalWrite(SDA, HIGH); // most displays bring their own, this helps the others
   digitalWrite(SCL, HIGH);
   TWSR = 0;
@@ -204,18 +205,20 @@ void setup() {
 
 void loop() {
   static unsigned long last = 0, looked = 0;
-  static bool held = true; // a button held since the start is not a press
+  static byte held = 0xff; // a button held since the start is not a press
   for (int b; (b = hear()) >= 0;) {
     take(b);
     last = millis();
   }
   const unsigned long now = millis();
   if (got && now - last > 50) got = 0; // the rest is not coming
-  if (now - looked >= 30) {            // slow enough to skip the button's bouncing
+  if (now - looked >= 30) {            // slow enough to skip a button's bouncing
     looked = now;
-    const bool down = digitalRead(BUTTON) == LOW;
-    if (down && !held && ever && now - heard < 3000) say("button\n");
-    held = down;
+    for (byte i = 0; i < BUTTONS; i++) {
+      const bool down = digitalRead(FIRST + i) == LOW;
+      if (down && !(held & _BV(i)) && ever && now - heard < 3000) say(PRESSED[i]);
+      if (down) held |= _BV(i); else held &= ~_BV(i);
+    }
   }
   if (now - heard > (ever ? SLEEP : START)) sleep(now, now - heard);
 }

@@ -59,7 +59,8 @@ pub struct Uno {
     pub screen: Screen,
     /// The speed on the PC's side.
     pub baud: u32,
-    pub button: bool,
+    /// The buttons that are held, the one on D2 first.
+    pub buttons: u8,
     /// How much faster its clock runs than it does.
     pub haste: u64,
     /// Bytes that came too fast for it.
@@ -86,7 +87,7 @@ impl Uno {
         let mut flash = vec![0xff; 0x8000];
         flash[..program.len()].copy_from_slice(program);
         let mut u = Uno {
-            flash, screen: Screen::new(), baud, button: false, haste: 1, lost: 0, boot: 0, m: vec![0; 0x900], pc: 0, now: 0,
+            flash, screen: Screen::new(), baud, buttons: 0, haste: 1, lost: 0, boot: 0, m: vec![0; 0x900], pc: 0, now: 0,
             coming: Default::default(), waiting: Default::default(), going: Default::default(), sent: 0, tick: 0, slow: (0, u64::MAX), dog: 0,
             wire: None, first: false, loose: false, page: [0xff; 128],
         };
@@ -133,7 +134,7 @@ impl Uno {
     }
     fn get(&mut self, a: usize) -> u8 {
         match a {
-            PIND => !((self.button as u8) << 2),
+            PIND => !(self.buttons << 2),
             0x46 => ((self.now - self.tick) * self.haste / 64) as u8, // TCNT0
             TIFR1 => (self.now >= self.slow.1) as u8,
             UCSR0A => self.m[a] & 2 | (!self.waiting.is_empty() as u8) << 7 | ((self.now >= self.sent) as u8 * 0x60),

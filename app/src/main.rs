@@ -48,6 +48,15 @@ impl Signal {
     }
 }
 
+/// The buttons on the Pico or Arduino, by what they say when they are pressed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Button { View, Previous, Pause, Next }
+impl Button {
+    pub fn named(name: &str) -> Option<Button> {
+        Some(match name { "button" => Button::View, "previous" => Button::Previous, "pause" => Button::Pause, "next" => Button::Next, _ => return None })
+    }
+}
+
 pub struct App {
     file: PathBuf,
     start: Instant,
@@ -56,6 +65,8 @@ pub struct App {
     weather: Mutex<Weather>,
     /// What is playing, how controllers looked last, and which games Windows knows.
     music: Mutex<Option<sound::Music>>,
+    /// The program it listened to last, which the music buttons are for.
+    pub player: Mutex<String>,
     /// Songs it knows, and how much faster you just asked it to nod: -1 for half the speed.
     pub songs: Mutex<songs::Songs>,
     pub speed: AtomicI32,
@@ -75,7 +86,7 @@ impl App {
         let file = folder.join("settings.json");
         App {
             settings: Mutex::new(Settings::load(&file)), file, start: Instant::now(), engine: Default::default(), weather: Default::default(),
-            songs: Mutex::new(songs::Songs::load(folder.join("songs.json"))), speed: Default::default(), music: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), arduino: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
+            songs: Mutex::new(songs::Songs::load(folder.join("songs.json"))), speed: Default::default(), music: Default::default(), player: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), arduino: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
         }
     }
     /// Seconds that never jump. They start high, so "long ago" fits before them.
@@ -149,8 +160,13 @@ impl App {
         json!({"settings": self.settings().0, "login": at_login(), "mods": mods::status()})
     }
 
-    /// The button on the Pico or Arduino, or a click on the picture in the window.
-    pub fn press(&self) {
+    /// A button on the Pico or Arduino, or in the window.
+    pub fn press(&self, button: Button) {
+        if button != Button::View {
+            self.engine.lock().unwrap().touch(self.now());
+            self.asked.ring();
+            return sound::control(self, button);
+        }
         let next = self.engine.lock().unwrap().press(&self.settings(), self.now());
         // It changes even when it cannot be saved.
         if let Some(view) = next { let _ = self.change(|s| s.with(&json!({"view": view}))); }
@@ -210,7 +226,7 @@ impl App {
                 engine(&|e, s, now| e.control(s, text("action"), now));
                 if text("action") == "start" { self.change(|s| s.with(&json!({"view": "focus"})))?; }
             }
-            "press" => self.press(),
+            "press" => self.press(Button::named(text("button")).unwrap_or(Button::View)),
             "hold" => {
                 let small = |key: &str, most| q[key].as_u64().filter(|n| *n <= most).map(|n| n as u8);
                 let example = Found { wanted: small("wanted", 6), profile: small("profile", 4), dead: q["dead"] == true, mission: q["mission"].as_str().map(plain) };

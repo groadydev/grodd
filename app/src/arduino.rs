@@ -1,7 +1,7 @@
 //! An Arduino Uno R3 or Nano: finding it, drawing for it, and putting the program on it.
 //! It has no room to draw Grodd itself, so it only gets the pixels that changed.
 use crate::windows::Key;
-use crate::{pico, App};
+use crate::{pico, App, Button};
 use scene::{Companion, Frame, Look};
 use serde_json::{json, Value};
 use std::{fs::{File, OpenOptions}, io::{self, Read, Write}, os::windows::io::AsRawHandle, sync::Arc, thread::sleep, time::{Duration, Instant}};
@@ -11,7 +11,7 @@ use windows_sys::Win32::Devices::Communication::{
 
 /// Built by tools/arduino.js. The version is the one in its HELLO.
 pub const PROGRAM: &[u8] = include_bytes!("../../firmware/grodd-arduino.bin");
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 pub const BAUD: u32 = 500_000;
 /// How long a read waits for the first byte.
 pub const PATIENCE: u32 = 10;
@@ -56,11 +56,11 @@ fn changes(old: Option<&Pages>, new: &Pages) -> Vec<u8> {
     out
 }
 
-pub struct Link<P> { pub port: P, shown: Option<Pages>, look: Option<Look>, heard: Vec<u8>, silent: u8, pub presses: usize }
+pub struct Link<P> { pub port: P, shown: Option<Pages>, look: Option<Look>, heard: Vec<u8>, silent: u8, pub presses: Vec<Button> }
 
 impl<P: Port> Link<P> {
     pub fn new(port: P) -> Self {
-        Link { port, shown: None, look: None, heard: Vec::new(), silent: 0, presses: 0 }
+        Link { port, shown: None, look: None, heard: Vec::new(), silent: 0, presses: Vec::new() }
     }
 
     /// The next line it says, if there is one within this many milliseconds.
@@ -111,8 +111,7 @@ impl<P: Port> Link<P> {
                 Some("ok") => { (self.shown, self.silent) = (Some(pages), 0); return Ok(true) }
                 Some("lost") => { self.silent = 0; return Ok(true) }
                 Some("nodisplay") => { self.silent = 0; return Ok(false) }
-                Some("button") => self.presses += 1,
-                Some(_) => {}
+                Some(line) => self.presses.extend(Button::named(line)),
                 None => {
                     self.silent += 1;
                     if self.silent > 5 { return Err(io::Error::new(io::ErrorKind::TimedOut, "It stopped answering")) }
@@ -321,7 +320,7 @@ fn follow(app: &App, port: &str) -> io::Result<()> {
         }
         let random = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.subsec_micros());
         let display = link.show(&companion.show(now(), random), companion.look(now()))?;
-        for _ in 0..std::mem::take(&mut link.presses) { app.press() }
+        for button in link.presses.drain(..) { app.press(button) }
         if looked.elapsed().as_millis() > 200 {
             looked = Instant::now();
             let mut a = app.arduino.lock().unwrap();
@@ -422,19 +421,20 @@ mod tests {
     }
 
     #[test]
-    fn has_a_button_and_sleeps_alone() {
+    fn has_buttons_and_sleeps_alone() {
         let (mut link, mut c) = (uno(), Companion::new(0));
         let f = c.show(9000, 7);
         for _ in 0..3 { link.show(&f, LOOK).unwrap(); }
-        assert_eq!(link.presses, 0);
-        for _ in 0..2 {
-            link.port.button = true;
+        assert_eq!(link.presses, []);
+        for held in [1, 1, 2, 4, 8, 0b1010] {
+            link.port.buttons = held;
             link.port.wait(0.2);
-            link.port.button = false;
+            link.port.buttons = 0;
             link.port.wait(0.2);
         }
         link.show(&f, LOOK).unwrap();
-        assert_eq!(link.presses, 2);
+        use Button::*;
+        assert_eq!(link.presses, [View, View, Previous, Pause, Next, Previous, Next]);
         link.port.haste = 40; // makes its clock run faster, not itself
         link.port.wait(8.0);
         assert!(same(&link, &f), "waits a bit first");

@@ -1,7 +1,7 @@
 //! Hears music, so the companion can nod along. It only listens to what the music
 //! app itself plays, only while it plays, and keeps nothing but the beats. It never
 //! uses the microphone.
-use crate::{cover, settings::plain, beat::{Beat, Tracker, RATE}, settings::Settings, songs::{fingerprint, Guide}, watch, windows::program_of, App};
+use crate::{cover, settings::plain, Button, beat::{Beat, Tracker, RATE}, settings::Settings, songs::{fingerprint, Guide}, watch, windows::program_of, App};
 use std::{mem::{size_of, ManuallyDrop}, sync::{atomic::Ordering::Relaxed, mpsc, Arc, Mutex}, thread::sleep, time::{Duration, Instant}};
 use windows_core::{implement, Interface, Ref, Result};
 use windows::Win32::Media::Audio::{Endpoints::IAudioMeterInformation, *};
@@ -226,6 +226,52 @@ impl Sleeve {
     }
 }
 
+/// Firefox and its relatives only give a number instead of their name.
+fn nameless(id: &str) -> bool { !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()) }
+
+/// Which one the music buttons are for: the music that is on, or else the one that was.
+/// The sessions are what they call themselves, and if they are playing.
+fn meant(sessions: &[(String, bool)], last: &str, known: impl Fn(&str) -> bool) -> Option<usize> {
+    let last = last.rsplit_once('.').map_or(last, |e| e.0).to_lowercase();
+    let named = |id: &str| !last.is_empty() && id.contains(&last);
+    let someone = sessions.iter().any(|s| named(&s.0));
+    sessions.iter().enumerate().filter_map(|(i, (id, playing))| {
+        let ours = named(id) || !last.is_empty() && !someone && nameless(id);
+        (ours || known(id)).then_some(((*playing, ours), i))
+    }).max_by_key(|(rank, i)| (*rank, std::cmp::Reverse(*i))).map(|(_, i)| i)
+}
+
+/// Previous, pause and next, like the buttons on a keyboard. Pause also goes on again.
+pub fn control(app: &App, button: Button) {
+    let (settings, last) = (app.settings(), app.player.lock().unwrap().clone());
+    // An app can take a while to answer, and the screen should not wait for it.
+    std::thread::spawn(move || -> Result<()> {
+        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        let all = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
+        let mut sessions = all.GetSessions()?.into_iter().collect::<Vec<_>>();
+        let only = if cfg!(debug_assertions) { std::env::var("COMPANION_ONLY").ok().map(|o| o.trim_end_matches(".exe").to_lowercase()) } else { None };
+        if let Some(only) = &only { sessions.retain(|s| s.SourceAppUserModelId().is_ok_and(|id| id.to_string().to_lowercase().contains(only))) }
+        let about = |s: &GlobalSystemMediaTransportControlsSession| -> Result<_> {
+            Ok((s.SourceAppUserModelId()?.to_string().to_lowercase(), s.GetPlaybackInfo()?.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing))
+        };
+        let told = sessions.iter().map(|s| about(s).unwrap_or_default()).collect::<Vec<_>>();
+        // Some say "Spotify.exe", those from the store "Something_123!Spotify".
+        let known = |id: &str| [id.to_string(), format!("{}.exe", id.rsplit('!').next().unwrap_or(id))].iter().any(|exe| watch::music_app(&settings, exe).is_some());
+        let session = match meant(&told, &last, known) {
+            Some(i) => sessions[i].clone(),
+            None if only.is_some() => return Ok(()),
+            None => all.GetCurrentSession()?, // what Windows would pick
+        };
+        match button {
+            Button::Previous => session.TrySkipPreviousAsync()?,
+            Button::Pause => session.TryTogglePlayPauseAsync()?,
+            Button::Next => session.TrySkipNextAsync()?,
+            Button::View => return Ok(()),
+        }.join()?;
+        Ok(())
+    });
+}
+
 /// What is needed for the beat, and what to show.
 type Told = (Option<Now>, Option<Song>);
 
@@ -233,8 +279,7 @@ fn now_playing(app: &App, exe: &str, sleeve: &mut Sleeve) -> Result<Told> {
     let name = exe.rsplit_once('.').map_or(exe, |e| e.0).to_lowercase();
     for s in GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?.GetSessions()? {
         let id = s.SourceAppUserModelId()?.to_string().to_lowercase();
-        // Firefox and its relatives only give a number.
-        let ours = id.contains(&name) || !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit());
+        let ours = id.contains(&name) || nameless(&id);
         if !ours || s.GetPlaybackInfo()?.PlaybackStatus()? != GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing { continue }
         let (about, line) = (s.TryGetMediaPropertiesAsync()?.join()?, s.GetTimelineProperties()?);
         let (length, title) = (line.EndTime()?.Duration as f64 / 1e7, about.Title()?.to_string());
@@ -279,6 +324,7 @@ fn watch_song(app: &Arc<App>, exe: &str) -> Arc<Mutex<Told>> {
 }
 
 fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Option<Settings>) -> Result<()> {
+    *app.player.lock().unwrap() = player.exe.clone();
     app.hear(Some(Music { name: name.clone(), ..Music::default() }));
     let (mut ear, mut tracker) = (Ear::open(player)?, Tracker::default());
     let (mut last_loud, mut looked, mut thought, mut saved) = (Instant::now(), Instant::now(), Instant::now(), Instant::now());
@@ -342,6 +388,22 @@ fn follow(app: &Arc<App>, player: &Player, name: String, wanted: &dyn Fn() -> Op
     };
     app.songs.lock().unwrap().save();
     done
+}
+
+#[test]
+fn who_the_buttons_are_for() {
+    let known = |id: &str| id.contains("spotify") || id.contains("sonora");
+    let pick = |all: &[(&str, bool)], last: &str| meant(&all.iter().map(|s| (s.0.to_string(), s.1)).collect::<Vec<_>>(), last, known);
+    let (spotify, sonora, video, fox) = ("spotifyab.spotifymusic_zpd!spotify", "sonora.exe", "chrome", "308046b0af4a39cb");
+    assert_eq!(pick(&[(video, true), (spotify, false)], "Spotify.exe"), Some(1), "a video does not get the button that is for music");
+    assert_eq!(pick(&[(spotify, false), (sonora, true)], "Spotify.exe"), Some(1), "what plays goes first");
+    assert_eq!(pick(&[(sonora, true), (spotify, true)], "Spotify.exe"), Some(1));
+    assert_eq!(pick(&[(sonora, false), (spotify, false)], "Spotify.exe"), Some(1), "goes on with the one that was on");
+    assert_eq!(pick(&[(video, true), (sonora, false)], ""), Some(1), "nothing was on since the start");
+    assert_eq!(pick(&[(spotify, false), (fox, true)], "Firefox.exe"), Some(1));
+    assert_eq!(pick(&[(fox, true), (spotify, false)], "Spotify.exe"), Some(1));
+    assert_eq!(pick(&[(video, true)], "Spotify.exe"), None);
+    assert_eq!(pick(&[], ""), None);
 }
 
 #[test]

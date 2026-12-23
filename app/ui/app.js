@@ -203,7 +203,20 @@ const demo = { wanted: 3, profile: 0, mission: false, dead: false };
 // The same as the button on the desk, only straight to the one you want.
 const VIEWS = [['character', () => me()], ['player', () => 'Player'], ['clock', () => 'Clock'], ['weather', () => 'Weather'], ['focus', () => 'Focus']];
 async function view(v) { if (live?.pinned) await hold(null); set('view', v); setTimeout(poll, 250); }
-const press = async () => { await attempt('press'); poll(); };
+const press = async button => { await attempt('press', { button }); setTimeout(poll, button ? 600 : 0); };
+// Previous, pause and next, while there is a song.
+function player() {
+  const icon = (what, name, d) => { const b = h('button', { type: 'button', title: name, 'aria-label': name, onclick: () => press(what) }); b.innerHTML = `<svg viewBox="0 0 16 16"><path d="${d}"/></svg>`; return b; };
+  const pause = 'M5 3h2.200v10H5zM8.800 3H11v10H8.800z', play = 'M5 3v10l8-5z', middle = icon('pause', 'Pause', pause);
+  const el = h('div', { class: 'player', role: 'group', 'aria-label': 'Music' }, icon('previous', 'Previous song', 'M3 3.500h1.800v9H3zM13 3.500v9L5.500 8z'), middle, icon('next', 'Next song', 'M11.200 3.500H13v9h-1.800zM3 3.500v9L10.500 8z'));
+  updates.push(() => {
+    const still = !!live?.song?.paused, name = still ? 'Play' : 'Pause';
+    el.hidden = !live?.song;
+    if (middle.title === name) return;
+    middle.title = name; middle.setAttribute('aria-label', name); middle.querySelector('path').setAttribute('d', still ? play : pause);
+  });
+  return el;
+}
 function views() {
   const el = segment(VIEWS.map(([v, name]) => [v, name()]), () => live?.pinned ? '' : S.view, view, true);
   el.setAttribute('aria-label', 'What it shows');
@@ -228,6 +241,7 @@ function notes(text) {
     /^#+ /.test(l) ? h('b', {}, plain(l.replace(/^#+ (New: *)?/i, '')).replace(/^./, c => c.toUpperCase())) : /^[-*] /.test(l) ? h('li', {}, plain(l.slice(2))) : h('p', {}, plain(l)));
 }
 const me = () => S?.name.trim() || 'Grodd';
+const PRESSING = 'For push buttons. If one has four legs, use two that are diagonal to each other. Pause also plays again. In most music apps, Previous song first goes back to the start of the song, and to the one before if you press again.';
 const PAGES = {
   companion: { get name() { return me(); }, page: () => {
     const title = h('b'), back = h('button', { type: 'button', class: 'link', onclick: () => hold(null) }, 'Stop showing this'), why = h('small');
@@ -246,8 +260,8 @@ const PAGES = {
     updates.push(() => { tries.hidden = !['gta', 'cyberpunk'].includes(live?.pinned); tries.children[1].hidden = live?.pinned !== 'gta'; tries.lastChild.textContent = demo.dead ? 'Come back' : 'Die'; });
     const say = h('input', { type: 'text', class: 'field wide', maxLength: 48, placeholder: 'Write a note for the screen', 'aria-label': 'Note' });
     return [
-      h('div', { class: 'hero' }, h('button', { type: 'button', class: 'device', title: 'Next screen', 'aria-label': 'Next screen', onclick: press }, h('span', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
-        h('div', { class: 'now' }, title, back, why)),
+      h('div', { class: 'hero' }, h('button', { type: 'button', class: 'device', title: 'Next screen', 'aria-label': 'Next screen', onclick: () => press() }, h('span', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
+        h('div', { class: 'now' }, title, back, why), player()),
       h('section', {}, h('div', { class: 'group' }, h('div', { class: 'bar', style: 'padding-bottom:10px' }, views())),
         h('p', { class: 'foot' }, 'It stays on the one you pick. Clicking the picture, or pressing the button on the Pico or Arduino, goes to the next one. The player joins in once there is music, and the weather once you pick a town.')),
       h('section', {}, h('h2', {}, 'Try one out'), h('div', { class: 'group' },
@@ -416,8 +430,8 @@ const PAGES = {
       'The first time, hold the BOOTSEL button on the Pico while you plug it in, then press Install. Later updates need no button.'),
       h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND, pin 38'), wire('VCC', '3V3 OUT, pin 36'), wire('SCL', 'GP5, pin 7'), wire('SDA', 'GP4, pin 6')),
         h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins. Unplug the USB cable first, and go by the names printed on your display, since the order varies.')),
-      h('section', {}, h('h2', {}, 'Button'), h('div', { class: 'group' }, wire('On the Pico', 'BOOTSEL'), wire('Your own, if you like', 'Between GP6, pin 9, and GND, pin 8')),
-        h('p', { class: 'foot' }, 'Each press shows the next screen: the character, music player, clock, weather, focus timer, and back to the character. Nothing else changes it. The player is skipped until there is music, and the weather until you pick a town. If the screen is dark, the first press only lights it up.'))];
+      h('section', {}, h('h2', {}, 'Buttons, if you like'), h('div', { class: 'group' }, wire('Next screen', 'BOOTSEL on the Pico, or GP6, pin 9'), wire('Previous song', 'GP7, pin 10'), wire('Pause', 'GP8, pin 11'), wire('Next song', 'GP9, pin 12'), wire('Other side of each', 'GND, pin 8 or 13')),
+        h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen goes through the character, music player, clock, weather, focus timer, and back to the character. Nothing else changes it. The player is skipped until there is music, and the weather until you pick a town. If the screen is dark, the first press only lights it up.'))];
   } },
   arduino: { name: 'Arduino', color: '#00979d', icon: '<path d="M8 8C6.900 6.300 5.900 5.300 4.600 5.300a2.700 2.700 0 0 0 0 5.400C5.900 10.700 6.900 9.700 8 8zM8 8c1.100-1.700 2.100-2.700 3.400-2.700a2.700 2.700 0 0 1 0 5.400C10.100 10.700 9.100 9.700 8 8zM3.700 8h1.800M10.500 8h1.800M11.400 7.100v1.800"/>', page: () => {
     const d = () => live?.arduino || { ports: [] }, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install_arduino'), 'main');
@@ -442,8 +456,8 @@ const PAGES = {
       'Installing replaces the program that is on the Arduino now. Close the Arduino IDE first, since only one program can use the port.'),
       h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND'), wire('VCC', '5V'), wire('SCL', 'A5'), wire('SDA', 'A4')),
         h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins that takes 5 volts, which most do. If yours only says 3.3V, do not connect it: the Arduino sends 5 volts. Unplug the USB cable first, and go by the names printed on your display.')),
-      h('section', {}, h('h2', {}, 'Button'), h('div', { class: 'group' }, wire('If you like', 'Between D2 and GND')),
-        h('p', { class: 'foot' }, 'Each press shows the next screen, like on the Pico. The Arduino is too small to draw Grodd itself, so this PC draws. When the PC is off, Grodd sleeps and says so.'))];
+      h('section', {}, h('h2', {}, 'Buttons, if you like'), h('div', { class: 'group' }, wire('Next screen', 'D2'), wire('Previous song', 'D3'), wire('Pause', 'D4'), wire('Next song', 'D5'), wire('Other side of each', 'GND')),
+        h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen works like on the Pico. The Arduino is too small to draw Grodd itself, so this PC draws. When the PC is off, Grodd sleeps and says so.'))];
   } },
   themes: { name: 'Themes', color: '#bf5af2', icon: '<path d="M8 2a6 6 0 1 0 0 12c1.300 0 1.500-.900 1.100-1.700-.500-1 .100-2 1.200-2H12a2 2 0 0 0 2-2C14 4.700 11.300 2 8 2zM5 8h.1M6.500 5h.1M10 5h.1"/>', page: () => {
     const T = () => S.theme, styles = [['macos', 'macOS'], ['windows', 'Windows'], ['material', 'Material You']];

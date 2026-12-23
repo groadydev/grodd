@@ -171,6 +171,9 @@ button.device { display: block; border: 0; cursor: pointer; transition: transfor
 .now { margin-top: 16px; text-align: center; min-height: 40px }
 .now b { font-size: 15px; font-weight: 600; display: block }
 .now .link { border: 0; background: none; padding: 2px 6px }
+.player { display: flex; gap: 6px; margin-top: 8px } .player[hidden] { display: none }
+.player button { display: grid; place-items: center; width: 38px; height: 32px; padding: 0; border: 0; border-radius: 16px; background: none; color: var(--text); cursor: pointer }
+.player button:hover { background: var(--well) } .player svg { width: 17px; height: 17px; fill: currentColor }
 .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 12px }
 .tile { padding: 0; border: 0; background: none; text-align: center; border-radius: 9px }
 .tile span { display: block; padding: 6px; border-radius: 9px; background: #07080b; box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / .2), rgb(255 255 255 / .1)); transition: transform var(--quick) }

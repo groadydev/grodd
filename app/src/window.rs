@@ -1,5 +1,5 @@
 //! The window, its own title bar, and the icon next to the clock.
-use crate::windows::{alert, browse, Bell};
+use crate::windows::{clear_leftovers, alert, browse, Bell};
 use crate::{App, NAME};
 use serde_json::Value;
 use std::{borrow::Cow, path::PathBuf, sync::Arc, thread};
@@ -131,6 +131,7 @@ pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e { let _ = t.send_event(Ask::Show); }
     }));
 
+    let mine = folder.join("grodd.pid"); // whose window it is
     let mut web = WebContext::new(Some(folder));
     let mut menu = Some(menu);
     let (mut tray, mut current): (_, Option<Open>) = (None, None);
@@ -162,9 +163,23 @@ pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
                 o.window.set_visible(true);
                 o.window.set_focus();
             } else {
-                match open(&app, on, &tell, &mut web) {
-                    Ok(o) => current = Some(o),
-                    Err(e) => alert(&format!("The window could not open. It needs Microsoft Edge WebView2, a free part of Windows.\n\n{e}")),
+                // After a crash, the old window still holds on to the files.
+                let busy = |e: &str| e.contains("0x800700AA");
+                let mut tries = 0;
+                let opened = loop {
+                    match open(&app, on, &tell, &mut web).map_err(|e| e.to_string()) {
+                        Err(e) if busy(&e) && tries < 10 => {
+                            if tries == 0 { clear_leftovers(std::fs::read_to_string(&mine).ok().and_then(|id| id.parse().ok()).unwrap_or(0)) }
+                            tries += 1;
+                            std::thread::sleep(std::time::Duration::from_millis(300));
+                        }
+                        done => break done,
+                    }
+                };
+                match opened {
+                    Ok(o) => { let _ = std::fs::write(&mine, std::process::id().to_string()); current = Some(o) }
+                    Err(e) if busy(&e) => alert("The window from last time did not close. Restart the PC, then open Grodd again."),
+                    Err(e) => alert(&format!("The window could not open. It needs WebView2, a free part of Windows. You do not need the Edge browser.\n\n{e}")),
                 }
             }
         }

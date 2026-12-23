@@ -98,6 +98,11 @@ impl Engine {
         })
     }
 
+    /// One of the music buttons. Somebody is there, so a dark screen lights up.
+    pub fn touch(&mut self, now: f64) {
+        (self.touched, self.dark) = (Some(now), false);
+    }
+
     /// Keeps the last song when the music stops, at the place where it stopped.
     fn listen(&mut self, s: &Settings, seen: &Seen, now: f64) {
         if !s.on("follow") || !s.on("music.on") { (self.song, self.nameless) = (None, None); return }

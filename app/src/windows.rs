@@ -37,6 +37,27 @@ pub fn program_of(id: u32) -> Option<(String, String)> {
     narrow(&path).rsplit_once('\\').map(|(folder, exe)| (folder.into(), exe.into()))
 }
 
+/// Ends the window parts that a copy of Grodd left behind when it crashed. They never
+/// close by themselves, and no new window can open until they do.
+pub fn clear_leftovers(of: u32) {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+    if of == 0 || program_of(of).is_some() { return } // still running, so they are in use
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if all == INVALID_HANDLE_VALUE { return }
+        let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..std::mem::zeroed() };
+        let mut more = Process32FirstW(all, &mut p);
+        while more != 0 {
+            if p.th32ParentProcessID == of && narrow(&p.szExeFile).eq_ignore_ascii_case("msedgewebview2.exe") {
+                let process = OpenProcess(PROCESS_TERMINATE, 0, p.th32ProcessID);
+                if !process.is_null() { TerminateProcess(process, 1); CloseHandle(process); }
+            }
+            more = Process32NextW(all, &mut p);
+        }
+        CloseHandle(all);
+    }
+}
+
 fn describe(window: HWND) -> Option<Program> {
     unsafe {
         let mut id = 0;
