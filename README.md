@@ -138,8 +138,8 @@ talks: Johnny's lines in Cyberpunk, a random splash text in Minecraft, and "Okay
 "Cool" and "Yeah" in GTA.
 
 In any other game it plays along, with a controller or with a keyboard and mouse,
-whichever you use. When music plays, it puts on headphones and nods to the beat,
-with the song and artist under it. Press the button for a classic player instead, with the
+whichever you use. When music plays, it puts on headphones and nods to the beat.
+Press the button for a classic player instead, with the
 cover in black and white and how far the song is.
 
 ![Music and other games](images/music-and-other-games.png)
