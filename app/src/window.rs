@@ -12,7 +12,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use wry::http::{header::CONTENT_TYPE, Request, Response};
-use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{MemoryUsageLevel, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 /// The page, all of it inside the program.
 const FILES: [(&str, &str, &[u8]); 5] = [
@@ -42,7 +42,17 @@ fn respond(app: &Arc<App>, request: &Request<Vec<u8>>) -> Response<Cow<'static, 
     reply(status, "application/json", Cow::Owned(body.to_string().into_bytes()))
 }
 
-struct Open { view: WebView, window: Window }
+struct Open { view: WebView, window: Window, away: bool }
+impl Open {
+    /// Minimised, nobody sees the page, so it stops drawing and lets go of memory.
+    fn rest(&mut self) {
+        let away = self.window.is_minimized();
+        if away == self.away { return }
+        self.away = away;
+        let _ = self.view.set_visible(!away);
+        let _ = self.view.set_memory_usage_level(if away { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal });
+    }
+}
 
 fn open(app: &Arc<App>, on: &EventLoopWindowTarget<Ask>, tell: &EventLoopProxy<Ask>, web: &mut WebContext) -> Result<Open, String> {
     let icon = |size| Icon::from_resource(1, Some(tao::dpi::PhysicalSize::new(size, size))).ok();
@@ -65,7 +75,7 @@ fn open(app: &Arc<App>, on: &EventLoopWindowTarget<Ask>, tell: &EventLoopProxy<A
     unsafe {
         DwmSetWindowAttribute(window.hwnd() as _, DWMWA_WINDOW_CORNER_PREFERENCE as _, &DWMWCP_ROUND as *const _ as _, 4);
     }
-    let (app, tell) = (app.clone(), tell.clone());
+    let (here, app, tell) = (app, app.clone(), tell.clone());
     let builder = WebViewBuilder::new_with_web_context(web)
         .with_asynchronous_custom_protocol("companion".into(), move |_, request, responder| {
             let app = app.clone();
@@ -79,13 +89,18 @@ fn open(app: &Arc<App>, on: &EventLoopWindowTarget<Ask>, tell: &EventLoopProxy<A
         })
         .with_browser_accelerator_keys(false)
         .with_url(PAGE);
+    // The first is what wry always asks for. The rest saves the memory of the graphics
+    // card's part, which a page this simple does not need.
+    const LIGHT: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --disable-software-rasterizer";
+    let builder = builder.with_additional_browser_args(LIGHT);
     #[cfg(debug_assertions)]
     let builder = match std::env::var("COMPANION_DEBUG") {
-        Ok(port) => builder.with_additional_browser_args(format!("--remote-debugging-port={port} --remote-allow-origins=*")),
+        Ok(port) => builder.with_additional_browser_args(format!("{LIGHT} --remote-debugging-port={port} --remote-allow-origins=*")),
         Err(_) => builder,
     };
     let view = builder.build(&window).map_err(|e| e.to_string())?;
-    Ok(Open { view, window })
+    here.window.store(window.hwnd(), std::sync::atomic::Ordering::Relaxed);
+    Ok(Open { view, window, away: false })
 }
 
 /// What the page's own title bar and edges ask for.
@@ -155,6 +170,7 @@ pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
                 _ => if let Some(o) = &current { obey(o, &what) },
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => current = None,
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => if let Some(o) = &mut current { o.rest() },
             _ => {}
         }
         if wanted {

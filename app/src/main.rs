@@ -26,7 +26,7 @@ mod watch;
 use engine::{Engine, State};
 use serde_json::{json, Value};
 use settings::{plain, Settings};
-use std::{env, fs, path::PathBuf, sync::{atomic::{AtomicI32, Ordering}, Arc, Condvar, Mutex}, thread, time::{Duration, Instant}};
+use std::{env, fs, path::PathBuf, sync::{atomic::{AtomicI32, AtomicIsize, Ordering}, Arc, Condvar, Mutex}, thread, time::{Duration, Instant}};
 use watch::Found;
 use weather::Weather;
 use windows::Key;
@@ -68,6 +68,8 @@ pub struct App {
     music: Mutex<Option<sound::Music>>,
     /// The program it listened to last, which the music buttons are for.
     pub player: Mutex<String>,
+    /// The app's own window, or 0.
+    pub window: AtomicIsize,
     /// Songs it knows, and how much faster you just asked it to nod: -1 for half the speed.
     pub songs: Mutex<songs::Songs>,
     pub speed: AtomicI32,
@@ -89,7 +91,7 @@ impl App {
         if !file.exists() { let _ = settings.save(&file); } // before the window makes its folder
         App {
             settings: Mutex::new(settings), file, start: Instant::now(), engine: Default::default(), weather: Default::default(),
-            songs: Mutex::new(songs::Songs::load(folder.join("songs.json"))), speed: Default::default(), music: Default::default(), player: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), arduino: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
+            songs: Mutex::new(songs::Songs::load(folder.join("songs.json"))), speed: Default::default(), music: Default::default(), player: Default::default(), window: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), arduino: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
         }
     }
     /// Seconds that never jump. They start high, so "long ago" fits before them.
@@ -197,6 +199,7 @@ impl App {
                 let song = self.state.lock().unwrap().song.clone();
                 out["song"] = song.map_or(Value::Null, |p| json!({"title": p.song.title, "artist": p.song.artist, "pos": (p.at(self.now()) * 1000.0).round(), "length": (p.song.length * 1000.0).round(), "paused": p.held.is_some(),
                     "cover": p.song.cover.map(|c| c.map(|r| format!("{r:011x}")).to_vec())}));
+                out["covered"] = windows::covered(self.window.load(Ordering::Relaxed)).into();
                 out["songs"] = self.songs.lock().unwrap().count().into();
                 out["update"] = self.update.lock().unwrap().status();
                 out["device"] = self.pico.lock().unwrap().status();

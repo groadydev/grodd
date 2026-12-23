@@ -140,13 +140,20 @@ const NAMES = { minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', asle
 const label = s => NAMES[s] || cap(s);
 const MOODS = [...C.MOODS];
 function paint(canvas, frame, { level = 100, off = false, invert = false } = {}) {
-  const g = canvas.getContext('2d'), s = canvas.width / 128, gap = s >= 4 ? s * 0.12 : 0;
-  g.clearRect(0, 0, canvas.width, canvas.height);
-  if (off) return;
+  const g = canvas.getContext('2d', { willReadFrequently: true }), s = canvas.width / 128, gap = s >= 4 ? s * 0.12 : 0;
+  // Only the pixels that changed, so a still picture costs nothing.
+  const lit = canvas.lit ||= new Uint8Array(128 * 64), again = canvas.level !== level;
+  canvas.level = level;
   g.globalAlpha = 0.45 + 0.55 * Math.sqrt(level / 100);
   g.fillStyle = '#e8f3ff';
-  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) if (!!frame.px[y * 128 + x] !== invert) g.fillRect(x * s, y * s, s - gap, s - gap);
-  g.globalAlpha = 1;
+  for (let i = 0; i < lit.length; i++) {
+    const on = !off && !!frame.px[i] !== invert ? 1 : 0;
+    if (on === lit[i] && !(on && again)) continue;
+    lit[i] = on;
+    const x = (i & 127) * s, y = (i >> 7) * s;
+    g.clearRect(x, y, s, s);
+    if (on) g.fillRect(x, y, s - gap, s - gap);
+  }
 }
 // Follows the state like the Pico does, see firmware/scene/src/companion.rs.
 const mirror = {
@@ -178,11 +185,13 @@ const mirror = {
 };
 const hovered = { canvas: null, scene: null, since: 0, theme: '', air: '' };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-let lastFrame = 0;
-function loop(t) {
-  requestAnimationFrame(loop);
-  if (t - lastFrame < (still.matches ? 500 : 32)) return;
-  lastFrame = t;
+let nextFrame;
+// Its own clock: following the monitor would wake it 144 times a second on some.
+function loop() {
+  clearTimeout(nextFrame);
+  if (document.hidden || live?.covered) return; // goes on when the window is back
+  const t = performance.now();
+  nextFrame = setTimeout(loop, still.matches ? 500 : document.hasFocus() ? 30 : 60); // Windows counts in steps of 16
   const f = mirror.frame(), look = live?.look;
   for (const c of document.querySelectorAll('canvas.live, #card canvas')) if (c.offsetParent) paint(c, f, look);
   if (guide.canvas?.isConnected) paint(guide.canvas, guideFrame(t));
@@ -679,21 +688,31 @@ document.addEventListener('keydown', e => {
 });
 
 // -------------------------------------------------------------------- start
+let shownState;
 async function poll() {
+  if (document.hidden) return;
   try {
+    const covered = live?.covered;
     live = await api('state'); mirror.hear(live);
+    if (covered && !live.covered) loop();
     if (S && live.view && !waiting) S.view = live.view;
     if (away) { away = false; take(await api('everything')); }
   } catch { away = true; }
+  // What moves all the time is only for the picture, which draws itself.
+  const state = JSON.stringify([away, S?.view, live], (k, v) => k === 'pos' || k === 'next' ? undefined : v);
+  if (state === shownState) return;
+  shownState = state;
   theme();
   $('cardstate').textContent = away ? 'Not running' : live.reason;
   refresh();
 }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S) { poll(); loop(); } });
+addEventListener('focus', () => { if (S) { if (live) live.covered = false; loop(); poll(); } });
 (async () => {
   take(await api('everything'));
   learn(); await poll();
   show(PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'companion');
   if (!S.welcomed) welcome();
-  requestAnimationFrame(loop); tell('ready');
+  loop(); tell('ready');
   setInterval(poll, 500);
 })().catch(e => { $('page').textContent = 'Something went wrong: ' + e.message; tell('ready'); });

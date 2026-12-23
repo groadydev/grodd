@@ -89,6 +89,18 @@ pub fn look() -> Seen {
     }
 }
 
+/// If the window you are using lies over all of this one, as a game does. Ones that can
+/// be seen through do not count.
+pub fn covered(window: isize) -> bool {
+    unsafe {
+        let (own, front) = (window as HWND, GetForegroundWindow());
+        if window == 0 || front.is_null() || front == own || IsIconic(front) != 0 { return false }
+        if GetWindowLongPtrW(front, GWL_EXSTYLE) as u32 & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP) != 0 { return false }
+        let (mut a, mut b): (RECT, RECT) = (std::mem::zeroed(), std::mem::zeroed());
+        GetWindowRect(own, &mut a) != 0 && GetWindowRect(front, &mut b) != 0 && b.left <= a.left && b.top <= a.top && b.right >= a.right && b.bottom >= a.bottom
+    }
+}
+
 /// Every game Windows has noticed on this PC, for its Game Bar.
 pub fn games() -> Vec<String> {
     const LIST: &str = r"System\GameConfigStore\Children";
