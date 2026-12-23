@@ -46,8 +46,9 @@ addEventListener('focus', () => document.body.classList.remove('idle'));
 let S = null, login = false, mods = [], live = null, away = false;
 let updates = [];                                          // each control on the page keeps itself current
 const fresh = () => $('menu').querySelector('[data-id=general]')?.classList.toggle('fresh', !!live?.update?.new);
-const refresh = () => { updates.forEach(u => u()); fresh(); $('cardname').textContent = me(); $('card').setAttribute('aria-label', me()); };
+const refresh = () => { updates.forEach(u => u()); guide.updates.forEach(u => u()); fresh(); $('cardname').textContent = me(); $('card').setAttribute('aria-label', me()); };
 let waiting = null, sendTimer;
+const guide = { updates: [], canvas: null, scenes: [], since: 0 };
 function merge(into, from) {
   for (const [k, v] of Object.entries(from)) into[k] = v && typeof v === 'object' && !Array.isArray(v) && !v.lat ? merge(into[k] && typeof into[k] === 'object' ? into[k] : {}, v) : v;
   return into;
@@ -184,6 +185,7 @@ function loop(t) {
   lastFrame = t;
   const f = mirror.frame(), look = live?.look;
   for (const c of document.querySelectorAll('canvas.live, #card canvas')) if (c.offsetParent) paint(c, f, look);
+  if (guide.canvas?.isConnected) paint(guide.canvas, guideFrame(t));
   if (hovered.canvas?.isConnected) paint(hovered.canvas, C.render(hovered.scene, t - hovered.since + 1500, { data: { ...EXAMPLE_FOR(hovered.scene), theme: hovered.theme, air: hovered.air, pos: C.SONG.pos + t - hovered.since, beat: t - hovered.since, period: 560 } }));
 }
 const EXAMPLE_FOR = s => s === 'player' ? C.SONG : {};
@@ -257,6 +259,29 @@ function notes(text) {
 }
 const me = () => S?.name.trim() || 'Grodd';
 const PRESSING = 'For push buttons. If one has four legs, use two that are diagonal to each other. Pause also plays again. In most music apps, Previous song first goes back to the start of the song, and to the one before if you press again.';
+// What goes where, and how far an installation is. Also used by the guide.
+const WIRES = {
+  pico: [['GND', 'GND, pin 38'], ['VCC', '3V3 OUT, pin 36'], ['SCL', 'GP5, pin 7'], ['SDA', 'GP4, pin 6']],
+  arduino: [['GND', 'GND'], ['VCC', '5V'], ['SCL', 'A5'], ['SDA', 'A4']]
+};
+const wire = (a, b) => h('div', { class: 'row' }, h('div', { class: 'name' }, a), h('span', { class: 'sub' }, b));
+const PROGRESS = {
+  pico: d => d.wiping ? '' : { waiting: 'Waiting for the Pico. Hold BOOTSEL while you plug it in.', copying: 'Copying. Leave it plugged in.', done: 'Installed. It is waking up.' }[d.installing] || d.installing,
+  arduino: d => { const i = d.wiping ? '' : d.installing; return !i ? '' : i === 'waiting' ? 'Getting ready' : i.startsWith('copying') ? `Copying, ${i.slice(8)}%. Leave it plugged in.` : i === 'done' ? d.connected ? '' : 'Installed. It is waking up.' : i; }
+};
+const isBusy = d => /^(goodbye|waiting|copying)/.test(d.installing || '');
+// The ports there are. The one that was picked stays, also when it is unplugged.
+function ports() {
+  const d = () => live?.arduino || { ports: [] }, port = () => S.arduino.port, pick = h('select', { 'aria-label': 'Port', onchange: () => set('arduino.port', pick.value) });
+  let shown = null;
+  updates.push(() => {
+    const list = [['', d().ports.length ? 'Choose' : 'None found'], ...d().ports.map(p => [p.port, `${p.port} (${p.name})`])];
+    if (port() && !d().ports.some(p => p.port === port())) list.push([port(), `${port()} (unplugged)`]);
+    if (shown !== JSON.stringify(list)) { shown = JSON.stringify(list); pick.replaceChildren(...list.map(([v, text]) => h('option', { value: v }, text))); }
+    pick.value = port(); pick.disabled = isBusy(d());
+  });
+  return pick;
+}
 const PAGES = {
   companion: { get name() { return me(); }, page: () => {
     const title = h('b'), back = h('button', { type: 'button', class: 'link', onclick: () => hold(null) }, 'Stop showing this'), why = h('small');
@@ -434,48 +459,39 @@ const PAGES = {
       'Small OLED screens fade with use, so a dark screen lasts longer.')] },
   pico: { name: 'Pico', color: '#34c759', icon: '<rect x="4.500" y="1.800" width="7" height="12.400" rx="1.500"/><path d="M6.800 1.800v2h2.400v-2M2.800 5h1.700M2.800 8h1.700M2.800 11h1.700M11.500 5h1.700M11.500 8h1.700M11.500 11h1.700"/>', page: () => {
     const d = () => live?.device || {}, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install'), 'main');
-    const busy = () => ['goodbye', 'waiting', 'copying'].includes(d().installing), gone = wipe('Pico', 'wipe', 'If it does not run Grodd, hold BOOTSEL while you plug it in.');
+    const busy = () => isBusy(d()), gone = wipe('Pico', 'wipe', 'If it does not run Grodd, hold BOOTSEL while you plug it in.');
     updates.push(() => {
       dot.className = 'dot' + (d().connected ? ' on' : d().error ? ' warn' : ''); say.textContent = d().connected ? 'Connected' : d().drive ? 'Ready for its firmware' : d().error ? 'Not answering' : 'Not connected';
       go.textContent = d().connected ? d().outdated ? 'Update' : 'Install again' : 'Install'; go.disabled = gone.disabled = busy();
       go.classList.toggle('main', !d().connected || d().outdated);
     });
     const wiping = { goodbye: 'Saying goodbye. Leave it plugged in.', waiting: 'Waiting for the Pico. If nothing happens, hold BOOTSEL while you plug it in.', copying: 'Wiping. This can take a minute or two. Leave it plugged in.', done: 'Wiped. It is empty now. Press Install to put Grodd back.' };
-    const step = { waiting: 'Waiting for the Pico. Hold BOOTSEL while you plug it in.', copying: 'Copying. Leave it plugged in.', done: 'Installed. It is waking up.' };
-    const wire = (a, b) => h('div', { class: 'row' }, h('div', { class: 'name' }, a), h('span', { class: 'sub' }, b));
     return [group(null, [row('Raspberry Pi Pico W', h('span', {}, dot, say), { sub: () => d().connected ? `Firmware ${d().version} on ${d().port}` : d().error || 'Plug it in with a USB cable' }),
-      row('Firmware', go, { sub: () => !d().wiping && (step[d().installing] || d().installing) || (d().outdated ? 'A newer version is ready' : d().connected ? 'Up to date' : 'Puts the companion on a new Pico') })],
+      row('Firmware', go, { sub: () => PROGRESS.pico(d()) || (d().outdated ? 'A newer version is ready' : d().connected ? 'Up to date' : 'Puts the companion on a new Pico') })],
       'The first time, hold the BOOTSEL button on the Pico while you plug it in, then press Install. Later updates need no button.'),
       group(null, [row('Wipe the Pico', gone, { sub: () => d().wiping && !(d().installing === 'done' && d().connected) && (wiping[d().installing] || d().installing) || 'Erases everything on it' })]),
-      h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND, pin 38'), wire('VCC', '3V3 OUT, pin 36'), wire('SCL', 'GP5, pin 7'), wire('SDA', 'GP4, pin 6')),
+      h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, WIRES.pico.map(w => wire(...w))),
         h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins. Unplug the USB cable first, and go by the names printed on your display, since the order varies.')),
       h('section', {}, h('h2', {}, 'Buttons, if you like'), h('div', { class: 'group' }, wire('Next screen', 'BOOTSEL on the Pico, or GP6, pin 9'), wire('Previous song', 'GP7, pin 10'), wire('Pause', 'GP8, pin 11'), wire('Next song', 'GP9, pin 12'), wire('Other side of each', 'GND, pin 8 or 13')),
         h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen goes through the character, music player, clock, weather, focus timer, and back to the character. Nothing else changes it. The player is skipped until there is music, and the weather until you pick a town. If the screen is dark, the first press only lights it up.'))];
   } },
   arduino: { name: 'Arduino', color: '#00979d', icon: '<path d="M8 8C6.900 6.300 5.900 5.300 4.600 5.300a2.700 2.700 0 0 0 0 5.400C5.900 10.700 6.900 9.700 8 8zM8 8c1.100-1.700 2.100-2.700 3.400-2.700a2.700 2.700 0 0 1 0 5.400C10.100 10.700 9.100 9.700 8 8zM3.700 8h1.800M10.500 8h1.800M11.400 7.100v1.800"/>', page: () => {
     const d = () => live?.arduino || { ports: [] }, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install_arduino'), 'main'), gone = wipe('Arduino', 'wipe_arduino', '');
-    const busy = () => /^(goodbye|waiting|copying)/.test(d().installing || ''), port = () => S.arduino.port, there = () => d().ports.some(p => p.port === port());
-    const pick = h('select', { 'aria-label': 'Port', onchange: () => set('arduino.port', pick.value) });
-    let shown = null;
+    const busy = () => isBusy(d()), port = () => S.arduino.port, there = () => d().ports.some(p => p.port === port());
+    const pick = ports();
     updates.push(() => {
-      const list = [['', d().ports.length ? 'Choose' : 'None found'], ...d().ports.map(p => [p.port, `${p.port} (${p.name})`])];
-      if (port() && !there()) list.push([port(), `${port()} (unplugged)`]);
-      if (shown !== JSON.stringify(list)) { shown = JSON.stringify(list); pick.replaceChildren(...list.map(([v, text]) => h('option', { value: v }, text))); }
-      pick.value = port(); pick.disabled = busy();
       dot.className = 'dot' + (d().connected && d().display ? ' on' : d().connected || d().error ? ' warn' : '');
       say.textContent = busy() ? d().wiping ? 'Wiping' : 'Installing' : d().wiping && d().installing === 'done' && !d().connected ? 'Empty' : d().connected ? d().display ? 'Connected' : 'No display found' : d().error ? 'Not answering' : 'Not connected';
       go.textContent = d().connected ? d().outdated ? 'Update' : 'Install again' : 'Install'; go.disabled = gone.disabled = busy() || !there();
       go.classList.toggle('main', !d().connected || d().outdated);
     });
     const wiping = () => { const i = d().installing; return !d().wiping || !i || i === 'done' && d().connected ? 'Erases everything on it' : i === 'goodbye' ? 'Saying goodbye. Leave it plugged in.' : i === 'waiting' ? 'Getting ready. Leave it plugged in.' : i.startsWith('copying') ? `Wiping, ${i.slice(8)}%. Leave it plugged in.` : i === 'done' ? 'Wiped. It is empty now. Press Install to put Grodd back.' : i; };
-    const step = () => { const i = d().wiping ? '' : d().installing; return !i ? '' : i === 'waiting' ? 'Getting ready' : i.startsWith('copying') ? `Copying, ${i.slice(8)}%. Leave it plugged in.` : i === 'done' ? d().connected ? '' : 'Installed. It is waking up.' : i; };
-    const wire = (a, b) => h('div', { class: 'row' }, h('div', { class: 'name' }, a), h('span', { class: 'sub' }, b));
     return [group(null, [row('Uno R3 or Nano', h('span', {}, dot, say), { sub: () => busy() ? '' : d().connected ? d().display ? `Program ${d().version} on ${port()}` : 'Check the four wires below' : d().error || (port() ? 'Plug it in with a USB cable' : 'Plug it in with a USB cable, then pick its port') }),
       row('Port', pick, { sub: 'The one that appears when you plug it in' }),
-      row('Program', go, { sub: () => step() || (d().outdated ? 'A newer version is ready' : d().connected ? 'Up to date' : 'Puts Grodd on your Arduino') })],
+      row('Program', go, { sub: () => PROGRESS.arduino(d()) || (d().outdated ? 'A newer version is ready' : d().connected ? 'Up to date' : 'Puts Grodd on your Arduino') })],
       'Installing replaces the program that is on the Arduino now. Close the Arduino IDE first, since only one program can use the port.'),
       group(null, [row('Wipe the Arduino', gone, { sub: wiping })]),
-      h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, wire('GND', 'GND'), wire('VCC', '5V'), wire('SCL', 'A5'), wire('SDA', 'A4')),
+      h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, WIRES.arduino.map(w => wire(...w))),
         h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins that takes 5 volts, which most do. If yours only says 3.3V, do not connect it: the Arduino sends 5 volts. Unplug the USB cable first, and go by the names printed on your display.')),
       h('section', {}, h('h2', {}, 'Buttons, if you like'), h('div', { class: 'group' }, wire('Next screen', 'D2'), wire('Previous song', 'D3'), wire('Pause', 'D4'), wire('Next song', 'D5'), wire('Other side of each', 'GND')),
         h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen works like on the Pico. The Arduino is too small to draw Grodd itself, so this PC draws. When the PC is off, Grodd sleeps and says so.'))];
@@ -490,7 +506,7 @@ const PAGES = {
         h('p', { class: 'foot' }, 'Goes with any theme, or none. When it matches the weather outside, that goes before what you pick here.'))];
   } },
   themes: { name: 'Appearance', color: '#bf5af2', icon: '<path d="M8 2a6 6 0 1 0 0 12c1.300 0 1.500-.900 1.100-1.700-.500-1 .100-2 1.200-2H12a2 2 0 0 0 2-2C14 4.700 11.300 2 8 2zM5 8h.1M6.500 5h.1M10 5h.1"/>', page: () => {
-    const T = () => S.theme, styles = [['macos', 'macOS'], ['windows', 'Windows'], ['material', 'Material You']];
+    const T = () => S.theme, styles = [['windows', 'Windows'], ['macos', 'macOS'], ['material', 'Material You']];
     const press = (el, on) => { updates.push(() => el.setAttribute('aria-pressed', on())); return el; };
     const peek = s => { const i = () => h('i'); return h('span', { class: 'peek', 'data-style': s }, h('span', {}, [0, 1, 2, 3].map(() => h('span', {}, i()))), h('span', {}, [0, 1, 2].map(() => h('span', { class: 'r' }, i(), h('u'))))); };
     const swatch = (c, name) => press(h('button', { type: 'button', class: 'swatch', 'data-color': c, title: name, 'aria-label': name, onclick: () => set('theme.color', c) }), () => T().color === c);
@@ -519,7 +535,7 @@ const PAGES = {
       group(null, [row('Start with Windows', sw, { sub: 'In the background, without this window' })],
       `Closing this window does not stop ${me()}. You find the app next to the clock on the taskbar.`),
       group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. The sound of your music app is only used to find the beat, and songs are remembered on this PC only. Only the weather and checking for updates need the internet.' })]),
-      group(null, [row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); toast('Everything is back to the start'); } }), 'warn')),
+      group(null, [row('Guide', button('Show', welcome), { sub: 'How it works, and setting up an Arduino or Pico' }), row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start, and the guide shows again.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); welcome(); toast('Everything is back to the start'); } }), 'warn')),
         row('Quit Grodd', button('Quit', () => ask('Quit Grodd?', 'The one on your desk falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
   } }
 };
@@ -555,6 +571,64 @@ async function addMusic() {
   const type = h('form', { style: 'padding:12px 18px 0;display:flex;gap:8px', onsubmit: e => { e.preventDefault(); const v = own.value.trim(); if (v) add(/[.*]/.test(v) ? v : v + '.exe', name(v)); } }, own, h('button', { class: 'btn' }, 'Add'));
   sheet('Add a music app', fresh.length ? 'These use sound right now.' : 'Nothing else uses sound right now. Start your music and try again.', [fresh.length > 0 && h('div', { class: 'list' }, h('div', { class: 'group' }, fresh.map(p =>
     h('button', { type: 'button', class: 'row pick', onclick: () => add(p.exe, name(p.exe)) }, h('div', { class: 'name' }, name(p.exe), h('span', { class: 'sub' }, p.loud ? 'Making sound now' : 'Quiet')))))), type]);
+}
+
+// ----------------------------------------------------------------- the guide
+// Shown the first time, and after a reset. It ends with setting up a board.
+const LAST = 6;
+const GUIDE = [
+  () => ({ title: `Meet ${me()}`, text: 'A small companion for your desk that reacts to what you do on your PC. Here is how it works, in less than a minute.', scenes: [['boot', 3400], ['happy', 3000], ['calm', 1e9]] }),
+  () => ({ title: 'It follows along', text: `${me()} dresses up for your games, nods to your music, concentrates while you work and falls asleep when you are away. All of that happens by itself.`, scenes: ['minecraft', 'music', 'focused', 'cyberpunk', 'asleep'] }),
+  () => ({ title: 'Five screens', text: `The character, a music player, a clock, the weather and a focus timer. Switch on the ${me()} page, or with a button on the board. The weather needs a town first, under Clock & Weather.`, scenes: ['calm', 'player', 'clock', 'weather', 'focus'] }),
+  () => ({ title: 'Make it yours', text: `Under Themes there are ${C.THEMES.length} costumes and weather for the screen. The other pages have the rest: what it says, your music apps, reminders, and the look of this app.`, scenes: ['winter', 'pirate', 'halloween', 'space'].filter(n => C.THEMES.some(t => t.name === n)).map(theme => ['calm', 2800, { theme }]) }),
+  () => ({ title: 'Do you have an Arduino or a Pico?', text: `${me()} lives on a small display on your desk, and one of these runs it.`, choices: true }),
+  () => guide.board === 'pico' ? { title: 'Set up your Pico', text: 'Wire up the display with the USB cable unplugged. Then hold the BOOTSEL button on the Pico while you plug it into the PC, and press Install now.', board: 'pico' }
+    : { title: 'Set up your Arduino', text: 'Wire up the display with the USB cable unplugged. Then plug in the Arduino, pick its port and press Install now. That replaces the program on it. Only use a display that takes 5 volts.', board: 'arduino' },
+  () => ({ title: 'All set', text: `${guide.board ? '' : `You can use ${me()} in this window until you have a board. `}Closing the window does not stop ${me()}. You find the app next to the clock on the taskbar, and this guide under General.`, scenes: [['happy', 1e9]] })
+];
+function guideFrame(t) {
+  let i = 0, at = t - guide.since;
+  const all = guide.scenes, total = all.reduce((n, s) => n + s[1], 0);
+  const turn = Math.floor(at / total); at %= total;
+  while (at >= all[i][1]) at -= all[i++][1];
+  const [scene, , data] = all[i], from = i || turn ? all[(i + all.length - 1) % all.length][0] : null;
+  return C.render(scene, t, { from: from === 'boot' ? null : from, since: at, local: at, data: { ...EXAMPLE, ...(['player', 'music'].includes(scene) ? { ...C.SONG, pos: C.SONG.pos + at, beat: at, period: 560 } : {}), ...data } });
+}
+function welcome() { guide.board = ''; step(0); }
+function leave() {
+  $('welcome').hidden = true; $('side').inert = $('main').inert = false; guide.updates = []; guide.canvas = null;
+  set('welcomed', true); show('companion');
+}
+function step(n) {
+  const s = GUIDE[n](), was = updates, back = n === LAST ? guide.board ? n - 1 : n - 2 : n - 1;
+  updates = [];
+  const title = h('h1', { tabIndex: -1 }, s.title), body = [], ends = [];
+  guide.canvas = s.scenes ? h('canvas', { width: 768, height: 384 }) : null;
+  guide.scenes = (s.scenes || []).map(x => Array.isArray(x) ? x : [x, 3600]); guide.since = performance.now();
+  if (s.scenes) body.push(h('div', { class: 'device' }, h('span', { class: 'glass' }, guide.canvas)));
+  if (s.choices) {
+    const choice = (board, name, sub) => h('button', { type: 'button', class: 'row pick', onclick: () => { guide.board = board; step(board ? n + 1 : LAST); } }, h('div', { class: 'name' }, name, h('span', { class: 'sub' }, sub)));
+    body.push(h('div', { class: 'group' }, choice('arduino', 'Arduino', 'An Uno R3 or a Nano, copies included'), choice('pico', 'Raspberry Pi Pico W', 'The small green one with a BOOTSEL button'), choice('', 'Not yet', 'You can do this later, on the Arduino and Pico pages')));
+  }
+  if (s.board) {
+    const pico = s.board === 'pico', d = () => (pico ? live?.device : live?.arduino) || { ports: [] };
+    const ready = () => d().connected && !d().outdated && !isBusy(d()), there = () => pico || d().ports.some(p => p.port === S.arduino.port);
+    const dot = h('span', { class: 'dot' }), say = h('span', {}), go = button('Install now', () => ready() ? step(LAST) : attempt(pico ? 'install' : 'install_arduino').then(() => setTimeout(poll, 60)), 'main big'), later = button('Later', () => step(LAST), 'big');
+    body.push(h('div', { class: 'group' }, WIRES[s.board].map(w => wire(...w))), h('div', { class: 'group' }, !pico && row('Port', ports(), { sub: 'The one that appears when you plug it in' }), h('div', { class: 'row', role: 'status' }, h('span', {}, dot, say))));
+    updates.push(() => {
+      dot.className = 'dot' + (ready() ? pico || d().display ? ' on' : ' warn' : d().error ? ' warn' : '');
+      say.textContent = PROGRESS[s.board](d()) || (ready() ? pico || d().display ? `Ready. ${me()} is awake` : 'Installed, but it finds no display. Check the four wires' : d().connected ? 'An older version is on it. Press Install now' : !there() ? 'Pick the port first' : 'Not installed yet');
+      go.textContent = isBusy(d()) ? 'Installing' : ready() ? 'Continue' : 'Install now'; go.disabled = isBusy(d()) || !ready() && !there();
+      later.hidden = ready();
+    });
+    ends.push(later, go);
+  }
+  if (!s.choices && !s.board) ends.push(n < 4 && button('Skip', () => step(4), 'big'), button(n === LAST ? 'Done' : n ? 'Continue' : 'Start', () => n === LAST ? leave() : step(n + 1), 'main big'));
+  guide.updates = updates; updates = was;
+  $('welcome').replaceChildren(h('div', { class: 'guide' }, title, h('p', {}, s.text), body, h('footer', {}, n > 0 ? button('Back', () => step(back), 'big') : h('span', {}),
+    h('span', { class: 'dots', role: 'img', 'aria-label': `Step ${n + 1} of ${GUIDE.length}` }, GUIDE.map((_, i) => h('i', { class: i === n ? 'on' : '' }))), h('span', { class: 'end' }, ends))));
+  $('welcome').hidden = false; $('welcome').scrollTop = 0; $('side').inert = $('main').inert = true;
+  refresh(); title.focus();
 }
 
 // -------------------------------------------------------------- navigation
@@ -619,6 +693,7 @@ async function poll() {
   take(await api('everything'));
   learn(); await poll();
   show(PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'companion');
+  if (!S.welcomed) welcome();
   requestAnimationFrame(loop); tell('ready');
   setInterval(poll, 500);
 })().catch(e => { $('page').textContent = 'Something went wrong: ' + e.message; tell('ready'); });

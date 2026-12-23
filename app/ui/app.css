@@ -301,3 +301,12 @@ dialog .list { overflow-y: auto; padding: 0 18px } dialog footer { display: flex
 /* A dot on General while an update is ready. */
 #menu button.fresh { position: relative } #menu button.fresh::after { content: ""; position: absolute; right: 10px; top: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%; background: var(--accent) }
 #menu button.fresh[aria-current=page]::after { background: currentColor }
+
+/* The guide covers all but the title bar, so the window can still be moved. */
+#welcome { position: fixed; inset: 0; margin: 0; z-index: 4; overflow-y: auto; display: grid; padding: 52px 24px 24px; background: radial-gradient(90% 70% at 50% 0, color-mix(in oklab, var(--second, var(--seed)) 18%, transparent), transparent 70%), var(--back) }
+.guide { width: min(100%, 520px); margin: auto; display: grid; gap: 16px; justify-items: center; text-align: center; animation: in 200ms ease-out }
+#welcome h1 { font-size: 24px; margin: 0; outline: none } .guide > p { font-size: 14px; line-height: 1.45; max-width: 460px; color: var(--soft) }
+.guide .group { width: 100%; text-align: left } .guide > .group > .pick { min-height: 58px } .guide .row > .sub { color: var(--soft) }
+.guide footer { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 8px }
+.dots { order: -1; flex: 0 0 100%; display: flex; justify-content: center; gap: 7px } .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--soft); opacity: .35 } .dots .on { background: var(--accent); opacity: 1 }
+#toast { z-index: 6 }

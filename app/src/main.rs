@@ -85,8 +85,10 @@ pub struct App {
 impl App {
     fn new(folder: PathBuf) -> App {
         let file = folder.join("settings.json");
+        let settings = Settings::load(&file);
+        if !file.exists() { let _ = settings.save(&file); } // before the window makes its folder
         App {
-            settings: Mutex::new(Settings::load(&file)), file, start: Instant::now(), engine: Default::default(), weather: Default::default(),
+            settings: Mutex::new(settings), file, start: Instant::now(), engine: Default::default(), weather: Default::default(),
             songs: Mutex::new(songs::Songs::load(folder.join("songs.json"))), speed: Default::default(), music: Default::default(), player: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), arduino: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
         }
     }

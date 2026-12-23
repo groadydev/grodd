@@ -11,6 +11,9 @@ a real Pico W yet.
 
 ![Waking up](images/wake-up.gif)
 
+The first time you open the app, a short guide shows how it works and helps you set up
+your Arduino or Pico. It shows again after a reset, and you find it under General.
+
 ## The idea
 
 The screen is the face. A sprout on top acts out the mood along with the eyes:
@@ -163,7 +166,7 @@ In the app you can change:
 - the clock and the weather
 - a focus timer, notes and reminders
 - brightness, night dimming, and when the screen turns off
-- the look of the app: macOS, Windows or Material You style, light or dark, and
+- the look of the app: Windows, macOS or Material You style, light or dark, and
   colours, including one for each game
 
 The app looks at the names of open programs and window titles, and they stay on your

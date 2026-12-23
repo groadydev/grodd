@@ -112,7 +112,8 @@ impl Rule {
 fn all() -> Vec<(String, Value, Rule)> {
     use Rule::*;
     let mut out = vec![
-        ("theme.style", json!("macos"), OneOf(&["macos", "windows", "material"])),
+        ("welcomed", json!(false), Switch), // has seen the guide
+        ("theme.style", json!("windows"), OneOf(&["windows", "macos", "material"])),
         ("theme.mode", json!("auto"), OneOf(&["auto", "light", "dark"])),
         ("theme.color", json!("blue"), Color),
         ("theme.tint", json!(false), Switch),
@@ -217,7 +218,14 @@ impl Settings {
 
     pub fn load(file: &Path) -> Settings {
         let saved = fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-        Settings::default().with(&saved)
+        let out = Settings::default().with(&saved);
+        // Whoever was here before there was a guide does not need it. The window has left
+        // a folder, also for those who never changed a setting.
+        let known = if file.exists() { saved.is_object() && saved.get("welcomed").is_none() } else { file.with_file_name("window").exists() };
+        if !known { return out }
+        // They keep the look they had, which was the default then.
+        let style = Self::find(&saved, "theme.style").cloned().unwrap_or(json!("macos"));
+        out.with(&json!({"welcomed": true, "theme": {"style": style}}))
     }
 
     pub fn save(&self, file: &Path) -> io::Result<()> {
@@ -227,4 +235,26 @@ impl Settings {
         fs::write(&part, serde_json::to_string_pretty(&self.0)?)?;
         fs::rename(part, file)
     }
+}
+
+#[test]
+fn who_gets_the_guide() {
+    let folder = std::env::temp_dir().join(format!("grodd-guide-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    let file = folder.join("settings.json");
+    let seen = || Settings::load(&file).on("welcomed");
+    assert!(!seen(), "the first time");
+    assert_eq!(Settings::load(&file).text("theme.style"), "windows");
+    Settings::load(&file).save(&file).unwrap();
+    fs::create_dir_all(folder.join("window")).unwrap();
+    assert!(!seen(), "closed halfway, so again");
+    Settings::load(&file).with(&json!({"welcomed": true})).save(&file).unwrap();
+    assert!(seen());
+    fs::write(&file, r#"{"name": "Bo"}"#).unwrap();
+    assert!(seen(), "from before there was a guide");
+    fs::remove_file(&file).unwrap();
+    assert!(seen(), "the same, without ever changing a setting");
+    assert_eq!(Settings::load(&file).text("theme.style"), "macos", "and it looks the same");
+    assert!(!Settings::default().on("welcomed"), "after a reset");
+    fs::remove_dir_all(&folder).unwrap();
 }
