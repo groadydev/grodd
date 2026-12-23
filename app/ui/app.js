@@ -312,7 +312,7 @@ const PAGES = {
       h('div', { class: 'hero' }, h('button', { type: 'button', class: 'device', title: 'Next screen', 'aria-label': 'Next screen', onclick: () => press() }, h('span', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
         h('div', { class: 'now' }, title, back, why), player()),
       h('section', {}, h('div', { class: 'group' }, h('div', { class: 'bar', style: 'padding-bottom:10px' }, views())),
-        h('p', { class: 'foot' }, 'It stays on the one you pick. Clicking the picture, or pressing the button on the Pico or Arduino, goes to the next one. The player joins in once there is music, and the weather once you pick a town.')),
+        h('p', { class: 'foot' }, 'It stays on the one you pick. Clicking the picture, or pressing the button on the Pico or Arduino, goes to the next one. While there is music, one press swaps the character and the player, and pressing again quickly goes on to the clock. The weather joins in once you pick a town.')),
       h('section', {}, h('h2', {}, 'Try one out'), h('div', { class: 'group' },
         h('div', { class: 'bar' }, segment([['moods', 'Moods'], ['games', 'Games'], ['screens', 'Screens and music']], () => tab, v => { tab = v; redraw(); })), tiles(set_[tab]), tries),
         h('p', { class: 'foot' }, 'Click one to keep it on the screen, and again to let go.')),
@@ -407,7 +407,7 @@ const PAGES = {
     return [
       group(null, [toggle('Nod along to music', 'music.on', { sub: () => S.follow ? 'Games and notes go first' : `Turn on Follow what I do on the ${me()} page first` }),
         toggle('Songs in a browser', 'music.browser', { when: on, sub: 'YouTube, YouTube Music, Spotify and more. Other videos are left alone' }),
-        row('On the screen', segment([['character', 'Nodding'], ['player', 'Player']], () => S.view, view), { when: on, sub: () => S.view === 'player' ? 'The player, with the cover and how far the song is' : S.view === 'character' ? 'Nodding, with the song under it' : `The ${S.view === 'focus' ? 'focus timer' : S.view}` }),
+        row('On the screen', segment([['character', 'Nodding'], ['player', 'Player']], () => S.view, view), { when: on, sub: () => S.view === 'player' ? 'The player, with the cover and how far the song is' : S.view === 'character' ? 'Nodding to the beat' : `The ${S.view === 'focus' ? 'focus timer' : S.view}` }),
         row('Playing now', h('span', { class: 'sub' }), { when: on, sub: () => live?.playing && !m() ? 'Not listening during games' : !m() ? 'Nothing yet' : [m().title || live.song?.title ? (m().title || live.song.title) + ', ' : '', m().name] }),
         row('Nodding', [['Half speed', false], ['Double speed', true]].map(([t, f]) => Object.assign(button(t, () => speed(f)), { ariaLabel: t })), { when: () => on() && m() && !live.playing,
           sub: () => m()?.period ? `${Math.round(60000 / m().period)} times a minute${m().heard ? '' : ', from memory'}` : 'Listening for the beat. This takes at least 10 seconds in a new song' })],
@@ -482,7 +482,7 @@ const PAGES = {
       h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, WIRES.pico.map(w => wire(...w))),
         h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins. Unplug the USB cable first, and go by the names printed on your display, since the order varies.')),
       h('section', {}, h('h2', {}, 'Buttons, if you like'), h('div', { class: 'group' }, wire('Next screen', 'BOOTSEL on the Pico, or GP6, pin 9'), wire('Previous song', 'GP7, pin 10'), wire('Pause', 'GP8, pin 11'), wire('Next song', 'GP9, pin 12'), wire('Other side of each', 'GND, pin 8 or 13')),
-        h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen goes through the character, music player, clock, weather, focus timer, and back to the character. Nothing else changes it. The player is skipped until there is music, and the weather until you pick a town. If the screen is dark, the first press only lights it up.'))];
+        h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen goes through the character, clock, weather, focus timer, and back to the character. While there is music, one press swaps the character and the music player instead, and pressing again quickly goes on to the clock. Nothing else changes it. The weather is skipped until you pick a town. If the screen is dark, the first press only lights it up.'))];
   } },
   arduino: { name: 'Arduino', color: '#00979d', icon: '<path d="M8 8C6.900 6.300 5.900 5.300 4.600 5.300a2.700 2.700 0 0 0 0 5.400C5.900 10.700 6.900 9.700 8 8zM8 8c1.100-1.700 2.100-2.700 3.400-2.700a2.700 2.700 0 0 1 0 5.400C10.100 10.700 9.100 9.700 8 8zM3.700 8h1.800M10.500 8h1.800M11.400 7.100v1.800"/>', page: () => {
     const d = () => live?.arduino || { ports: [] }, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install_arduino'), 'main'), gone = wipe('Arduino', 'wipe_arduino', '');

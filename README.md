@@ -47,11 +47,11 @@ between displays, so go by the names printed on yours.
 3. In the app, open Pico and press Install. The Pico restarts and the companion
    wakes up. Later updates need no button.
 
-Press BOOTSEL while the companion is running to step through the character, the music
-player, the clock, the weather, the focus timer, and back to the character. It stays on
-the one you choose, and only the button or the app changes it.
-The button needs the app to be running. It skips the player until there is music, and the
-weather until you pick a town.
+Press BOOTSEL while the companion is running to step through the character, the clock, the
+weather, the focus timer, and back to the character. While there is music, one press swaps
+the character and the music player instead, and pressing again quickly goes on to the clock.
+It stays on the one you choose, and only the button or the app changes it.
+The button needs the app to be running. It skips the weather until you pick a town.
 
 ### With an Arduino
 

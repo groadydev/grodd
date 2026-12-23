@@ -59,6 +59,9 @@ pub const FAREWELL: f64 = 4.2;
 #[derive(Clone, Copy)]
 struct Grief { leaving: bool, until: f64 }
 
+/// Presses closer together than this, in seconds, are repeated ones.
+const AGAIN: f64 = 0.7;
+
 #[derive(Default)]
 pub struct Engine {
     /// A board may be wiped, or is about to be.
@@ -71,6 +74,8 @@ pub struct Engine {
     /// and whether there is weather to show.
     view: String,
     touched: Option<f64>,
+    /// When the button last changed the view.
+    stepped: Option<f64>,
     dark: bool,
     forecast: bool,
     song: Option<Playing>,
@@ -120,16 +125,22 @@ impl Engine {
         self.note = (!text.is_empty()).then(|| (text.to_string(), now + s.number("notes.seconds") as f64));
     }
 
-    /// The button: the next of VIEWS, leaving out those with nothing to show. It is the
-    /// only thing that changes the view. A dark screen lights up first, and a note is put
-    /// away first.
+    /// The button: the next of VIEWS, leaving out those with nothing to show. While there is
+    /// music, one press swaps the character and the player, and pressing again at once goes
+    /// on from there. It is the only thing that changes the view. A dark screen lights up
+    /// first, and a note is put away first.
     pub fn press(&mut self, s: &Settings, now: f64) -> Option<&'static str> {
         self.touched = Some(now);
         if std::mem::take(&mut self.dark) || self.note.take().is_some() { return None }
-        let shown = match self.pin.take() { // goes on from what is on the screen
+        let again = self.stepped.replace(now).is_some_and(|at| (0.0..AGAIN).contains(&(now - at)));
+        let mut shown = match self.pin.take() { // goes on from what is on the screen
             Some((scene, _)) => VIEWS.iter().position(|v| **v == *scene).unwrap_or(0),
             None => VIEWS.iter().position(|v| *v == s.text("view")).unwrap_or(0),
         };
+        if shown < 2 && self.song.is_some() {
+            if !again { return Some(VIEWS[1 - shown]) }
+            shown = 1; // past both
+        }
         (1..=VIEWS.len()).map(|n| VIEWS[(shown + n) % VIEWS.len()]).find(|v| match *v {
             "player" => self.song.is_some(),
             "weather" => self.forecast,
@@ -545,12 +556,20 @@ mod tests {
         let song = Song { title: "A song".into(), began: w.now - 30.0, length: 200.0, ..Song::default() };
         w.seen.music = Some(crate::sound::Music { name: "Spotify".into(), song: Some(song), ..Default::default() });
         assert_eq!(w.see().scene, "music");
-        assert_eq!([press(&mut w), press(&mut w), press(&mut w), press(&mut w), press(&mut w)], ["player", "clock", "weather", "focus", "music"]);
-        assert_eq!(press(&mut w), "player");
+        assert_eq!([press(&mut w), press(&mut w), press(&mut w)], ["player", "music", "player"], "one press swaps them");
+        let quick = |w: &mut World| { w.press().now += 0.3; w.see().scene };
+        w.now += 1.0;
+        assert_eq!([quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w)], ["music", "clock", "weather", "focus", "music", "clock"]);
+        w.now += 1.0;
+        assert_eq!([press(&mut w), press(&mut w), press(&mut w)], ["weather", "focus", "music"], "the others go on with slow presses too");
+        assert_eq!([quick(&mut w), quick(&mut w)], ["player", "clock"], "from either of them");
+        w.set(json!({"view": "player"})).now += 1.0;
         w.seen.music = None;
         assert_eq!((&*w.see().scene, &*w.see().reason), ("player", "Paused"));
-        assert_eq!(press(&mut w), "clock");
-        // Two quick presses both count.
+        assert_eq!([press(&mut w), press(&mut w)], ["calm", "player"], "also while it is paused");
+        assert_eq!([quick(&mut w), quick(&mut w)], ["calm", "clock"]);
+        w.now += 1.0;
+        // Two presses at the same moment both count.
         w.press().press();
         let s = w.see();
         assert_eq!((&*s.scene, &*s.info.left, &*s.info.round), ("focus", "25:00", "1/4"));
@@ -561,6 +580,11 @@ mod tests {
         w.e.say(&w.s, "Hi", w.now);
         assert_eq!(w.see().scene, "message");
         assert_eq!(press(&mut w), "player", "the note goes first");
+        w.e.say(&w.s, "Hi", w.now);
+        w.see();
+        assert_eq!([quick(&mut w), quick(&mut w), quick(&mut w)], ["player", "calm", "clock"], "putting a note away is not the first of them");
+        w.set(json!({"view": "player"})).now += 1.0;
+        w.see();
         w.e.hold(Some("clock"), Found::default());
         assert_eq!((&*w.see().scene, w.see().pinned.as_deref(), &*w.see().view), ("clock", Some("clock"), "player"));
         assert_eq!(press(&mut w), "weather", "goes on from what is on the screen");
