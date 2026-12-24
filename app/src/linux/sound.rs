@@ -163,9 +163,17 @@ mod tests {
     fn hears_a_program() {
         let exe = std::env::var("COMPANION_ONLY").unwrap();
         let p = players().unwrap().into_iter().find(|p| p.exe == exe && p.loud).expect("it plays");
-        let (mut ear, mut t, start) = (Ear::open(&p).unwrap(), Tracker::default(), Instant::now());
-        while start.elapsed() < Duration::from_secs(14) { ear.hear(&mut t).unwrap(); std::thread::sleep(Duration::from_millis(10)); }
-        assert!((1300..1420).contains(&t.steps), "{} steps in 14 seconds", t.steps);
+        let (mut ear, mut t, opened) = (Ear::open(&p).unwrap(), Tracker::default(), Instant::now());
+        let mut listen = |t: &mut Tracker| { ear.hear(t).unwrap(); std::thread::sleep(Duration::from_millis(10)) };
+        // The test's speaker is one that works ahead, so it can take a moment.
+        while t.steps == 0 && opened.elapsed() < Duration::from_secs(5) { listen(&mut t) }
+        let (start, first) = (Instant::now(), t.steps);
+        println!("the first sound after {:?}", opened.elapsed());
+        for second in 1..=14 {
+            while start.elapsed() < Duration::from_secs(second) { listen(&mut t) }
+            let late = second as f64 * 100.0 - (t.steps - first) as f64;
+            assert!(late.abs() < 12.0, "{late} hundredths of a second behind after {second} seconds");
+        }
         let every = t.beat().expect("a beat").period;
         assert!([25.0, 50.0, 100.0].iter().any(|p| (every - p).abs() < 1.0), "{every}");
     }

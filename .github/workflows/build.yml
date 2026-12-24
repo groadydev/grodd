@@ -68,17 +68,6 @@ jobs:
       - if: ${{ !cancelled() }}
         run: GRODD_DMG="$PWD/../Grodd.dmg" cargo test swaps_the_app -- --ignored
         working-directory: app
-      # Works only if this machine has speakers and lets a program hear another.
-      - name: Try the sound
-        continue-on-error: true
-        run: |
-          python3 -c "
-          import math, struct, wave
-          w = wave.open('click.wav', 'wb'); w.setparams((1, 2, 44100, 0, 'NONE', None))
-          w.writeframes(b''.join(struct.pack('<h', int(28000 * math.exp(-i / 900) * math.sin(i * .02))) for i in range(22050)) * 60)"
-          afplay click.wav & sleep 2
-          COMPANION_ONLY=afplay cargo test hears_a_program -- --ignored --nocapture
-        working-directory: app
       - name: Try the window
         if: ${{ !cancelled() }}
         run: |
@@ -89,7 +78,7 @@ jobs:
           codesign --verify --strict /Applications/Grodd.app
           lipo -archs /Applications/Grodd.app/Contents/MacOS/Grodd
           mkdir -p ~/Library/Application\ Support/Grodd
-          echo '{"welcomed": true, "programs": [{"name": "TextEdit", "exe": "TextEdit", "scene": "focused"}]}' > ~/Library/Application\ Support/Grodd/settings.json
+          echo '{"welcomed": true, "sleep_minutes": 0, "programs": [{"name": "TextEdit", "exe": "TextEdit", "scene": "focused"}]}' > ~/Library/Application\ Support/Grodd/settings.json
           open /Applications/Grodd.app
           sleep 12
           screencapture -x pictures/window.png
