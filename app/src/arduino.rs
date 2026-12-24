@@ -11,7 +11,7 @@ use windows_sys::Win32::Devices::Communication::{
 
 /// Built by tools/arduino.js. The version is the one in its HELLO.
 pub const PROGRAM: &[u8] = include_bytes!("../../firmware/grodd-arduino.bin");
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 pub const BAUD: u32 = 500_000;
 /// How long a read waits for the first byte.
 pub const PATIENCE: u32 = 10;
@@ -550,6 +550,214 @@ mod tests {
         assert!(!uno.screen.on, "gives the PC a moment");
         uno.wait(2.0);
         assert!(uno.screen.on && uno.screen.pixels.iter().flatten().any(|b| *b != 0));
+    }
+
+    // ------------------------------------------------------------- its games
+    const SCREEN: u8 = 1;
+    const LEFT: u8 = 2;
+    const PAUSE: u8 = 4;
+    const RIGHT: u8 = 8;
+
+    fn lit(u: &Uno, x: usize, y: usize) -> bool { u.screen.pixels[y / 8][x] >> (y % 8) & 1 == 1 }
+    fn tap(u: &mut Uno, key: u8) {
+        u.buttons = key;
+        u.wait(0.1);
+        u.buttons = 0;
+        u.wait(0.15);
+    }
+    /// Saves what is on the display, for a look at it, when GRODD_SHOTS names a folder.
+    fn shot(u: &Uno, name: &str) {
+        let Ok(folder) = std::env::var("GRODD_SHOTS") else { return };
+        let mut out = b"P5 128 64 255\n".to_vec();
+        for y in 0..64 { for x in 0..128 { out.push(lit(u, x, y) as u8 * 255) } }
+        std::fs::write(format!("{folder}/{name}.pgm"), out).unwrap();
+    }
+    fn alone() -> Uno {
+        let mut u = Uno::with(PROGRAM, BAUD);
+        u.wait(6.0);
+        u
+    }
+    /// What it saved as the best of Breakout and of the run.
+    fn best(u: &Uno) -> [u16; 2] {
+        assert_eq!(u.eeprom[..2], [0x30, 0x47], "saved something");
+        [2, 4].map(|i| u16::from_le_bytes([u.eeprom[i], u.eeprom[i + 1]]))
+    }
+    fn paddle(u: &Uno) -> usize { (0..128).find(|x| lit(u, *x, 63) && lit(u, x + 9, 63)).unwrap() }
+    /// The ball, once it is below the bricks.
+    fn ball(u: &Uno) -> Option<(f64, f64)> {
+        (33..59).rev().find_map(|y| (0..126).find(|x| (0..9).all(|i| lit(u, x + i % 3, y + i / 3))).map(|x| (x as f64, y as f64)))
+    }
+    fn over(u: &Uno) -> bool { (0..70).all(|x| lit(u, 34 + x, 15) && lit(u, 34 + x, 48)) }
+    fn cursor(u: &Uno) -> usize { if lit(u, 50, 23) && lit(u, 52, 24) { 1 } else if lit(u, 50, 36) && lit(u, 52, 37) { 2 } else { 0 } }
+    /// Jumps over, or ducks under, whatever comes. The answer is how long that went well.
+    fn run(u: &mut Uno, most: f64, name: &str) -> f64 {
+        let start = u.seconds();
+        let mut shots = 0;
+        while u.seconds() - start < most {
+            u.wait(0.02);
+            if over(u) { break }
+            // How far off the nearest one is, by its lowest and its middle rows.
+            let near = |rows: std::ops::Range<usize>| (24..100).find(|x| rows.clone().any(|y| lit(u, *x, y)));
+            let speed = 52 + ((u.seconds() - start) / 1.28) as usize;
+            u.buttons = if near(47..57).is_some_and(|x| x < 24 + speed / 5) { PAUSE } else { 0 };
+            if (u.seconds() - start) as usize / 5 > shots { shots += 1; shot(u, &format!("{name}{shots}")) }
+        }
+        u.buttons = 0;
+        u.seconds() - start
+    }
+
+    #[test]
+    fn opens_the_games() {
+        let mut u = alone();
+        let nap = u.screen.pixels;
+        tap(&mut u, RIGHT);
+        shot(&u, "menu");
+        assert!(nap != u.screen.pixels && cursor(&u) == 1, "the menu, at Breakout");
+        tap(&mut u, SCREEN);
+        assert!(cursor(&u) == 2, "one press is one step");
+        tap(&mut u, LEFT);
+        tap(&mut u, PAUSE);
+        shot(&u, "breakout");
+        assert!(lit(&u, 0, 12) && lit(&u, 64, 62), "bricks and a paddle");
+        u.buttons = SCREEN;
+        u.wait(1.2);
+        assert!(cursor(&u) == 1, "holding it goes back");
+        u.wait(1.0);
+        assert!(cursor(&u) == 1, "and does no more than that");
+        u.buttons = 0;
+        u.wait(0.1);
+        // With one button: press for the other game, hold for the one that was picked.
+        u.buttons = SCREEN;
+        u.wait(1.2);
+        u.buttons = 0;
+        assert!(lit(&u, 0, 12), "Breakout again");
+        u.buttons = SCREEN;
+        u.wait(1.2);
+        u.buttons = 0;
+        u.haste = 40;
+        u.wait(63.0);
+        assert!(cursor(&u) == 0 && u.screen.on, "an untouched menu goes back to sleep");
+        u.wait(12.0);
+        u.wait(560.0);
+        assert!(!u.screen.on, "dark in the end");
+        u.haste = 1;
+        tap(&mut u, SCREEN);
+        assert!(u.screen.on && cursor(&u) > 0, "a button wakes it");
+    }
+
+    #[test]
+    fn plays_breakout() {
+        let mut u = alone();
+        tap(&mut u, RIGHT);
+        tap(&mut u, PAUSE);
+        assert_eq!(paddle(&u), 52);
+        for (key, end) in [(LEFT, 0), (RIGHT, 104)] {
+            u.buttons = key;
+            u.wait(1.5);
+            assert_eq!(paddle(&u), end, "all the way to the side");
+        }
+        u.buttons = 0;
+        // Without anyone at the paddle it is soon over.
+        for _ in 0..3 { u.wait(0.2); tap(&mut u, PAUSE); u.buttons = LEFT; u.wait(6.0); u.buttons = 0; }
+        shot(&u, "breakout-over");
+        assert!(over(&u), "game over");
+        let first = best(&u)[0];
+        assert!((1..40).contains(&first), "{first}");
+        // And with someone who follows the ball, it goes a lot better.
+        tap(&mut u, PAUSE);
+        tap(&mut u, PAUSE);
+        let (start, mut shots, mut way, mut want, mut hits) = (u.seconds(), 0, Vec::<(f64, f64)>::new(), 53.0f64, 0);
+        while u.seconds() - start < 150.0 && !over(&u) {
+            u.wait(0.03);
+            match (ball(&u), way.last().copied()) {
+                (Some(b), Some(last)) if b == last => if b.1 == 58.0 { tap(&mut u, SCREEN); way.clear() }, // the next one
+                (Some(b), last) => {
+                    // The way it goes, for as long as that is one straight line down.
+                    if last.is_none_or(|l| b.1 < l.1 || (b.0 - l.0) * (l.0 - way[0].0) < 0.0) { hits += (way.len() > 3) as usize; way.clear() }
+                    way.push(b);
+                    let (x, y) = way[0];
+                    if last.is_some_and(|l| b.1 < l.1) { want = b.0 - 11.0 } // stays close
+                    if b.1 - y > 3.0 {
+                        // Where it lands, by way of the walls. Off the middle, for other angles.
+                        let land = (x + (b.0 - x) / (b.1 - y) * (58.0 - y)).rem_euclid(250.0);
+                        want = if land > 125.0 { 250.0 - land } else { land } + 1.0 - [6.0, 17.0, 9.0, 14.0][hits / 5 % 4];
+                    }
+                }
+                _ => way.clear(),
+            }
+            // Small steps are short presses.
+            let off = want.clamp(0.0, 104.0) - paddle(&u) as f64;
+            u.buttons = if off.abs() < 3.0 { 0 } else if off > 0.0 { RIGHT } else { LEFT };
+            if off.abs() < 9.0 { u.wait(0.03); u.buttons = 0 }
+            if (u.seconds() - start) as usize / 10 > shots { shots += 1; shot(&u, &format!("breakout{shots}")) }
+        }
+        println!("Breakout went on for {:.0} s", u.seconds() - start);
+        u.buttons = SCREEN;
+        u.wait(1.2);
+        u.buttons = 0;
+        let second = best(&u)[0];
+        println!("alone {first}, with a player {second}");
+        assert!(second > 100, "past the first level: {second}");
+        u.restart();
+        u.wait(6.0);
+        assert_eq!(best(&u)[0], second, "still there without power");
+    }
+
+    #[test]
+    fn plays_the_run() {
+        let mut u = alone();
+        tap(&mut u, RIGHT);
+        tap(&mut u, NEXT_GAME);
+        tap(&mut u, PAUSE);
+        u.buttons = LEFT;
+        u.wait(0.2);
+        shot(&u, "duck");
+        assert!((8..24).all(|x| (40..49).all(|y| !lit(&u, x, y))) && lit(&u, 16, 51), "ducks");
+        u.buttons = 0;
+        u.wait(0.1);
+        assert!(lit(&u, 14, 45), "and gets up");
+        let mut far = 0.0f64;
+        u.wait(8.0);
+        shot(&u, "run-over");
+        assert!(over(&u), "bumps into something without a jump");
+        let first = best(&u)[1];
+        assert!((10..80).contains(&first), "{first}");
+        for i in 0..4 {
+            tap(&mut u, PAUSE);
+            far = far.max(run(&mut u, 90.0, &format!("run{i}-")));
+            shot(&u, &format!("run{i}-end"));
+            u.wait(1.0);
+        }
+        println!("ran for {far:.0} s, best {:?}", best(&u));
+        assert!(far > 30.0, "it can be done: {far}");
+        assert!(best(&u)[1] > first);
+    }
+    const NEXT_GAME: u8 = RIGHT;
+
+    #[test]
+    fn a_pc_ends_the_game() {
+        for game in 0..2 {
+            let mut u = alone();
+            tap(&mut u, RIGHT);
+            if game == 1 { tap(&mut u, NEXT_GAME) }
+            tap(&mut u, PAUSE);
+            tap(&mut u, PAUSE);
+            let mut frames = 0;
+            let mut last = u.screen.pixels;
+            for _ in 0..200 { u.wait(0.005); if last != u.screen.pixels { frames += 1; last = u.screen.pixels } }
+            println!("game {game}: the display changed in {frames} of 200 looks a second");
+            let (mut link, mut c) = (Link::new(u), Companion::new(0));
+            assert_eq!(link.hello().unwrap(), Some(VERSION), "answers in the middle of a game");
+            let f = picture("companion\tclock\t-\t0\t-\t", &mut c, 5000);
+            for _ in 0..4 { link.show(&f, LOOK).unwrap(); }
+            assert!(same(&link, &f) && link.port.screen.on);
+            link.port.buttons = PAUSE;
+            link.port.wait(0.2);
+            link.port.buttons = 0;
+            link.show(&f, LOOK).unwrap();
+            assert!(same(&link, &f) && link.presses == [Button::Pause], "the buttons are for the PC again");
+            assert_eq!(link.port.lost, 0);
+        }
     }
 
     /// Needs the folder with Arduino's own bootloaders, from its arduino:avr boards.

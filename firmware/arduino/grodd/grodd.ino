@@ -4,7 +4,8 @@
 // go between GND and D2 (next screen), D3 (previous song), D4 (pause) or D5 (next song).
 //
 // All of Grodd does not fit in here, so the PC draws and sends what changed, see
-// app/src/arduino.rs. Without the PC, Grodd sleeps and says so.
+// app/src/arduino.rs. Without the PC, Grodd sleeps and says so, and any button opens
+// the games in games.h.
 //
 // A message: 0xa5, what it is, column, length, that many bytes, and a checksum.
 //   0-7   pixels for that page of the display
@@ -12,12 +13,12 @@
 //   0x20  the picture is complete; 1 if every pixel was sent. Answered with "ok",
 //         "lost" to get every pixel again, or "nodisplay"
 //   0x30  who is there? Answered with "grodd" and the version
+#include <avr/eeprom.h>
 #include <util/atomic.h>
 #include <util/crc16.h>
-#include "sleep.h"
 
 // Shown in the app. Raise it together with VERSION in app/src/arduino.rs.
-const char HELLO[] = "grodd 3\n";
+const char HELLO[] = "grodd 4\n";
 const byte BUTTONS = 4, FIRST = 2; // on D2, D3 and so on
 const char *const PRESSED[BUTTONS] = { "button\n", "previous\n", "pause\n", "next\n" };
 const unsigned long SLEEP = 10000, DARK = 600000; // how long after the PC goes quiet
@@ -81,12 +82,12 @@ void commands(const byte *list, byte n) {
   while (good && n--) good = put(*list++);
   finish(good);
 }
-void pixels(byte page, byte column, const byte *from, byte n, bool flash) {
+void pixels(byte page, byte column, const byte *from, byte n) {
   const byte place[] = { (byte)(0xb0 | page), (byte)(column & 15), (byte)(0x10 | column >> 4) };
   commands(place, 3);
   if (!address) return;
   bool good = begin(address, 0x40);
-  for (; good && n--; from++) good = put(flash ? pgm_read_byte(from) : *from);
+  while (good && n--) good = put(*from++);
   finish(good);
 }
 void turnOn(bool on) {
@@ -111,6 +112,8 @@ bool findDisplay() {
   return false;
 }
 
+#include "games.h"
+
 // --------------------------------------------------------------- the messages
 unsigned long heard = 0;  // when the PC last said something
 bool ever = false;        // if it ever did
@@ -123,9 +126,9 @@ void obey() {
   const byte kind = message[1], column = message[2], n = message[3], *data = message + 4;
   heard = millis();
   ever = true;
-  if (asleep) { asleep = false; stale = true; }
+  if (asleep) { asleep = false; stale = true; stopPlaying(); }
   if (kind < 8) {
-    if (column + n <= 128) pixels(kind, column, data, n, false);
+    if (column + n <= 128) pixels(kind, column, data, n);
   } else if (kind == 0x10 && n == 2) {
     brightness = data[0];
     look = data[1];
@@ -163,7 +166,7 @@ void take(byte b) {
 }
 
 // ---------------------------------------------------------------- on its own
-void sleep(unsigned long now, unsigned long quiet) {
+void alone(unsigned long now, unsigned long quiet) {
   static unsigned long tried = 0;
   static byte page = 0;
   static bool lit = false;
@@ -176,15 +179,16 @@ void sleep(unsigned long now, unsigned long quiet) {
     lit = false;
     if (!findDisplay()) return;
   }
-  if (quiet > DARK) {
+  if (min(quiet, now - touched) > DARK) {
     if (lit) turnOn(false);
     lit = false;
+    stopPlaying();
     return;
   }
   // One page at a time, so the PC never has to wait long.
-  static byte frame = 0;
-  if (page == 0) frame = now / SLEEP_STEP % SLEEP_FRAMES;
-  pixels(page, 0, SLEEPING[frame][page], 128, true);
+  if (page == 0) play(now);
+  drawPage(page);
+  pixels(page, 0, line, 128);
   if (++page < 8) return;
   page = 0;
   if (!lit) turnOn(true);
@@ -193,6 +197,7 @@ void sleep(unsigned long now, unsigned long quiet) {
 
 void setup() {
   for (byte i = 0; i < BUTTONS; i++) pinMode(FIRST + i, INPUT_PULLUP);
+  loadBest();
   digitalWrite(SDA, HIGH); // most displays bring their own, this helps the others
   digitalWrite(SCL, HIGH);
   TWSR = 0;
@@ -216,9 +221,13 @@ void loop() {
     looked = now;
     for (byte i = 0; i < BUTTONS; i++) {
       const bool down = digitalRead(FIRST + i) == LOW;
-      if (down && !(held & _BV(i)) && ever && now - heard < 3000) say(PRESSED[i]);
+      if (down && !(held & _BV(i))) {
+        if (ever && now - heard < 3000) say(PRESSED[i]);
+        else if (asleep) press(i, now);
+      }
       if (down) held |= _BV(i); else held &= ~_BV(i);
     }
+    if (asleep) hold(held, now);
   }
-  if (now - heard > (ever ? SLEEP : START)) sleep(now, now - heard);
+  if (scene || now - heard > (ever ? SLEEP : START)) alone(now, now - heard);
 }

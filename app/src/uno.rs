@@ -160,6 +160,7 @@ impl Uno {
                     self.saving.0 = self.now + HZ * 34 / 10_000;
                 }
                 if v & 4 != 0 { self.saving.1 = self.now }
+                if v & 1 != 0 { self.m[0x40] = self.eeprom[u16::from_le_bytes([self.m[0x41], self.m[0x42]]) as usize & 1023] }
             }
             TIFR0 => self.m[a] &= !v,
             TIFR1 => if v & 1 != 0 && self.now >= self.slow.1 { self.slow.1 = u64::MAX },

@@ -55,7 +55,7 @@ The button needs the app to be running. It skips the weather until you pick a to
 
 An Uno R3 or a Nano (ATmega328P) works too, copies included. All of Grodd does not
 fit in one, so the PC draws and the Arduino shows it. When the PC is off, Grodd sleeps
-and says that there is no PC.
+and says that there is no PC, and you can [play a game](#games-without-a-pc) instead.
 
 | Display | Uno R3 or Nano |
 | --- | --- |
@@ -94,6 +94,25 @@ If a button has four legs, use two that are diagonal to each other.
 The music buttons work with apps that show their song in Windows, which most do. In most of
 them, Previous first goes back to the start of the song, and to the one before if you
 press again.
+
+### Games without a PC
+
+![Breakout and Grodd Run](images/arduino-games.png)
+
+An Arduino with buttons has two games on it, for when it has power but no PC, from a phone
+charger for example. Wait until Grodd sleeps, and press any button for the menu.
+
+| Button | Menu | Breakout | Grodd Run |
+| --- | --- | --- | --- |
+| Next screen, D2 | The other game | Launch the ball | Jump |
+| Previous, D3 | The other game | Left | Duck |
+| Pause, D4 | Start | Launch the ball, and pause | Jump |
+| Next, D5 | The other game | Right | Jump |
+
+Hold D2 for a second to get back to the menu. In Grodd Run, a short press is a small jump, and it
+gets faster the longer you last. The best scores stay when the power is off. With only the
+button on D2 you can play Grodd Run: press for the other game, and hold to start the one that
+was picked. When the PC comes back, the game ends and Grodd wakes up.
 
 ### Other displays
 
@@ -259,7 +278,8 @@ fog, rain, thunder, snow, hail, wind or falling leaves, with any theme or none. 
 makes it match the weather outside, once you have picked a town.
 
 A Pico needs firmware 2.34 for all this, 2.35 to wave goodbye, and 2.39 for PC health,
-notifications, calls and Minecraft's hearts. An Arduino needs nothing new.
+notifications, calls and Minecraft's hearts. An Arduino needs program 4 for its
+games, and nothing new for the rest.
 
 ## Design rules
 
