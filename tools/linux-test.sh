@@ -23,7 +23,7 @@ python3 - <<'P' &
 import dbus, dbus.service, dbus.mainloop.glib, time
 from gi.repository import GLib
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
-bus = dbus.SessionBus(); name = dbus.service.BusName('org.mpris.MediaPlayer2.paplay', bus); start = time.time()
+bus = dbus.SessionBus(); name = dbus.service.BusName('org.mpris.MediaPlayer2.pacat', bus); start = time.time()
 class Player(dbus.service.Object):
     @dbus.service.method('org.freedesktop.DBus.Properties', 'ss', 'v')
     def Get(self, _, key):
@@ -36,7 +36,5 @@ P
 mpris=$!
 trap 'kill $player $mpris 2> /dev/null || true; pulseaudio --kill || true' EXIT
 sleep 2
-pactl --version | head -1
-pactl --format=json list sink-inputs
 cd "$here/app"
-COMPANION_ONLY=paplay cargo test --quiet hears_ -- --ignored --nocapture
+COMPANION_ONLY=pacat cargo test --quiet hears_ -- --ignored --nocapture
