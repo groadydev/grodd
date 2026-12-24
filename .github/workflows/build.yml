@@ -27,7 +27,7 @@ jobs:
       - run: dbus-run-session -- sh tools/linux-test.sh pictures
       - run: node tools/app.js --installer
       - uses: actions/upload-artifact@v4
-        with: { name: grodd-linux-${{ matrix.arch }}, path: "grodd_*.deb" }
+        with: { name: "grodd-linux-${{ matrix.arch }}", path: "grodd_*.deb" }
   desktop:
     needs: linux
     if: always()
@@ -45,7 +45,7 @@ jobs:
       - run: docker run --rm -v "$PWD:/w" -w /w debian:${{ matrix.debian }} sh tools/desktop-test.sh grodd_arm64.deb pictures
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: pictures-${{ matrix.debian }}, path: pictures, if-no-files-found: ignore }
+        with: { name: "pictures-${{ matrix.debian }}", path: pictures, if-no-files-found: ignore }
   mac:
     runs-on: macos-15
     timeout-minutes: 45
