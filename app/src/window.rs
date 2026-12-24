@@ -163,10 +163,10 @@ pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
                 wanted = show;
             }
             Event::UserEvent(Ask::Show) => wanted = true,
-            Event::UserEvent(Ask::Quit) => { tray = None; *flow = ControlFlow::Exit }
+            Event::UserEvent(Ask::Quit) => { crate::health::stop(); tray = None; *flow = ControlFlow::Exit }
             Event::UserEvent(Ask::Page(what)) => match &*what {
                 "close" => current = None,   // the companion itself carries on
-                "quit" => { tray = None; *flow = ControlFlow::Exit }
+                "quit" => { crate::health::stop(); tray = None; *flow = ControlFlow::Exit }
                 _ => if let Some(o) = &current { obey(o, &what) },
             },
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => current = None,

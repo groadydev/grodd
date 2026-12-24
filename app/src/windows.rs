@@ -1,5 +1,5 @@
 //! The few things the app asks Windows for directly.
-use crate::sound::Music;
+use crate::{craft::Craft, health::Health, sound::Music};
 use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut, sync::Arc};
 use windows_sys::core::BOOL;
 use windows_sys::Win32::{
@@ -17,12 +17,13 @@ fn narrow(text: &[u16]) -> String {
 
 // ------------------------------------------------------------------ windows
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Program { pub exe: String, pub title: String, pub folder: String }
+pub struct Program { pub exe: String, pub title: String, pub folder: String, pub process: u32 }
 
 /// What is open right now. `pad` is how long ago a controller was used, in seconds
-/// like `idle`, and `games` are the files Windows knows to be games.
+/// like `idle`, and `games` are the files Windows knows to be games. `call` is 1 in a call,
+/// and 2 when nobody hears you there.
 #[derive(Clone, Default)]
-pub struct Seen { pub front: Option<Program>, pub open: Vec<Program>, pub idle: f64, pub pad: Option<f64>, pub games: Arc<Vec<String>>, pub music: Option<Music> }
+pub struct Seen { pub front: Option<Program>, pub open: Vec<Program>, pub idle: f64, pub pad: Option<f64>, pub games: Arc<Vec<String>>, pub music: Option<Music>, pub call: u8, pub craft: Option<Craft>, pub health: Option<Health> }
 
 /// The folder and file name of a running program.
 pub fn program_of(id: u32) -> Option<(String, String)> {
@@ -65,7 +66,7 @@ fn describe(window: HWND) -> Option<Program> {
         let (folder, exe) = program_of(id)?;
         let mut title = [0u16; 512];
         GetWindowTextW(window, title.as_mut_ptr(), 512);
-        Some(Program { exe, title: narrow(&title), folder })
+        Some(Program { exe, title: narrow(&title), folder, process: id })
     }
 }
 
@@ -265,6 +266,17 @@ pub fn sha256(data: &[u8]) -> Option<String> {
 /// Opens a page in the user's own browser.
 pub fn browse(url: &str) {
     unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), null_mut(), null_mut(), SW_SHOWNORMAL); }
+}
+
+/// Shows a file in its folder.
+pub fn reveal(file: &std::path::Path) {
+    let what = format!("/select,\"{}\"", file.display());
+    unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide("explorer.exe").as_ptr(), wide(&what).as_ptr(), null_mut(), SW_SHOWNORMAL); }
+}
+
+/// Runs something after Windows has asked for an administrator. False when that was refused.
+pub fn as_administrator(program: &str, what: &str) -> bool {
+    unsafe { ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(program).as_ptr(), wide(what).as_ptr(), null_mut(), SW_HIDE) as isize > 32 }
 }
 
 pub fn alert(text: &str) {

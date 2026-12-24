@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "grodd",
+  "version": "1.0.0",
+  "name": "Grodd",
+  "description": "Tells Grodd, your desktop companion, how you are doing. It only reads the game.",
+  "contact": { "homepage": "https://github.com/groadydev/grodd" },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "client": ["grodd.ForFabric"] },
+  "depends": {}
+}

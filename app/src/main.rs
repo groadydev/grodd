@@ -9,8 +9,12 @@ mod arduino;
 mod beat;
 mod browser;
 mod cover;
+mod craft;
 mod engine;
+mod health;
+mod minecraft;
 mod mods;
+mod notices;
 mod pico;
 mod settings;
 mod songs;
@@ -75,6 +79,12 @@ pub struct App {
     pub speed: AtomicI32,
     pads: Mutex<windows::Pads>,
     games: Mutex<(f64, Arc<Vec<String>>)>,
+    /// What the Minecraft mod told and when, whether you are in a call, and how the PC is doing.
+    pub craft: Mutex<Option<(craft::Craft, f64)>>,
+    pub call: Mutex<u8>,
+    pub health: Mutex<health::Watch>,
+    pub notices: Mutex<notices::Notices>,
+    pub jobs: Mutex<mods::Jobs>,
     pub pico: Mutex<pico::Pico>,
     pub arduino: Mutex<arduino::Arduino>,
     pub update: Mutex<update::Update>,
@@ -91,7 +101,7 @@ impl App {
         if !file.exists() { let _ = settings.save(&file); } // before the window makes its folder
         App {
             settings: Mutex::new(settings), file, start: Instant::now(), engine: Default::default(), weather: Default::default(),
-            songs: Mutex::new(songs::Songs::load(folder.join("songs.json"))), speed: Default::default(), music: Default::default(), player: Default::default(), window: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), pico: Default::default(), arduino: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
+            songs: Mutex::new(songs::Songs::load(folder.join("songs.json"))), speed: Default::default(), music: Default::default(), player: Default::default(), window: Default::default(), pads: Default::default(), games: Default::default(), update: Default::default(), craft: Default::default(), call: Default::default(), health: Default::default(), notices: Default::default(), jobs: Default::default(), pico: Default::default(), arduino: Default::default(), state: Default::default(), changed: Default::default(), asked: Default::default(),
         }
     }
     /// Seconds that never jump. They start high, so "long ago" fits before them.
@@ -111,9 +121,21 @@ impl App {
         self.asked.ring();
     }
 
+    /// Something is new, so look again right away.
+    pub fn wake(&self) { self.asked.ring() }
+
+    /// An app has a new notification.
+    pub fn notify(&self, name: &str) {
+        let playing = self.state.lock().unwrap().playing;
+        self.engine.lock().unwrap().notify(&self.settings(), name, playing, self.now());
+        self.asked.ring();
+    }
+
     fn think(&self) {
         let (s, mut seen, now) = (self.settings(), windows::look(), self.now());
         seen.music = self.music.lock().unwrap().clone();
+        seen.craft = self.craft.lock().unwrap().filter(|c| now - c.1 < craft::GONE).map(|c| c.0);
+        (seen.call, seen.health) = (*self.call.lock().unwrap(), self.health.lock().unwrap().now);
         {
             let mut games = self.games.lock().unwrap();
             if now - games.0 > 30.0 { *games = (now, Arc::new(windows::games())) }
@@ -126,6 +148,11 @@ impl App {
             // Kept until the state is stored, so an older one never replaces a newer one.
             let mut engine = self.engine.lock().unwrap();
             let state = engine.think(&s, &seen, weather, now, windows::today());
+            {
+                let mut h = self.health.lock().unwrap();
+                if state.scene == "pc" { h.want(now) }
+                h.play(state.game.filter(|_| seen.craft.is_none())); // Minecraft says it itself
+            }
             *self.state.lock().unwrap() = state;
         }
         self.changed.ring();
@@ -196,6 +223,16 @@ impl App {
                 let mut out = serde_json::to_value(&*self.state.lock().unwrap()).unwrap();
                 let music = self.music.lock().unwrap().clone();
                 out["music"] = music.map_or(Value::Null, |m| json!({"name": m.name, "title": m.title, "heard": m.heard, "period": m.beat.map(|b| (b.1 * 1000.0).round()), "next": m.beat.map(|b| (b.0 - self.now()).rem_euclid(b.1) * 1000.0)}));
+                if q["pc"] == true { self.health.lock().unwrap().want(self.now()) }
+                {
+                    let h = self.health.lock().unwrap();
+                    out["vitals"] = json!(h.now); // health is the one in a game
+                    out["barred"] = h.barred.into();
+                    out["crafting"] = self.craft.lock().unwrap().is_some_and(|c| self.now() - c.1 < craft::GONE).into();
+                    out["calling"] = (*self.call.lock().unwrap()).into();
+                    out["trouble"] = self.notices.lock().unwrap().trouble.into();
+                    out["jobs"] = mods::jobs(&self.jobs.lock().unwrap());
+                }
                 let song = self.state.lock().unwrap().song.clone();
                 out["song"] = song.map_or(Value::Null, |p| json!({"title": p.song.title, "artist": p.song.artist, "pos": (p.at(self.now()) * 1000.0).round(), "length": (p.song.length * 1000.0).round(), "paused": p.held.is_some(),
                     "cover": p.song.cover.map(|c| c.map(|r| format!("{r:011x}")).to_vec())}));
@@ -216,7 +253,7 @@ impl App {
                 return Ok(self.everything());
             }
             "mod" => {
-                mods::change(text("name"), q["on"] == true)?;
+                mods::change(self, text("name"), q["on"] == true)?;
                 return Ok(self.everything());
             }
             "towns" => {
@@ -241,8 +278,16 @@ impl App {
             "press" => self.press(Button::named(text("button")).unwrap_or(Button::View)),
             "hold" => {
                 let small = |key: &str, most| q[key].as_u64().filter(|n| *n <= most).map(|n| n as u8);
-                let example = Found { wanted: small("wanted", 6), profile: small("profile", 4), dead: q["dead"] == true, mission: q["mission"].as_str().map(plain) };
+                let example = Found { wanted: small("wanted", 6), profile: small("profile", 4), dead: q["dead"] == true, mission: q["mission"].as_str().map(plain),
+                    health: small("health", 20), night: q["night"] == true, creeper: q["creeper"] == true };
                 engine(&|e, _, _| e.hold(q["scene"].as_str(), example.clone()));
+            }
+            "count_frames" => if !health::allow() { return Err("Windows did not allow that".into()) },
+            "notice_settings" => windows::browse("ms-settings:privacy-notifications"),
+            "mod_file" => { // for a launcher that it does not find
+                let file = self.folder().join("Grodd for Minecraft.jar");
+                fs::write(&file, minecraft::MOD).map_err(|e| e.to_string())?;
+                windows::reveal(&file);
             }
             "check" => {
                 let app = self.clone();
@@ -369,6 +414,12 @@ fn main() {
     });
     let a = app.clone();
     thread::spawn(move || sound::run(a));
+    let a = app.clone();
+    thread::spawn(move || health::run(&a));
+    let a = app.clone();
+    thread::spawn(move || notices::run(&a));
+    let a = app.clone();
+    thread::spawn(move || craft::run(&a));
     let a = app.clone();
     thread::spawn(move || pico::run(a));
     let a = app.clone();

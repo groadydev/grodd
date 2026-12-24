@@ -7,6 +7,11 @@ for (const sky of C.SKIES) for (const temp of ['-20', '-12', '-3', '0', '8', '24
   cases.push([`weather ${sky} ${temp}`, 'weather', { data: { sky, temp } }]);
 for (const time of ['00:00', '11:11', '23:59', '08:46', '17:27']) cases.push([`clock ${time}`, 'clock', { data: { time } }]);
 
+for (const cpu of [0, 50, 100]) cases.push([`pc ${cpu}`, 'pc', { data: { pc: { cpu, cpuTemp: cpu, gpu: cpu, gpuTemp: 100, memory: cpu, fps: cpu * 9 } } }]);
+for (const notice of ['Hi', 'Vesktop', 'Bitwarden', 'Microsoft Outlook (new)']) cases.push([`notice ${notice}`, 'notice', { data: { notice } }]);
+cases.push(['call muted', 'call', { data: { muted: true } }]);
+for (const health of [0, 5, 20]) for (const [night, creeper] of [[0, 0], [1, 0], [0, 1]]) cases.push([`minecraft ${health} ${night} ${creeper}`, 'minecraft', { data: { health, night, creeper, call: 1 } }]);
+
 for (const name in C.MAX_STARS) for (const wanted of [null, 0, 1, C.MAX_STARS[name]]) cases.push([`${name} wanted ${wanted}`, name, { data: { wanted } }]);
 
 C.PROFILES.forEach((who, profile) => {
@@ -31,7 +36,7 @@ const TITLES = ['X', 'The Rescue', 'Playing for Time', 'WWWWWWWWWWWWWWWWWWWWWWWW
 for (const name of C.DEATHS) {
   cases.push([`${name} dead`, name, t => ({ data: { dead: true, deadAge: t } })]);
   cases.push([`${name} back from the dead`, name, t => ({ data: { deadAge: t } })]);
-  for (const mission of TITLES) {
+  if (C.MAX_STARS[name]) for (const mission of TITLES) {
     cases.push([`${name} new mission ${mission}`, name, t => ({ data: { mission, missionAge: t, wanted: C.MAX_STARS[name] } })]);
     cases.push([`${name} on mission ${mission}`, name, { data: { mission, wanted: C.MAX_STARS[name] } }]);
     const rows = C.missionLines(mission);
@@ -54,7 +59,7 @@ for (const [label, name, opt] of cases) {
     for (let x = 0; x < 128; x++) if (f.px[15 * 128 + x] && f.px[16 * 128 + x]) { split++; break; }
   }
   if (crowded) fail(`${label}: ${crowded} frames touch the mission name`);
-  if (clipped && !['asleep', 'alone'].includes(name)) fail(`${label}: ${clipped} pixels drawn off screen`);
+  if (clipped && !['asleep', 'alone', 'notice'].includes(name)) fail(`${label}: ${clipped} pixels drawn off screen`);
   if (split && name !== 'minecraft') fail(`${label}: ${split} frames cross the row 15/16 colour split`);
   if (peak > 8192 * (label.includes('+') ? 0.52 : 0.3)) fail(`${label}: ${(peak / 81.92).toFixed(1)}% of pixels lit`);
   if (typeof opt !== 'function' && !opt.data) console.log(`${label.padEnd(10)} lit avg ${(lit / frames / 81.92).toFixed(1)}%  peak ${(peak / 81.92).toFixed(1)}%`);

@@ -77,8 +77,8 @@
       for (let j = 0; j < h; j++) for (let i = 0; i < w; i++)
         if (inRound(i, j, w, h, r)) this.set(x + i, y + j, c);
     }
-    art(rows, x, y, c = 1) {
-      rows.forEach((row, j) => [...row].forEach((ch, i) => { if (ch === '#') this.set(x + i, y + j, c); }));
+    art(rows, x, y, c = 1, k = 1) {
+      rows.forEach((row, j) => [...row].forEach((ch, i) => { if (ch === '#') this.rect(x + i * k, y + j * k, k, k, c); }));
     }
     text(str, x, y, scale = 1, c = 1) {
       for (const ch of str) {
@@ -532,6 +532,19 @@
   // helmet is solid. In the pickaxe, B is the bright metal, D its dark edge,
   // H the handle and L the handle's lit side.
   const HELMET = ['########', '########', '########', '#..##..#', '...##...'];
+  // What the mod tells about the game: ten hearts, a torch at night, and a creeper that hisses.
+  const HEARTS = [['.##.##.', '#..#..#', '#.....#', '.#...#.', '..#.#..', '...#...'], ['.##.##.', '####..#', '####..#', '.###.#.', '..###..', '...#...'], ['.##.##.', '#.#####', '#######', '.#####.', '..###..', '...#...']];
+  const CREEPER = ['########', '########', '#..##..#', '#..##..#', '###..###', '##....##', '##....##', '##.##.##'];
+  const TORCH = ['####', '####', '#.#.', '.#.#', '#.#.', '.#.#', '#.#.', '.#.#', '#.#.', '.#.#', '#.#.', '.#.#', '#.#.'];
+  const FLAMES = [['....#...', '...##...', '..####..', '.##.###.', '.#...##.', '..#..#..'], ['...#....', '..##....', '..####..', '.###.##.', '.##...#.', '..#..#..'], ['.....#..', '...##...', '..####..', '.######.', '.##..##.', '..#..#..']];
+  const SWEAT = ['..#..', '..#..', '.###.', '#.###', '#####', '.###.'];
+  function hearts(f, health, t) {
+    if (health == null) return;
+    for (let i = 0; i < 10; i++) {
+      const left = health - i * 2, shake = health <= 6 && health > 0 ? (Math.floor(t / 90) * (i + 3) >> 1) % 2 : 0;
+      f.art(HEARTS[left >= 2 ? 2 : left === 1 ? 1 : 0], 82 + i % 5 * 9, 1 + (i > 4 ? 8 : 0) + shake);
+    }
+  }
   const PICKAXE = [
     '....DDDDD....', '...DBBBBBDHH.', '....DDDDBBHH.', '........HBBD.', '.......LHDBBD', '......HLH.DBD', '.....HLH..DBD',
     '....HLH...DBD', '...HLH....DBD', '..HLH......D.', '.HLH.........', 'HLH..........', 'HH...........'];
@@ -640,7 +653,26 @@
   }
 
   const OUTFITS = {
-    minecraft(f, t, open) {
+    minecraft(f, t, open, wanted, raised, profile, d) {
+      const { health = null, night, creeper } = d || {}, low = health != null && health <= 6;
+      if (!creeper) hearts(f, health, t);
+      if (creeper) {                                          // it hisses, flashes and grows
+        const on = Math.floor(t / 180) % 2, shiver = Math.floor(t / 60) % 2;
+        helmet(f, 4 + shiver);
+        face(f, 'calm', t, { open, noBlink: open === 1, at: 40 + shiver, gap: 18, outfit: true, look: { x: 3, y: 0 }, wear: { w: 16, h: 20, corner: 2, pupil: [8, 10], blush: false, mouth: 'oh' } });
+        f.rect(91 - on, 27 - on, 24 + on * 2, 24 + on * 2);
+        for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) if (CREEPER[y][x] === '.') f.rect(91 + x * 3, 27 + y * 3, 3, 3, 0);
+        return;
+      }
+      if (night || low) {                                     // nobody digs now
+        const cx = 40, shiver = low && t % 1500 < 400 ? Math.floor(t / 60) % 2 : 0;
+        helmet(f, cx - 36 + shiver);
+        face(f, 'calm', t, { open, at: cx + shiver, gap: 18, outfit: true, look: { x: low ? 0 : gaze(t).x, y: 1 }, wear: { w: 16, h: 20, pupil: [12, 14], corner: 2, blush: false, mouth: low ? 'frown' : 'block' } });
+        if (low) { const p = t % 1700 / 1700; f.art(SWEAT, 71, 24 + Math.round(p * 22)); }
+        if (night) { f.art(FLAMES[Math.floor(t / 160) % 3], 94, 20, 1, 2); f.art(TORCH, 98, 32, 1, 2); }
+        else pickaxe(f, 87, 23);
+        return;
+      }
       const cx = 40, st = t % 1100;                           // wind up, strike, rest
       const k = st < 450 ? -ease(st / 450) : st < 540 ? -1 + 2 * (st - 450) / 90 : 1 - ease((st - 700) / 300);
       const hit = st > 540 && st < 900;
@@ -1809,7 +1841,25 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
   const PLAY = ['##.....', '####...', '######.', '#######', '######.', '####...', '##.....'], PAUSE = ['##..##', '##..##', '##..##', '##..##', '##..##', '##..##', '##..##'];
   const HAND = ['.......##........', '...##.####.##....', '..####.####.##...', '..####.####.###..', '..####.####.###..', '..####.####.###..', '..####.####.###..', '..####.####.###..', '..#############..',
     '..#############..', '###############..', '###############..', '.##############..', '..#############..', '...###########...', '....#########....', '.....#######.....', '.....#######.....'];
+  const MIC = ['..###..', '..###..', '..###..', '#.###.#', '#.###.#', '.#...#.', '..###..', '...#...', '.#####.'];
+  const MIC_OFF = ['#.###...', '.#.##...', '..#.#...', '#..#..#.', '#.#.#.#.', '.#...#..', '..###.#.', '...#...#', '.#####..'];
+  const WAVE = [['#..', '.#.', '.#.', '.#.', '#..'], ['#..', '.#.', '..#', '..#', '..#', '..#', '..#', '.#.', '#..']];
+  const HEADSET = ['..#####..', '.#.....#.', '#.......#', '##.....##', '##.....##', '##.....##', '.......#.', '....###..'];
   const ACTS = {
+    // In a call: the headset with its microphone. Crossed out when that is muted.
+    call(f, t, open, d) {
+      const talk = !d.muted && t % 5200 < 2600, chat = talk && Math.floor(t / 170) % 3;
+      for (let x = 30; x < 98; x++) { const u = (x + 0.5 - 64) / 34; f.rect(x, Math.round(41 - 24 * Math.sqrt(1 - u * u)), 1, Math.abs(x + 0.5 - 64) > 29 ? 5 : 3); }
+      hat(f, 64, 15);
+      face(f, 'calm', t, { open, outfit: true, dy: 2, gap: 14, wear: { w: 20, h: 22, blush: false, pupil: [12, 14], mouth: chat ? 'small' : 'smile' } });
+      for (const x of [25, 92]) { f.round(x, 28, 11, 23, 4); f.rect(x === 25 ? 33 : 94, 31, 1, 17, 0); }
+      for (let i = 0; i <= 18; i++) f.rect(29 + i, Math.round(51 + 9 * Math.sin(i / 18 * Math.PI / 2)), 2, 2);   // the boom
+      f.round(47, 57, 8, 6, 2);
+      if (d.muted) f.art(MIC_OFF, 110, 1); else {
+        f.art(MIC, 110, 1);
+        if (talk) for (const i of [0, 1]) if (Math.floor(t / 260) % 3 > i) f.art(WAVE[i], 119 + i * 4, 3 - i * 2);
+      }
+    },
     // The last thing it does before a board is wiped. Five seconds, then again.
     goodbye(f, t, open) {
       const p = t % 5000, tilt = wave(t, 840) * 6;
@@ -1975,6 +2025,30 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
       let budget = Math.floor(t / 55);                       // types itself in
       note.forEach((line, i) => { f.text(line.slice(0, Math.max(0, budget)), PX + 7, Math.round(y0) + i * 11 - 1); budget -= line.length; });
     },
+    // How the PC is doing. He sweats along when it works hard or gets hot.
+    pc(f, t, d) {
+      const { cpu = 0, cpuTemp, gpu, gpuTemp, memory = 0, fps } = d.pc || {}, busy = Math.max(cpu, gpu || 0) >= 90 || Math.max(cpuTemp || 0, gpuTemp || 0) >= 85;
+      miniFace(f, busy ? 'sad' : fps != null ? 'happy' : 'calm', t, d);
+      if (busy) for (const [x, o] of [[0, 0], [38, 0.5]]) { const p = (t / 1500 + o) % 1; f.art(SWEAT, x, 20 + Math.round(p * 26)); }
+      label(f, 'PC');
+      if (fps != null) { const say = fps + ' fps'; f.text(say, PX + PW - textWidth(say), 5); }
+      [['CPU', cpu, cpuTemp], ['GPU', gpu, gpuTemp], ['RAM', memory, null]].forEach(([name, part, temp], i) => {
+        const y = 18 + i * 16, say = part == null ? '-' : part + '%';
+        f.text(name, PX, y); f.text(say, PX + PW - textWidth(say), y);
+        if (temp != null) f.text(temp + '°', PX + 45 - textWidth(temp + '°'), y);
+        f.rect(PX, y + 9, PW, 4); f.rect(PX + 1, y + 10, PW - 2, 2, 0);
+        if (part) f.rect(PX + 1, y + 10, Math.max(1, Math.round((PW - 2) * part / 100)), 2);
+      });
+    },
+    // Something wants your attention. He holds up a sign with the app's name, and no more than that.
+    notice(f, t, d) {
+      const say = d.notice || 'Hello', up = Math.round(26 * (1 - ease(t / 350))), wide = textWidth(say) * 2 <= 84, seen = t > 1500 && t % 4000 > 1500;
+      face(f, 'calm', t, { dy: -5, gap: 22, outfit: true, mouth: false, look: { x: 0, y: seen ? 2 : -2 }, wear: { h: 20, pupil: [12, 14], blush: false } });
+      for (const x of [2, 122]) if (Math.floor(t / 300) % 2 === 0 && t < 2400) { f.round(x, 3, 3, 8, 1); f.rect(x, 13, 3, 3); }
+      f.round(14, 42 + up, 100, 21, 3, 0); f.round(15, 43 + up, 98, 20, 3); f.round(16, 44 + up, 96, 18, 2, 0);
+      if (!up) wide ? f.text(say, 64 - textWidth(say), 46, 2) : ticker(f, say, t, 22, 84, 49, true);
+      paw(f, 9, 47 + up, 11, 11); paw(f, 108, 47 + up, 11, 11);
+    },
     alone(f, t) {                                            // no PC to be found
       face(f, 'asleep', t, { mini: true, up: 5 });
       for (const o of [0, 0.5]) { const p = (t / 3600 + o) % 1; if (p < 0.8) f.text('z', 29 + Math.round(p * 10), 8 - Math.round(p * 15)); }
@@ -2104,6 +2178,26 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
     return x > 78 || p < 14 || p > 27 ? 0 : [0, -2, -3, -2, 0, 3, -12, -5, 7, 3, 0, -2, -3, -1][p - 14];
   }
   const DEATHS = {
+    // He turns red, falls over like everything in there does, and goes up in smoke.
+    minecraft(f, a) {
+      if (a < 1900) {
+        const drop = Math.max(0, Math.min(1, (a - 500) / 500)), n = Math.round(44 * drop * drop), shake = a < 400 ? (Math.floor(a / 50) % 2 ? 2 : -2) : 0;
+        if (a < 1200) {
+          for (const x of [44, 84]) if (a < 500) f.rect(x + shake - 8, 24, 16, 18); else crossEye(f, x, 33, 6);
+          if (a < 500) for (const x of [44, 84]) f.rect(x + shake - 5, 28, 10, 12, 0);
+          f.rect(58 + shake, 54, 12, 2);
+          const g = new Frame(); g.theme = f.theme; helmet(g, 28);
+          for (let y = 0; y + n < H; y++) for (let x = 0; x < W; x++) if (g.px[y * W + x]) f.set(x + shake, y + n);
+        } else [[34, 40], [52, 30], [64, 44], [78, 28], [92, 42]].forEach(([x, y], i) => {
+          const p = (a - 1200) / 700, r = Math.round(7 * (1 - p)), up = Math.round(p * 14);
+          for (const [dx, dy] of [[0, 0], [r, -4], [-r, -6]]) f.rect(x + dx, y + dy - up + i % 2 * 3, 1 + Math.ceil(r / 2), 1 + Math.ceil(r / 2));
+        });
+        return;
+      }
+      const t = a - 1900, say = 'You Died!', k = t % 1400 < 900;
+      f.text(say.slice(0, Math.floor(t / 60)), 64 - textWidth(say), 22, 2);
+      if (t > 700) { f.rect(24, 46, 80, 13); f.rect(25, 47, 78, 11, 0); f.text('Respawn', 64 - Math.floor(textWidth('Respawn') / 2), 49); if (k) { f.rect(26, 48, 1, 9); f.rect(101, 48, 1, 9); } }
+    },
     // The picture tears, the aviators fall off, and the pulse goes flat.
     cyberpunk(f, a) {
       if (a < 2400) {
@@ -2158,11 +2252,12 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
     if (fresh) edges = [d.missionAge, MISSION.announce - d.missionAge];
     else if (has) edges.push(d.missionAge - MISSION.announce);
     edges.push(d.profileAge);                               // so does a new profile
-    edges.push(d.deadAge);                                  // eyes open again after a death
+    edges.push(d.deadAge, d.craftAge ?? Infinity);                                  // eyes open again after a death
     const lids = Math.min(open, ...edges.map(e => e / CUT));
     if (fresh) { mission(f, name, d.missionAge, lids, d); return; }
-    if (p >= TALK.first && p < TALK.first + TALK.last) speak(f, name, p - TALK.first, lids, d.say || lineFor(name, Math.floor(t / every), seed), d.wanted, has, d.profile, d.who);
-    else OUTFITS[name](f, t, lids, d.wanted, has, d.profile);
+    const busy = name === 'minecraft' && (d.creeper || d.health != null && d.health <= 6);   // no time for jokes
+    if (!busy && p >= TALK.first && p < TALK.first + TALK.last) speak(f, name, p - TALK.first, lids, d.say || lineFor(name, Math.floor(t / every), seed), d.wanted, has, d.profile, d.who);
+    else OUTFITS[name](f, t, lids, d.wanted, has, d.profile, d);
     if (has) missionBar(f, d.mission, t);
   }
 
@@ -2196,6 +2291,8 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
     if (o.from && since < CUT) draw(o.from, t, 1 - since / CUT);
     else draw(name, o.local ?? t, o.from ? ease((since - CUT) / OPEN) : 1);
     air(f, t);
+    // During a game a small headset in the corner says that you are in a call.
+    if (d.call && !d.dead && (OUTFITS[name] || name === 'controller' || name === 'keyboard')) { f.rect(0, 0, 11, 11, 0); f.art(d.muted ? MIC_OFF : HEADSET, 1, 1); }
     return f;
   }
 
@@ -2214,7 +2311,7 @@ const on = k => Math.abs(q - k) * (low - top) < 0.55;
   })();
 
   // Raw art and still pictures for tools/firmware-art.js.
-  const ART = { FONT, MOUTH, MINI_MOUTH, HEART, NOTE, PLAY, PAUSE, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, LOOK, DROP, BLOOD, LOOKS, HATS, AIR, BOLT, WEATHERS, THEMES, aviators, beard, SMALL, PROFILES };
+  const ART = { HEARTS, CREEPER, TORCH, FLAMES, MIC, MIC_OFF, HEADSET, WAVE, SWEAT, FONT, MOUTH, MINI_MOUTH, HEART, NOTE, PLAY, PAUSE, STAR, PISTOL, HELMET, PICKAXE, FLASH, FIRE, NOTES, LOOK, DROP, BLOOD, LOOKS, HATS, AIR, BOLT, WEATHERS, THEMES, aviators, beard, SMALL, PROFILES };
   const api = { ART, W, H, render, MOODS: Object.keys(MOODS), SCREENS: Object.keys(SCREENS), OUTFITS: Object.keys(OUTFITS), ACTS: Object.keys(ACTS), SONG, COVER, THEMES: Object.entries(THEMES).map(([name, v]) => ({ name, label: v.label })), WEATHERS: Object.entries(WEATHERS).map(([name, label]) => ({ name, label })), LINES, TALK, MISSION, DEATHS: Object.keys(DEATHS), missionLines, MAX_STARS, PROFILES: PROFILES.map(p => p.name), BUBBLE, wrap, SKIES: Object.keys(SKY_MOOD), Frame, digit, sky, textWidth };
   if (typeof module !== 'undefined') module.exports = api; else root.Companion = api;
 })(this);
@@ -2237,7 +2334,7 @@ let manual = fresh(), samples = 1;
 const pick = n => { auto = n === 'boot'; manual = { ...fresh(), mission: SAMPLE[n]?.[0] ?? null, profile: tier }; go(n); };
 buttons('moods', C.MOODS, pick);
 buttons('outfits', [...C.OUTFITS, 'controller', 'keyboard'], pick, n => ({ minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', controller: 'Controller', keyboard: 'Keyboard and mouse' })[n]);
-buttons('screens', ['boot', ...C.SCREENS, 'music', 'player'], pick, n => n === 'boot' ? 'Wake up' : n[0].toUpperCase() + n.slice(1));
+buttons('screens', ['boot', ...C.SCREENS, 'music', 'player'], pick, n => n === 'boot' ? 'Wake up' : n === 'pc' ? 'PC' : n[0].toUpperCase() + n.slice(1));
 buttons('wanted', ['0', '1', '2', '3', '4', '5', '6'], n => { wanted = n; sync(); });
 buttons('profiles', C.PROFILES, n => act(at => { manual.profile = tier = C.PROFILES.indexOf(n); manual.profileAt = at; manual.dead = false; }));
 buttons('skies', C.SKIES, n => { sky = n; });

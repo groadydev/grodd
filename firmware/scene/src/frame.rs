@@ -72,6 +72,12 @@ impl Frame {
     }
 
     /// Adds a stored picture whose first row lands on row y.
+    /// Every pixel of the art as a square of k.
+    pub fn big_art(&mut self, art: Art, x: i32, y: i32, k: i32) {
+        for (row, j) in art.iter().zip(0..) {
+            for (c, i) in row.bytes().zip(0..) { if c == b'#' { self.rect(x + i * k, y + j * k, k, k, true) } }
+        }
+    }
     pub fn picture(&mut self, rows: &[u128], y: i32) {
         for (row, j) in rows.iter().zip(y..) {
             if (0..H).contains(&j) { self.rows[j as usize] |= row }

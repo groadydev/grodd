@@ -1,0 +1,10 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="MIT"
+
+[[mods]]
+modId="grodd"
+version="1.0"
+displayName="Grodd"
+displayURL="https://github.com/groadydev/grodd"
+description="Tells Grodd, your desktop companion, how you are doing. It only reads the game."

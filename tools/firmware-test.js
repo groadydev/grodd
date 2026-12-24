@@ -14,10 +14,11 @@ function hash(f) {                                         // FNV-1a over the di
 }
 function add(scene, t, since, o = {}) {
   const d = { wanted: null, dead: false, deadAge: FAR, profile: null, profileAge: FAR, mission: '', missionAge: FAR, every: 30000, who: '', say: '',
-    time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', left: '18:42', pct: 25, round: '2/4', note: 'Time for a stretch?', beat: 0, period: 0, ...o.data };
+    time: '13:25', date: 'Tue 22 Dec', temp: '-3', sky: 'snow', left: '18:42', pct: 25, round: '2/4', note: 'Time for a stretch?', beat: 0, period: 0, pc: { cpu: 0, memory: 0 }, notice: '', health: null, craftAge: FAR, ...o.data };
   const f = C.render(scene, t, { from: o.from, since, local: since, seed: o.seed ?? 0, data: { ...d, mission: d.mission || null, done: d.pct / 100, note: C.wrap(d.note) } });
   lines.push([scene, o.from ?? '-', t, since, o.seed ?? 0, d.wanted ?? '-', +d.dead, d.deadAge, d.profile ?? '-', d.profileAge, d.mission, d.missionAge, d.every, d.who, d.say,
-    d.time, d.date, d.temp, d.sky, d.left, d.pct, d.round, d.note, d.beat, d.period, d.look || '-', d.title || '', d.artist || '', d.pos ?? 0, d.length ?? 0, +!!d.paused, d.cover ? d.cover.join('') : '-', d.theme || '-', d.air || '', hash(f)].join('\t'));
+    d.time, d.date, d.temp, d.sky, d.left, d.pct, d.round, d.note, d.beat, d.period, d.look || '-', d.title || '', d.artist || '', d.pos ?? 0, d.length ?? 0, +!!d.paused, d.cover ? d.cover.join('') : '-', d.theme || '-', d.air || '',
+    [d.pc.cpu, d.pc.cpuTemp ?? '-', d.pc.gpu ?? '-', d.pc.gpuTemp ?? '-', d.pc.memory, d.pc.fps ?? '-', d.notice, +!!d.call, +!!d.muted, d.health ?? '-', +!!d.night, +!!d.creeper, d.craftAge].join('|'), hash(f)].join('\t'));
 }
 const TITLES = ['X', 'The Rescue', 'Nocturne Op55N1', 'WWWWWWWWWWWWWWWWWWWWWWWW', 'A long mission name that keeps going and going and going and going', 'One Wwwwwwwwwwwwwwwwwww two Mmmmmmmmmmmmmmmmmmmmmm three four'];
 for (const s of ['boot', ...C.MOODS]) for (let t = 0; t < 13000; t += 37) add(s, t, t);
@@ -64,6 +65,16 @@ for (const length of [1000, 59999, 600000, 3599000, 3600000, 35999000, 36000000,
 for (let t = 0; t < 4000; t += 47) add('focus', t, t, { data: { round: 'Break' } });
 for (const [from, to] of [['music', 'player'], ['player', 'clock'], ['calm', 'music'], ['music', 'controller'], ['controller', 'keyboard'], ['keyboard', 'clock']])
   for (let s = 0; s < 400; s += 7) add(to, 5000 + s, s, { from, data: { beat: s, period: 500 } });
+// The PC, notifications, calls and what the Minecraft mod tells.
+for (let n = 0; n <= 100; n++) add('pc', n * 97, n * 97, { data: { pc: { cpu: n, cpuTemp: n % 3 ? n + 5 : null, gpu: n % 7 ? 100 - n : null, gpuTemp: n % 2 ? 110 - n : null, memory: (n * 7) % 101, fps: n % 4 ? n * 11 : null } } });
+for (const pc of [{ cpu: 5, memory: 40 }, { cpu: 95, gpu: 20, memory: 99, fps: 0 }, { cpu: 30, cpuTemp: 60, gpu: 60, gpuTemp: 85, memory: 50, fps: 9999 }]) for (let t = 0; t < 6000; t += 37) add('pc', t, t, { data: { pc } });
+for (const notice of ['', 'X', 'Vesktop', 'Discord', 'Bitwarden', 'Microsoft Outlook (new)']) for (let t = 0; t < 9000; t += 23) add('notice', t, t, { data: { notice } });
+for (const muted of [false, true]) {
+  for (let t = 0; t < 11000; t += 31) add('call', t, t, { data: { muted } });
+  for (const s of [...C.OUTFITS, ...C.ACTS, 'calm', 'clock']) for (let t = 0; t < 3000; t += 211) add(s, t, t, { data: { call: true, muted, dead: t > 2500, deadAge: t } });
+}
+for (let health = 0; health <= 20; health++) for (const [night, creeper] of [[0, 0], [1, 0], [0, 1]]) for (let t = 0; t < 7000; t += 143) add('minecraft', t, t, { data: { health, night, creeper, craftAge: health % 2 ? t : FAR } });
+for (let t = 0; t < 9000; t += 19) for (const night of [0, 1]) add('minecraft', t, t, { data: { health: 4 + night * 9, night, creeper: t > 6000 } });
 // Themes, on everything.
 const themes = C.THEMES.map(t => t.name), some = ['', 'kanye', 'donda', 'kanye+jay', 'dropout+cudi+drake', 'kanye+jay+drake+donda'];
 themes.forEach((theme, i) => {

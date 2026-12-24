@@ -1,7 +1,7 @@
 //! Follows the messages from the PC and decides what to show.
 use crate::words::TITLE_MAX;
 use crate::themes::{Air, Theme};
-use crate::{render, Cover, Data, Crowd, Frame, Info, Scene, Sky, Song, COVER, LONG_AGO, TALK_EVERY, TALK_FIRST, TALK_LAST};
+use crate::{render, Cover, Craft, Data, Pc, Crowd, Frame, Info, Scene, Sky, Song, COVER, LONG_AGO, TALK_EVERY, TALK_FIRST, TALK_LAST};
 
 /// Every scene stays at least this long: the wake-up plays to its end, and
 /// others open their eyes before the next one.
@@ -51,6 +51,11 @@ struct State {
     done: i32,
     round: Text<5>,
     note: Text<64>,
+    pc: Pc,
+    notice: Text<24>,
+    call: bool,
+    muted: bool,
+    craft: Craft,
 }
 
 pub struct Companion {
@@ -67,6 +72,7 @@ pub struct Companion {
     dead_at: i64,
     profile_at: i64,
     mission_at: i64,
+    craft_at: i64,
     /// When there was a beat, and the time between beats.
     beat: (i64, i64),
     dress: Crowd,
@@ -86,13 +92,14 @@ impl Companion {
     pub fn new(now: i64) -> Self {
         Companion {
             scene: Scene::Boot, from: None, changed: now, seed: 0, heard: None, began: now, say: Text::EMPTY,
-            dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO, beat: (0, 0), dress: Crowd::NOBODY, theme: None, air: None,
+            dead_at: -LONG_AGO, profile_at: -LONG_AGO, mission_at: -LONG_AGO, craft_at: -LONG_AGO, beat: (0, 0), dress: Crowd::NOBODY, theme: None, air: None,
             title: Text::EMPTY, artist: Text::EMPTY, song_at: 0, paused: true, length: 0, cover: None,
             look: Look { brightness: 0x8f, flip: false, invert: false, off: false },
             now: State {
                 scene: Scene::Calm, wanted: None, dead: false, profile: None, mission: Text::EMPTY, announce: true,
                 every: TALK_EVERY, who: Text::EMPTY, say: Text::EMPTY, time: Text::EMPTY, date: Text::EMPTY,
                 temp: Text::EMPTY, sky: Sky::Cloud, left: Text::EMPTY, done: 0, round: Text::EMPTY, note: Text::EMPTY,
+                pc: Pc::default(), notice: Text::EMPTY, call: false, muted: false, craft: Craft::default(),
             },
         }
     }
@@ -155,6 +162,20 @@ impl Companion {
                     }
                 }
             }
+            // Percent, degrees, percent, degrees, percent and frames per second.
+            ("pc", 6..) => {
+                let n = |i: usize, most| number(p[i], most).map(|n| n as i32);
+                self.now.pc = Pc { cpu: n(0, 100).unwrap_or(0), cpu_temp: n(1, 150), gpu: n(2, 100), gpu_temp: n(3, 150), memory: n(4, 100).unwrap_or(0), fps: n(5, 9999) };
+            }
+            ("notice", 1..) => self.now.notice = Text::new(p[0]),
+            // A 1 during a call, or a 2 when nobody hears you.
+            ("call", 1..) => (self.now.call, self.now.muted) = (p[0] != "0", p[0] == "2"),
+            // Health, and a 1 at night and when a creeper hisses.
+            ("craft", 3..) => {
+                let craft = Craft { health: number(p[0], 20).map(|n| n as i32), night: p[1] == "1", creeper: p[2] == "1" };
+                if (craft.night, craft.creeper) != (self.now.craft.night, self.now.craft.creeper) { self.craft_at = now }
+                self.now.craft = craft;
+            }
             ("companion", 5..) => {
                 let Some(scene) = Scene::from_name(p[0]) else { return };
                 let mission = Text::new(p[4]);
@@ -173,6 +194,7 @@ impl Companion {
         if mission != self.now.mission || appeared { self.mission_at = at }
         if dead != self.now.dead || appeared { self.dead_at = at }
         if profile != self.now.profile || appeared { self.profile_at = at }
+        if appeared { self.craft_at = at }
         self.now = State { scene, wanted, dead, profile, mission, ..self.now };
     }
 
@@ -200,6 +222,7 @@ impl Companion {
                 time: s.time.get(), date: s.date.get(), temp: s.temp.get(), sky: s.sky,
                 left: s.left.get(), done: s.done, round: s.round.get(), note: s.note.get(),
             },
+            pc: s.pc, notice: s.notice.get(), call: s.call, muted: s.muted, craft: s.craft, craft_age: now - self.craft_at,
         };
         render(self.scene, self.from, now, since, self.seed, &d)
     }

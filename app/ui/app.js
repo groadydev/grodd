@@ -136,7 +136,7 @@ const seconds = list => list.map(n => [n, n < 60 ? `${n} seconds` : n === 60 ? '
 
 // ---------------------------------------------------------------- the face
 const cap = s => s[0].toUpperCase() + s.slice(1);
-const NAMES = { minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', asleep: 'Asleep', boot: 'Wake up', message: 'Note', focus: 'Focus', controller: 'Controller', keyboard: 'Keyboard and mouse', music: 'Nodding to music', other: 'Other games' };
+const NAMES = { minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', asleep: 'Asleep', boot: 'Wake up', message: 'Note', focus: 'Focus', controller: 'Controller', keyboard: 'Keyboard and mouse', music: 'Nodding to music', pc: 'PC', notice: 'Notification', call: 'In a call', other: 'Other games' };
 const label = s => NAMES[s] || cap(s);
 const MOODS = [...C.MOODS];
 function paint(canvas, frame, { level = 100, off = false, invert = false } = {}) {
@@ -157,12 +157,13 @@ function paint(canvas, frame, { level = 100, off = false, invert = false } = {})
 }
 // Follows the state like the Pico does, see firmware/scene/src/companion.rs.
 const mirror = {
-  scene: 'boot', from: null, changed: performance.now(), seed: 0, say: '', deadAt: -1e9, profileAt: -1e9, missionAt: -1e9, beatAt: 0, now: null,
+  scene: 'boot', from: null, changed: performance.now(), seed: 0, say: '', deadAt: -1e9, profileAt: -1e9, missionAt: -1e9, craftAt: -1e9, beatAt: 0, now: null,
   hear(s) {
     const t = performance.now(), old = this.now, came = !old || s.scene !== old.scene, when = came ? -1e9 : t;
     if (came || s.mission !== old.mission) this.missionAt = when;
     if (came || s.dead !== old.dead) this.deadAt = when;
     if (came || s.profile !== old.profile) this.profileAt = when;
+    if (came || s.night !== old.night || s.creeper !== old.creeper) this.craftAt = when;
     this.songAt = t - (s.song?.pos || 0);
     if (s.music?.period) this.beatAt = t + s.music.next;
     this.now = s;
@@ -180,7 +181,8 @@ const mirror = {
       ...s.info, done: s.info.done / 100, note: C.wrap(s.info.note), wanted: s.wanted, mission: s.mission, dead: s.dead, profile: s.profile,
       missionAge: s.announce ? t - this.missionAt : 1e9, deadAge: t - this.deadAt, profileAge: t - this.profileAt,
       period: s.music?.period || 0, beat: s.music?.period ? ((t - this.beatAt) % s.music.period + s.music.period) % s.music.period : 0,
-      look: s.dress, theme: s.theme, air: s.air, ...s.song, pos: s.song?.paused ? s.song.pos : t - this.songAt, every: s.talk.every * 1000, who: s.talk.who, say: this.say } });
+      look: s.dress, theme: s.theme, air: s.air, ...s.song, pos: s.song?.paused ? s.song.pos : t - this.songAt, every: s.talk.every * 1000, who: s.talk.who, say: this.say,
+      pc: s.pc || undefined, notice: s.notice, call: s.call > 0, muted: s.call === 2, health: s.health, night: s.night, creeper: s.creeper, craftAge: t - this.craftAt } });
   }
 };
 const hovered = { canvas: null, scene: null, since: 0, theme: '', air: '' };
@@ -197,7 +199,7 @@ function loop() {
   if (guide.canvas?.isConnected) paint(guide.canvas, guideFrame(t));
   if (hovered.canvas?.isConnected) paint(hovered.canvas, C.render(hovered.scene, t - hovered.since + 1500, { data: { ...EXAMPLE_FOR(hovered.scene), theme: hovered.theme, air: hovered.air, pos: C.SONG.pos + t - hovered.since, beat: t - hovered.since, period: 560 } }));
 }
-const EXAMPLE_FOR = s => s === 'player' ? C.SONG : {};
+const EXAMPLE_FOR = s => s === 'player' ? C.SONG : s === 'pc' ? { pc: { cpu: 23, cpuTemp: 54, gpu: 64, gpuTemp: 61, memory: 48, fps: 144 } } : s === 'notice' ? { notice: 'Discord' } : {};
 const EXAMPLE = { sky: 'sun', temp: '21', done: 0.4, get note() { return [`Hi, I'm ${me()}!`]; }, date: 'Tue 22 Dec' };
 function tiles(scenes) {
   return h('div', { class: 'tiles' }, scenes.map(s => {
@@ -225,9 +227,9 @@ function gallery(path, all, data) {
     return el;
   }));
 }
-const demo = { wanted: 3, profile: 0, mission: false, dead: false };
+const demo = { wanted: 3, profile: 0, mission: false, dead: false, health: 13, night: false, creeper: false };
 // The same as the button on the desk, only straight to the one you want.
-const VIEWS = [['character', () => me()], ['player', () => 'Player'], ['clock', () => 'Clock'], ['weather', () => 'Weather'], ['focus', () => 'Focus']];
+const VIEWS = [['character', () => me()], ['player', () => 'Player'], ['clock', () => 'Clock'], ['weather', () => 'Weather'], ['pc', () => 'PC'], ['focus', () => 'Focus']];
 async function view(v) { if (live?.pinned) await hold(null); set('view', v); setTimeout(poll, 250); }
 const press = async button => { await attempt('press', { button }); setTimeout(poll, button ? 600 : 0); };
 // Previous, pause and next, while there is a song.
@@ -251,7 +253,7 @@ function views() {
 }
 async function hold(scene) {
   if (scene === null || scene !== live?.pinned) demo.dead = false;
-  await attempt('hold', { scene, wanted: demo.wanted, profile: demo.profile, dead: demo.dead, mission: demo.mission ? 'Example job' : null });
+  await attempt('hold', { scene, wanted: demo.wanted, profile: demo.profile, dead: demo.dead, mission: demo.mission ? 'Example job' : null, health: demo.dead ? 0 : demo.health, night: demo.night, creeper: demo.creeper });
   setTimeout(poll, 60);
 }
 
@@ -299,14 +301,16 @@ const PAGES = {
       why.textContent = away ? 'Quit Grodd and start it again' : live?.look.off ? 'The screen is off right now' : live?.device.connected ? 'Live on your Pico' : live?.arduino?.connected ? 'Live on your Arduino' : 'Preview. No Pico or Arduino connected yet';
       back.hidden = !live?.pinned || away; why.hidden = !back.hidden;
     });
-    const set_ = { moods: MOODS, games: [...OUTFITS, ...PLAYS], screens: ['clock', 'weather', 'focus', 'message', 'music', 'player', 'boot'] };
+    const set_ = { moods: MOODS, games: [...OUTFITS, ...PLAYS], screens: ['clock', 'weather', 'pc', 'focus', 'message', 'notice', 'call', 'music', 'player', 'boot'] };
     const pick = k => v => { demo[k] = v; hold(live.pinned); };
+    const flip = (name, key) => h('label', {}, name, h('input', { type: 'checkbox', class: 'switch', checked: demo[key], onchange: e => pick(key)(e.target.checked) }));
     const tries = h('div', { class: 'try' },
       h('label', {}, 'Stars', menu([0, 1, 2, 3, 4, 5, 6].map(n => [n, String(n)]), () => demo.wanted, pick('wanted'))),
       h('label', { id: 'tryprofile' }, 'Profile', menu(C.PROFILES.map((n, i) => [i, n]), () => demo.profile, pick('profile'))),
-      h('label', {}, 'Job name', h('input', { type: 'checkbox', class: 'switch', checked: demo.mission, onchange: e => pick('mission')(e.target.checked) })),
+      flip('Job name', 'mission'),
+      h('label', {}, 'Health', menu([20, 13, 6, 3].map(n => [n, `${n / 2} hearts`]), () => demo.health, pick('health'))), flip('Night', 'night'), flip('Creeper', 'creeper'),
       button('Die', () => { demo.dead = !demo.dead; hold(live.pinned); }));
-    updates.push(() => { tries.hidden = !['gta', 'cyberpunk'].includes(live?.pinned); tries.children[1].hidden = live?.pinned !== 'gta'; tries.lastChild.textContent = demo.dead ? 'Come back' : 'Die'; });
+    updates.push(() => { const p = live?.pinned; tries.hidden = !OUTFITS.includes(p); [...tries.children].forEach((x, i) => { x.hidden = i === 6 ? false : i > 2 ? p !== 'minecraft' : p === 'minecraft' || i === 1 && p !== 'gta'; }); tries.lastChild.textContent = demo.dead ? 'Come back' : 'Die'; });
     const say = h('input', { type: 'text', class: 'field wide', maxLength: 48, placeholder: 'Write a note for the screen', 'aria-label': 'Note' });
     return [
       h('div', { class: 'hero' }, h('button', { type: 'button', class: 'device', title: 'Next screen', 'aria-label': 'Next screen', onclick: () => press() }, h('span', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
@@ -324,14 +328,15 @@ const PAGES = {
         popup('Fall asleep after', 'sleep_minutes', minutes([1, 2, 5, 10, 15, 30, 60, 0], 'Never'), { sub: 'Without keyboard or mouse, outside games', when: () => S.follow })])];
   } },
   games: { name: 'Games', color: '#ff375f', icon: '<path d="M5.5 5h5a3.5 3.5 0 0 1 3.4 4.3l-.5 2.2c-.4 1.6-2 1.7-2.8.6L9.5 11h-3l-1.1 1.1c-.8 1.1-2.4 1-2.8-.6l-.5-2.2A3.5 3.5 0 0 1 5.5 5zM5.7 7v2M4.7 8h2M10.6 8h.1"/>', page: () => {
-    const g = gameTab, p = 'games.' + g, on = () => at(S, p).on, mod = { cyberpunk: 'Cyberpunk 2077', gta: 'GTA 6' }[g];
+    const g = gameTab, p = 'games.' + g, on = () => at(S, p).on, mod = { cyberpunk: 'Cyberpunk 2077', gta: 'GTA 6', minecraft: 'Minecraft' }[g];
     const tabs = h('div', { class: 'bar', style: 'padding:0 0 16px' }, segment([...OUTFITS, 'other'].map(o => [o, NAMES[o]]), () => gameTab, v => { gameTab = v; redraw(); }));
     if (g === 'other') return [tabs,
       group(null, [toggle('Play along in other games', p + '.on', { sub: 'With a controller, or a keyboard and mouse, whichever you use' })], 'For every game without an outfit of its own. Games from Steam, Epic and other shops are found by themselves, and so are those Windows knows.'),
       h('section', {}, h('div', { class: 'group' }, tiles(PLAYS))),
       group(null, [row('Is a game missing?', button('Open Programs', () => open('programs')), { sub: 'Add it there and choose Other game. Choose a mood instead for a program that is no game' })])];
     const rows = [toggle('Dress up while I play', p + '.on')];
-    if (mod) {
+    if (g === 'minecraft') rows.push(toggle('Hearts', p + '.hearts', { sub: 'How much health you have left', when: on }), toggle('React to danger', p + '.react', { sub: 'A torch at night, and a fright when a creeper hisses next to you', when: on }), toggle('Die when I die', p + '.death', { when: on }));
+    else {
       rows.push(toggle('Wanted stars', p + '.stars', { when: on }));
       if (g === 'gta') rows.push(toggle('Criminal Profile', p + '.profile', { sub: 'Calmer as a Professional, wilder at every step down', when: on }));
       rows.push(toggle('Job name', p + '.mission', { when: on }), toggle('Announce new jobs', p + '.announce', { when: () => on() && at(S, p).mission }), toggle('Die when I die', p + '.death', { when: on }));
@@ -339,15 +344,27 @@ const PAGES = {
     const out = [tabs, group(null, rows)];
     if (mod) {
       const act = h('span', { class: 'end' }), m = () => mods.find(x => x.name === mod) || {};
-      const change = on_ => async () => { const a = await attempt('mod', { name: mod, on: on_ }); if (a) { take(a); toast(on_ ? 'Installed. It works from the next time you start the game.' : 'Removed'); } };
+      const craft = g === 'minecraft', job = () => live?.jobs?.[mod] || {}, spots = () => m().places || [], left = () => spots().filter(x => !x.installed);
+      const change = on_ => async () => {
+        const get = on_ && !m().ready, go = async () => { const a = await attempt('mod', { name: mod, on: on_ }); setTimeout(poll, 60); if (a) { take(a); if (!get) toast(on_ ? 'Installed. It works from the next time you start the game.' : 'Removed'); } };
+        if (!get) return go();
+        ask(`Install ${m().needs} too?`, craft ? 'Minecraft cannot load mods by itself. Fabric does that, and most mods are made for it. This adds a Fabric version to the Minecraft Launcher, next to the ones you have. Pick it there to play with the mod.'
+          : `The mod needs ${m().needs}, which is not there yet. This downloads the newest version from its makers on GitHub (${m().from.slice(19)}), checks it and adds it to the game's folder. Files that are there already stay as they are.${g === 'gta' ? ' Close the game first. Without its cheat menu.' : ''}`, 'Install both', go);
+      };
       let shown;
       updates.push(() => {
-        const s = JSON.stringify(m()); if (s === shown) return; shown = s;
-        act.replaceChildren(...!m().installed ? [button('Install', change(true), 'main')] : [m().current ? '' : button('Update', change(true), 'main'), button('Remove', change(false))]);
-        act.querySelectorAll('.main').forEach(b => { b.disabled = !m().found; });
+        const s = JSON.stringify([m(), job().step]); if (s === shown) return; shown = s;
+        act.replaceChildren(...!m().installed ? [button('Install', change(true), 'main')] : [m().current ? '' : button(left().length ? 'Install in the rest' : 'Update', change(true), 'main'), !m().ready ? button('Repair', change(true), 'main') : '', button('Remove', change(false))]);
+        act.querySelectorAll('button').forEach(b => { b.disabled = !!job().step || b.classList.contains('main') && (!m().found || m().blocked); });
       });
-      out.push(group('Game mod', [row(mod, act, { sub: () => !m().found ? `Needs ${m().needs}, which was not found` : m().installed ? m().current ? 'Installed' : 'A newer version is ready' : 'Not installed' })],
-        `Stars, jobs${g === 'gta' ? ', profile' : ''} and deaths come from a small mod. It only reads your game.`));
+      const lacks = () => m().blocked ? `Another version of ${m().needs}, or another mod loader, is in the way` : '';
+      const said = () => ({ fetching: `Getting ${m().needs}`, installing: `Installing ${m().needs}` })[job().step] || job().error || (!m().found ? { gta: 'VODKA was not found, so there is no game to install it in', minecraft: 'No Minecraft was found', cyberpunk: 'The game was not found in Steam' }[g]
+        : lacks() || (m().installed && !m().ready ? `${m().needs} is gone, so the mod does not work` : !m().installed ? m().ready ? 'Not installed' : `Not installed. ${m().needs} comes along` : left().length ? `Installed in ${spots().length - left().length} of ${spots().length}` : !m().current ? 'A newer version is ready' : craft && live?.crafting ? 'Installed, and playing along right now' : 'Installed'));
+      const where = h('div'); let drew;
+      if (craft) updates.push(() => { const k = JSON.stringify(spots()); if (k === drew) return; drew = k; where.replaceChildren(...spots().map(x => h('div', { class: 'row' }, h('div', { class: 'name' }, x.name, h('span', { class: 'sub' }, x.launcher)), h('span', { class: 'sub' }, x.installed ? 'Installed' : 'Not installed')))); });
+      out.push(group('Game mod', [row(mod, act, { sub: said }), craft && where, craft && row('Another launcher', button('Show the file', () => attempt('mod_file')), { sub: 'Put this file in the mods folder of any Minecraft that is not listed' })].filter(Boolean),
+        craft ? 'Hearts, night, creepers and deaths come from a small mod. The same file works with Fabric, Quilt, Forge and NeoForge, in Minecraft for Java. It only reads your game, and tells only this PC. Friends and servers do not need it.'
+          : `Stars, jobs${g === 'gta' ? ', profile' : ''} and deaths come from a small mod. It only reads your game.`));
     }
     const fits = s => { const l = C.wrap(s); return l.length <= 3 && l.every(x => C.textWidth(x) <= C.BUBBLE); };
     const talks = () => on() && at(S, p).speak, lines = () => at(S, p).lines, list = h('div', { class: 'group' });
@@ -391,6 +408,36 @@ const PAGES = {
       }), h('div', { class: 'row' }, h('div', { class: 'name' }, S.programs.length ? '' : 'No programs yet'), button('Add a program', addProgram)));
     });
     return [h('section', {}, list, h('p', { class: 'foot' }, `${me()} takes on this mood while the program is in front. An outfit stays on as long as the program is open.`))];
+  } },
+  pc: { name: 'PC Health', color: '#32ade6', icon: '<rect x="4" y="4" width="8" height="8" rx="1.500"/><path d="M6.500 4V2M9.500 4V2M6.500 14v-2M9.500 14v-2M4 6.500H2M4 9.500H2M14 6.500h-2M14 9.500h-2"/>', page: () => {
+    const v = () => live?.vitals || {}, percent = n => n == null ? 'Unknown' : n + '%', warm = n => n == null ? '' : `, ${n}°C`;
+    const part = (name, get, sub) => { const bar = h('i'), out = h('output'); updates.push(() => { const n = get(); bar.style.width = (n || 0) + '%'; out.textContent = live?.vitals ? percent(n) : ''; }); const r = row(name, [h('span', { class: 'load' }, bar), out], { sub }); return r; };
+    return [
+      group(null, [row('On the screen', button('Show it', () => view('pc')), { sub: () => S.view === 'pc' ? 'It is there now' : `${me()} shows the numbers, and sweats along when your PC works hard` })]),
+      group('Right now', [part('Processor', () => v().cpu, () => v().cpuTemp == null ? 'Temperature unknown, see below' : `${v().cpuTemp}°C`), part('Graphics card', () => v().gpu, () => v().gpuTemp == null ? 'Temperature unknown' : `${v().gpuTemp}°C`), part('Memory', () => v().memory)]),
+      group('Frames per second', [row('In games', button('Allow', () => ask('Let Grodd count frames?', 'Windows only lets some accounts do that. This adds yours to the group Performance Log Users. An administrator has to agree, and it works once you have signed out of Windows and in again.', 'Allow', async () => { if (await attempt('count_frames')) toast('Allowed. Sign out of Windows and in again.'); })), { when: () => !!live?.barred, sub: () => 'Windows does not let this account count frames' }),
+        row('In games', h('output'), { when: () => !live?.barred, sub: () => v().fps != null ? `${v().fps} right now` : 'Shows while a game is open' })],
+        'Windows itself counts the pictures a game makes, so nothing is added to the game. Minecraft tells it through its own mod.'),
+      group('Processor temperature', [row('Libre Hardware Monitor', button('Get it', () => window.open('https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest')), { sub: () => v().cpuTemp == null ? 'Not found' : 'Found' })],
+        'Windows does not tell how warm the processor is. This free program can. Start it, turn on Remote Web Server under Options, and leave it running.')];
+  } },
+  notices: { name: 'Notifications & Discord', color: '#ff3b30', icon: '<path d="M8 2.200a4 4 0 0 0-4 4c0 3.300-1.300 4.300-1.300 4.300h10.600S12 9.500 12 6.200a4 4 0 0 0-4-4zM6.700 12.700a1.400 1.400 0 0 0 2.600 0"/>', page: () => {
+    const on = () => S.notices.on, list = h('div', { class: 'group' }); let drawn;
+    updates.push(() => {
+      const key = JSON.stringify(S.notices.hidden); if (key === drawn) return; drawn = key;
+      const el = h('input', { type: 'text', class: 'field wide', placeholder: 'Name of an app, like Outlook', maxLength: 24, spellcheck: false, 'aria-label': 'App to leave out' });
+      list.replaceChildren(...S.notices.hidden.map((n, i) => h('div', { class: 'row' }, h('div', { class: 'name' }, n), h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${n}`, onclick: () => set('notices.hidden', S.notices.hidden.filter((_, j) => j !== i)) }, '×'))),
+        h('form', { class: 'row', onsubmit: e => { e.preventDefault(); const v = el.value.trim(); if (v && !S.notices.hidden.some(n => n.toLowerCase() === v.toLowerCase())) set('notices.hidden', [...S.notices.hidden, v]); el.value = ''; } }, el, h('button', { class: 'btn' }, 'Add')));
+    });
+    const quiet = h('section', {}, h('h2', {}, 'Leave out'), list, h('p', { class: 'foot' }, 'Write the name the way it is on the sign.'));
+    updates.push(() => { quiet.hidden = !on(); });
+    return [
+      group('Notifications', [toggle('Hold up a sign', 'notices.on', { sub: () => live?.trouble && on() ? 'Windows does not let Grodd see them' : 'With the name of the app, never what it says' }),
+        row('Permission', button('Open Settings', () => attempt('notice_settings')), { when: () => on() && !!live?.trouble, sub: 'Turn on notification access there, also for desktop apps' }),
+        popup('For', 'notices.seconds', seconds([3, 5, 8, 12, 20, 30]), { when: on }), toggle('Also during games', 'notices.in_games', { when: on }), toggle('Also while I focus', 'notices.in_focus', { sub: 'While the focus timer runs', when: on }),
+        row('Try it', button('Show', () => hold(live?.pinned === 'notice' ? null : 'notice')), { when: on, sub: 'Press again to let go' })], 'Press the button on the board to put a sign away.'), quiet,
+      group('Discord', [toggle('Headset during calls', 'discord.on', { sub: () => !S.discord.on ? '' : live?.calling === 2 ? 'In a call now, muted' : live?.calling ? 'In a call now' : 'Not in a call' })],
+        'Works with Discord, Vesktop and others like it. Grodd sees that they have the microphone open, and never listens. A small headset shows during games. The microphone is crossed out when it is muted in Windows, on the headset itself, or by another program. The mute button in Discord is not shown, because Discord does not tell.')];
   } },
   music: { name: 'Music', color: '#fc3c44', icon: '<path d="M6 11.500V3.500l7-1.300v8M6 5.800l7-1.300"/><circle cx="4.300" cy="11.700" r="1.700"/><circle cx="11.300" cy="10.300" r="1.700"/>', page: () => {
     const speed = async faster => { await attempt('speed', { faster }); setTimeout(poll, 150); };
@@ -482,7 +529,7 @@ const PAGES = {
       h('section', {}, h('h2', {}, 'Wiring'), h('div', { class: 'group' }, WIRES.pico.map(w => wire(...w))),
         h('p', { class: 'foot' }, 'For a 0.96 inch display with four pins. Unplug the USB cable first, and go by the names printed on your display, since the order varies.')),
       h('section', {}, h('h2', {}, 'Buttons, if you like'), h('div', { class: 'group' }, wire('Next screen', 'BOOTSEL on the Pico, or GP6, pin 9'), wire('Previous song', 'GP7, pin 10'), wire('Pause', 'GP8, pin 11'), wire('Next song', 'GP9, pin 12'), wire('Other side of each', 'GND, pin 8 or 13')),
-        h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen goes through the character, clock, weather, focus timer, and back to the character. While there is music, one press swaps the character and the music player instead, and pressing again quickly goes on to the clock. Nothing else changes it. The weather is skipped until you pick a town. If the screen is dark, the first press only lights it up.'))];
+        h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen goes through the character, clock, weather, PC, focus timer, and back to the character. While there is music, one press swaps the character and the music player instead, and pressing again quickly goes on to the clock. Nothing else changes it. The weather is skipped until you pick a town. If the screen is dark, the first press only lights it up.'))];
   } },
   arduino: { name: 'Arduino', color: '#00979d', icon: '<path d="M8 8C6.900 6.300 5.900 5.300 4.600 5.300a2.700 2.700 0 0 0 0 5.400C5.900 10.700 6.900 9.700 8 8zM8 8c1.100-1.700 2.100-2.700 3.400-2.700a2.700 2.700 0 0 1 0 5.400C10.100 10.700 9.100 9.700 8 8zM3.700 8h1.800M10.500 8h1.800M11.400 7.100v1.800"/>', page: () => {
     const d = () => live?.arduino || { ports: [] }, dot = h('span', { class: 'dot' }), say = h('span'), go = button('Install', () => attempt('install_arduino'), 'main'), gone = wipe('Arduino', 'wipe_arduino', '');
@@ -543,7 +590,7 @@ const PAGES = {
     return [group('Updates', [row('Grodd', act, { sub: () => said[u().step] || u().error || (u().new ? `Version ${u().new} is ready. You have ${u().version}` : `Version ${u().version || ''}${u().asked ? ', up to date' : ''}`) }), news]),
       group(null, [row('Start with Windows', sw, { sub: 'In the background, without this window' })],
       `Closing this window does not stop ${me()}. You find the app next to the clock on the taskbar.`),
-      group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. The sound of your music app is only used to find the beat, and songs are remembered on this PC only. Only the weather and checking for updates need the internet.' })]),
+      group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. The sound of your music app is only used to find the beat, and songs are remembered on this PC only. Of a notification it only sees which app it is from, and of a call only that there is one. Nothing is kept or sent. Only the weather, checking for updates, and installing what a mod needs use the internet.' })]),
       group(null, [row('Guide', button('Show', welcome), { sub: 'How it works, and setting up an Arduino or Pico' }), row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start, and the guide shows again.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); welcome(); toast('Everything is back to the start'); } }), 'warn')),
         row('Quit Grodd', button('Quit', () => ask('Quit Grodd?', 'The one on your desk falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
   } }
@@ -588,7 +635,7 @@ const LAST = 6;
 const GUIDE = [
   () => ({ title: `Meet ${me()}`, text: 'A small companion for your desk that reacts to what you do on your PC. Here is how it works, in less than a minute.', scenes: [['boot', 3400], ['happy', 3000], ['calm', 1e9]] }),
   () => ({ title: 'It follows along', text: `${me()} dresses up for your games, nods to your music, concentrates while you work and falls asleep when you are away. All of that happens by itself.`, scenes: ['minecraft', 'music', 'focused', 'cyberpunk', 'asleep'] }),
-  () => ({ title: 'Five screens', text: `The character, a music player, a clock, the weather and a focus timer. Switch on the ${me()} page, or with a button on the board. The weather needs a town first, under Clock & Weather.`, scenes: ['calm', 'player', 'clock', 'weather', 'focus'] }),
+  () => ({ title: 'Six screens', text: `The character, a music player, a clock, the weather, how your PC is doing and a focus timer. Switch on the ${me()} page, or with a button on the board. The weather needs a town first, under Clock & Weather.`, scenes: ['calm', 'player', 'clock', 'weather', 'pc', 'focus'] }),
   () => ({ title: 'Make it yours', text: `Under Themes there are ${C.THEMES.length} costumes and weather for the screen. The other pages have the rest: what it says, your music apps, reminders, and the look of this app.`, scenes: ['winter', 'pirate', 'halloween', 'space'].filter(n => C.THEMES.some(t => t.name === n)).map(theme => ['calm', 2800, { theme }]) }),
   () => ({ title: 'Do you have an Arduino or a Pico?', text: `${me()} lives on a small display on your desk, and one of these runs it.`, choices: true }),
   () => guide.board === 'pico' ? { title: 'Set up your Pico', text: 'Wire up the display with the USB cable unplugged. Then hold the BOOTSEL button on the Pico while you plug it into the PC, and press Install now.', board: 'pico' }
@@ -601,7 +648,7 @@ function guideFrame(t) {
   const turn = Math.floor(at / total); at %= total;
   while (at >= all[i][1]) at -= all[i++][1];
   const [scene, , data] = all[i], from = i || turn ? all[(i + all.length - 1) % all.length][0] : null;
-  return C.render(scene, t, { from: from === 'boot' ? null : from, since: at, local: at, data: { ...EXAMPLE, ...(['player', 'music'].includes(scene) ? { ...C.SONG, pos: C.SONG.pos + at, beat: at, period: 560 } : {}), ...data } });
+  return C.render(scene, t, { from: from === 'boot' ? null : from, since: at, local: at, data: { ...EXAMPLE, ...EXAMPLE_FOR(scene), ...(['player', 'music'].includes(scene) ? { ...C.SONG, pos: C.SONG.pos + at, beat: at, period: 560 } : {}), ...data } });
 }
 function welcome() { guide.board = ''; step(0); }
 function leave() {
@@ -642,7 +689,7 @@ function step(n) {
 
 // -------------------------------------------------------------- navigation
 let current = 'companion', index = [];
-const ORDER = [['wear', 'games', 'music', 'programs'], ['clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'arduino', 'general']];
+const ORDER = [['wear', 'games', 'music', 'programs'], ['pc', 'notices', 'clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'arduino', 'general']];
 function show(id, keep) {
   const top = keep ? $('main').scrollTop : 0;
   current = id; updates = [];
@@ -688,12 +735,15 @@ document.addEventListener('keydown', e => {
 });
 
 // -------------------------------------------------------------------- start
-let shownState;
+let shownState, working = '';
 async function poll() {
   if (document.hidden) return;
   try {
     const covered = live?.covered;
-    live = await api('state'); mirror.hear(live);
+    live = await api('state', { pc: current === 'pc' }); mirror.hear(live);
+    // Something finished installing, or Minecraft started.
+    const now = JSON.stringify([live.jobs, live.crafting]);
+    if (S && now !== working && !waiting) { if (working) take(await api('everything')); working = now; }
     if (covered && !live.covered) loop();
     if (S && live.view && !waiting) S.view = live.view;
     if (away) { away = false; take(await api('everything')); }

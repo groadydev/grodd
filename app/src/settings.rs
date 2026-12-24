@@ -6,7 +6,7 @@ use unicode_normalization::UnicodeNormalization;
 pub const MOODS: [&str; 8] = ["calm", "happy", "curious", "surprised", "love", "sad", "focused", "asleep"];
 pub const OUTFITS: [&str; 3] = ["minecraft", "cyberpunk", "gta"];
 /// What the button steps through. The first one is the character itself.
-pub const VIEWS: [&str; 5] = ["character", "player", "clock", "weather", "focus"];
+pub const VIEWS: [&str; 6] = ["character", "player", "clock", "weather", "pc", "focus"];
 /// The two general ways to play, for games without an outfit. In the settings both
 /// are "game", since the companion sees for itself which one it is.
 pub const PLAYS: [&str; 2] = ["controller", "keyboard"];
@@ -61,6 +61,8 @@ enum Rule {
     Lines,
     Programs,
     Apps,
+    /// Names of apps, as they show them.
+    Names,
     Town,
 }
 
@@ -100,6 +102,7 @@ impl Rule {
                 let (name, exe) = (get("name", 40)?, get("exe", 80)?);
                 (!exe.is_empty()).then(|| json!({"name": if name.is_empty() { exe.clone() } else { name }, "exe": exe}))
             }).collect::<Option<Vec<_>>>().map(Value::from),
+            Rule::Names => v.as_array()?.iter().take(100).map(|n| Some(cut(plain(n.as_str()?), 24))).collect::<Option<Vec<_>>>().map(|all| all.into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().into()),
             Rule::Town if v.is_null() => Some(Value::Null),
             Rule::Town => {
                 let place = |key: &str, most: f64| v.get(key)?.as_f64().filter(|n| n.abs() <= most);
@@ -156,9 +159,15 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("notes.minutes", json!(60), Number(5, 480)),
         ("notes.text", json!("Time for a stretch?"), Text(48)),
         ("notes.in_games", json!(false), Switch),
+        ("notices.on", json!(true), Switch),
+        ("notices.in_games", json!(true), Switch),
+        ("notices.in_focus", json!(false), Switch),
+        ("notices.seconds", json!(5), Number(3, 30)),
+        ("notices.hidden", json!([]), Names),
+        ("discord.on", json!(true), Switch),
     ].into_iter().map(|(path, default, rule)| (path.to_string(), default, rule)).collect::<Vec<_>>();
     for (game, who, lines, extra) in [
-        ("minecraft", "Minecraft", json!(SPLASHES), &[][..]),
+        ("minecraft", "Minecraft", json!(SPLASHES), &["hearts", "react", "death"][..]),
         ("cyberpunk", "Johnny", json!(["Wake up, samurai.", "We have a city to burn."]), &["stars", "mission", "announce", "death"]),
         ("gta", "Jason", json!(["Okay", "Cool", "Yeah"]), &["stars", "mission", "announce", "death", "profile"]),
     ] {

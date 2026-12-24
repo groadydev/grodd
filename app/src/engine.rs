@@ -1,6 +1,6 @@
 //! Decides what the companion shows. The preview and the Pico both get the result.
 use crate::settings::{Settings, MOODS, OUTFITS, PLAYS, VIEWS};
-use crate::sound::Song;
+use crate::{health::Health, sound::Song};
 use crate::watch::{self, Doing, Found};
 use crate::windows::{Seen, Today};
 use serde::Serialize;
@@ -13,7 +13,7 @@ pub fn hello(s: &Settings) -> String {
     match s.text("name").trim() { "" => "Hello!".into(), name => format!("Hi, I'm {name}!") }
 }
 
-const SCREENS: [&str; 5] = ["clock", "weather", "focus", "message", "boot"];
+const SCREENS: [&str; 8] = ["clock", "weather", "pc", "focus", "message", "notice", "call", "boot"];
 const AWAY: f64 = 300.0; // seconds without input that count as a break
 
 #[derive(Clone, Serialize, Default)]
@@ -50,6 +50,17 @@ pub struct State {
     pub song: Option<Playing>,
     /// The view that was chosen with the button.
     pub view: String,
+    /// How the PC is doing, while that shows.
+    pub pc: Option<Health>,
+    /// The app that has a notification.
+    pub notice: String,
+    /// 1 in a call, and 2 when nobody hears you there.
+    pub call: u8,
+    /// In Minecraft.
+    pub health: Option<u8>, pub night: bool, pub creeper: bool,
+    /// The game that is open, to count its frames.
+    #[serde(skip)]
+    pub game: Option<u32>,
 }
 
 struct Focus { working: bool, round: i64, length: f64, left: f64, ends: Option<f64> } // no end while paused
@@ -70,6 +81,8 @@ pub struct Engine {
     pin: Option<(String, Found)>,
     /// A note, and when it goes away.
     note: Option<(String, f64)>,
+    /// The app with a new notification, and when that goes away.
+    notice: Option<(String, f64)>,
     /// The view so far, when the button was last pressed, whether the screen went dark,
     /// and whether there is weather to show.
     view: String,
@@ -125,13 +138,21 @@ impl Engine {
         self.note = (!text.is_empty()).then(|| (text.to_string(), now + s.number("notes.seconds") as f64));
     }
 
+    /// Something wants your attention. What does not show now is not kept for later either.
+    pub fn notify(&mut self, s: &Settings, app: &str, playing: bool, now: f64) {
+        let focusing = self.focus.as_ref().is_some_and(|f| f.working && f.ends.is_some());
+        let hidden = s.list("notices.hidden").iter().any(|n| n.as_str().is_some_and(|n| n.eq_ignore_ascii_case(app)));
+        if hidden || !s.on("notices.on") || playing && !s.on("notices.in_games") || focusing && !s.on("notices.in_focus") { return }
+        self.notice = Some((app.into(), now + s.number("notices.seconds") as f64));
+    }
+
     /// The button: the next of VIEWS, leaving out those with nothing to show. While there is
     /// music, one press swaps the character and the player, and pressing again at once goes
     /// on from there. It is the only thing that changes the view. A dark screen lights up
     /// first, and a note is put away first.
     pub fn press(&mut self, s: &Settings, now: f64) -> Option<&'static str> {
         self.touched = Some(now);
-        if std::mem::take(&mut self.dark) || self.note.take().is_some() { return None }
+        if std::mem::take(&mut self.dark) || self.note.take().is_some() || self.notice.take().is_some() { return None }
         let again = self.stepped.replace(now).is_some_and(|at| (0.0..AGAIN).contains(&(now - at)));
         let mut shown = match self.pin.take() { // goes on from what is on the screen
             Some((scene, _)) => VIEWS.iter().position(|v| **v == *scene).unwrap_or(0),
@@ -216,15 +237,19 @@ impl Engine {
     }
 
     pub fn think(&mut self, s: &Settings, seen: &Seen, weather: Option<(f64, &'static str)>, now: f64, today: Today) -> State {
-        let Doing { mut scene, mut reason, report } = if s.on("follow") { watch::pick(s, seen) } else {
-            Doing { scene: "calm".into(), reason: "Not following your PC".into(), report: None }
+        let Doing { mut scene, mut reason, report, process } = if s.on("follow") { watch::pick(s, seen) } else {
+            Doing { scene: "calm".into(), reason: "Not following your PC".into(), report: None, process: None }
         };
         let mut found = report.map(|r| watch::read(&r)).unwrap_or_default();
+        if let Some(c) = seen.craft.filter(|_| scene == "minecraft") {
+            found = Found { health: c.health, dead: c.dead, night: c.night, creeper: c.creeper, ..found };
+        }
         let (playing, asleep) = (OUTFITS.contains(&&*scene) || PLAYS.contains(&&*scene), scene == "asleep");
 
         if self.focus.as_ref().is_some_and(|f| f.ends.is_some_and(|e| now >= e)) { self.advance(s, now) }
         self.remind(s, now, seen.idle, playing);
         if self.note.as_ref().is_some_and(|n| now >= n.1) { self.note = None }
+        if self.notice.as_ref().is_some_and(|n| now >= n.1) { self.notice = None }
 
         self.forecast = weather.is_some();
         self.listen(s, seen, now);
@@ -241,6 +266,7 @@ impl Engine {
             }
             "weather" if weather.is_some() => (scene, reason) = ("weather".into(), "Showing the weather".into()),
             "clock" | "weather" => (scene, reason) = ("clock".into(), "Showing the clock".into()), // until there is weather
+            "pc" => (scene, reason) = ("pc".into(), "Showing your PC".into()),
             "focus" => {
                 reason = self.focus.as_ref().map_or("Ready to focus".into(), |f| format!("{}{}", if f.working { "Focusing" } else { "On a break" }, if f.ends.is_none() { ", paused" } else { "" }));
                 scene = "focus".into();
@@ -250,6 +276,7 @@ impl Engine {
         if let Some((held, example)) = &self.pin {
             (scene, found, reason) = (held.clone(), example.clone(), "Showing what you picked".into());
         }
+        if let Some((app, _)) = &self.notice { (scene, reason) = ("notice".into(), format!("{app} has something for you")) }
         if self.note.is_some() { (scene, reason) = ("message".into(), "Showing a note".into()) }
 
         // Goes before everything else, also when it was resting.
@@ -280,17 +307,27 @@ impl Engine {
 
         // Pressing the button lights the screen up again, for as long as moving the mouse would.
         let untouched = self.touched.map_or(seen.idle, |at| seen.idle.min(now - at));
-        let resting = self.grief.is_none() && (scene == "asleep" || asleep && view != "character" && self.note.is_none() && self.focus.is_none());
+        let resting = self.grief.is_none() && (scene == "asleep" || asleep && view != "character" && self.note.is_none() && self.notice.is_none() && self.focus.is_none());
         let look = self.screen(s, today, resting, untouched);
         self.dark = look.off;
         let wear = s.on("wear.calendar").then(|| season(today)).flatten().unwrap_or(s.text("wear.theme"));
         let air = match weather { Some((_, sky)) if s.on("wear.outside") => sky, _ => s.text("wear.air") };
         let mut out = State { reason, info, look, air: if air == "theme" { String::new() } else { air.into() }, theme: if wear == "none" { String::new() } else { wear.into() }, pinned: self.pin.as_ref().map(|p| p.0.clone()), view: view.into(), song: self.song.clone(), playing, timer, announce: true, beat: seen.music.as_ref().and_then(|m| m.beat), dress: seen.music.as_ref().map_or(String::new(), |m| m.dress.clone()), ..State::default() };
+        out.call = if self.pin.is_some() && scene == "call" { 1 } else if s.on("discord.on") { seen.call } else { 0 };
+        out.notice = self.notice.as_ref().map_or(String::new(), |n| n.0.clone());
+        if scene == "notice" && out.notice.is_empty() { out.notice = "Discord".into() } // an example
+        out.game = process;
+        out.pc = (scene == "pc").then(|| {
+            let fps = seen.craft.and_then(|c| c.fps).filter(|_| playing && seen.craft.is_some());
+            Health { fps: if process.is_some() { fps.or(seen.health.and_then(|h| h.fps)) } else { None }, ..seen.health.unwrap_or_default() }
+        });
         if OUTFITS.contains(&&*scene) {
             let on = |key: &str| s.on(&format!("games.{scene}.{key}"));
             out.wanted = found.wanted.filter(|_| on("stars"));
             out.mission = found.mission.filter(|_| on("mission"));
             out.dead = found.dead && on("death");
+            out.health = found.health.filter(|_| on("hearts"));
+            (out.night, out.creeper) = (found.night && on("react"), found.creeper && on("react"));
             out.profile = found.profile.filter(|_| on("profile"));
             out.announce = on("announce");
             let lines: Vec<&str> = s.list(&format!("games.{scene}.lines")).iter().filter_map(|l| l.as_str()).collect();
@@ -382,7 +419,7 @@ mod tests {
             self
         }
         fn front(&mut self, exe: &str) {
-            self.seen.front = Some(Program { exe: exe.into(), title: String::new(), folder: self.dir.to_string_lossy().into() });
+            self.seen.front = Some(Program { exe: exe.into(), title: String::new(), folder: self.dir.to_string_lossy().into(), process: 9 });
         }
         fn play(&mut self) {
             std::fs::write(self.dir.join("vise.log"), "companion_wanted=3 dead=1 profile=2 mission=A job\n").unwrap();
@@ -422,7 +459,7 @@ mod tests {
         let mut mix = w.set(json!({"mood": "mix"})).scenes(400);
         mix.sort(); mix.dedup();
         assert!(mix.len() > 3);
-        for view in ["player", "clock", "weather", "focus"] {
+        for view in ["player", "clock", "weather", "pc", "focus"] {
             w.set(json!({"view": view}));
             w.seen = Seen::default();
             assert_eq!(w.scenes(300), [view]);
@@ -549,9 +586,9 @@ mod tests {
     fn the_button() {
         let mut w = World::new("button");
         let press = |w: &mut World| { w.press().now += 1.0; w.see().scene };
-        assert_eq!([press(&mut w), press(&mut w), press(&mut w)], ["clock", "focus", "calm"], "no music or weather, so they are skipped");
+        assert_eq!([press(&mut w), press(&mut w), press(&mut w), press(&mut w)], ["clock", "pc", "focus", "calm"], "no music or weather, so they are skipped");
         w.weather = Some((3.0, "sun"));
-        assert_eq!([press(&mut w), press(&mut w), press(&mut w), press(&mut w)], ["clock", "weather", "focus", "calm"]);
+        assert_eq!([press(&mut w), press(&mut w), press(&mut w), press(&mut w), press(&mut w)], ["clock", "weather", "pc", "focus", "calm"]);
         // Music adds the player, and it stays when the music stops.
         let song = Song { title: "A song".into(), began: w.now - 30.0, length: 200.0, ..Song::default() };
         w.seen.music = Some(crate::sound::Music { name: "Spotify".into(), song: Some(song), ..Default::default() });
@@ -559,9 +596,9 @@ mod tests {
         assert_eq!([press(&mut w), press(&mut w), press(&mut w)], ["player", "music", "player"], "one press swaps them");
         let quick = |w: &mut World| { w.press().now += 0.3; w.see().scene };
         w.now += 1.0;
-        assert_eq!([quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w)], ["music", "clock", "weather", "focus", "music", "clock"]);
+        assert_eq!([quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w)], ["music", "clock", "weather", "pc", "focus", "music", "clock"]);
         w.now += 1.0;
-        assert_eq!([press(&mut w), press(&mut w), press(&mut w)], ["weather", "focus", "music"], "the others go on with slow presses too");
+        assert_eq!([press(&mut w), press(&mut w), press(&mut w), press(&mut w)], ["weather", "pc", "focus", "music"], "the others go on with slow presses too");
         assert_eq!([quick(&mut w), quick(&mut w)], ["player", "clock"], "from either of them");
         w.set(json!({"view": "player"})).now += 1.0;
         w.seen.music = None;
@@ -571,7 +608,8 @@ mod tests {
         w.now += 1.0;
         // Two presses at the same moment both count.
         w.press().press();
-        let s = w.see();
+        assert_eq!(w.see().scene, "pc");
+        let s = w.press().see();
         assert_eq!((&*s.scene, &*s.info.left, &*s.info.round), ("focus", "25:00", "1/4"));
         // Games, notes and scenes held from the window.
         w.play();
@@ -629,7 +667,7 @@ mod tests {
         assert_eq!(w.scenes(200), ["calm"], "the timer goes on behind the character");
         assert!(w.see().timer.is_some_and(|t| t.left <= 1300));
         assert_eq!(w.press().see().scene, "clock");
-        assert_eq!(w.press().see().scene, "focus");
+        assert_eq!(w.press().press().see().scene, "focus");
         assert_ne!(w.see().info.left, "25:00");
     }
 
@@ -746,7 +784,7 @@ mod tests {
         assert!(pico::lines(&w.see(), w.now, 0x0220).contains("\t500\t1\tkanye\ncompanion"));
         assert!(pico::lines(&s, w.now + 30.0, 0x0220).contains("beat\t400\t500"), "always the next one");
         assert!(pico::lines(&s, w.now, 0x0210).ends_with("companion\thappy\t-\t0\t-\t\n"), "older firmware does not know music");
-        w.seen.front = Some(Program { exe: "fm.exe".into(), title: "FM".into(), folder: r"C:\steamapps\common\fm".into() });
+        w.seen.front = Some(Program { exe: "fm.exe".into(), title: "FM".into(), folder: r"C:\steamapps\common\fm".into(), process: 9 });
         let s = w.see();
         assert_eq!((&*s.scene, s.playing, s.talk.every), ("keyboard", true, 0));
         w.seen = Seen::default();
@@ -755,6 +793,77 @@ mod tests {
         let s = w.see();
         assert_eq!((&*s.scene, &*s.dress), ("clock", "kanye"), "the small face wears it too");
         for scene in ["music", "controller", "keyboard"] { w.e.hold(Some(scene), Found::default()); assert_eq!(w.see().scene, scene) }
+    }
+
+    #[test]
+    fn notifications() {
+        let mut w = World::new("notices");
+        w.e.notify(&w.s, "Vesktop", false, w.now);
+        let s = w.see();
+        assert_eq!((&*s.scene, &*s.notice, &*s.reason), ("notice", "Vesktop", "Vesktop has something for you"));
+        let lines = pico::lines(&s, w.now, 0x0239);
+        assert!(lines.contains("\nnotice\tVesktop\n") && lines.ends_with("\ncompanion\tnotice\t-\t0\t-\t\n"));
+        assert!(pico::lines(&s, w.now, 0x0238).contains("\tVesktop\nbeat") && pico::lines(&s, w.now, 0x0238).ends_with("\ncompanion\tmessage\t-\t0\t-\t\n"), "older firmware shows a note");
+        w.e.say(&w.s, "Hi", w.now);
+        assert_eq!(w.see().scene, "message", "your own go first");
+        w.press();
+        assert_eq!(w.see().scene, "notice");
+        w.press();
+        assert_eq!(w.see().scene, "calm", "the button puts it away");
+        w.e.notify(&w.s, "Vesktop", false, w.now);
+        w.now += 5.0;
+        assert_eq!(w.see().scene, "calm", "and so does time");
+        let mut shows = |patch: Value, app: &str, playing: bool| { let s = w.s.with(&patch); w.e.notice = None; w.e.notify(&s, app, playing, w.now); w.e.notice.is_some() };
+        assert!(!shows(json!({"notices": {"on": false}}), "Vesktop", false) && !shows(json!({"notices": {"hidden": ["vesktop"]}}), "Vesktop", false));
+        assert!(shows(json!({}), "Vesktop", true) && !shows(json!({"notices": {"in_games": false}}), "Vesktop", true));
+        w.e.notice = None;
+        w.e.control(&w.s, "start", w.now);
+        w.e.notify(&w.s, "Vesktop", false, w.now);
+        assert!(w.e.notice.is_none(), "not while you focus");
+    }
+
+    #[test]
+    fn in_a_call() {
+        let mut w = World::new("call");
+        w.seen.call = 2;
+        w.seen.idle = 4000.0;
+        let s = w.see();
+        assert_eq!((&*s.scene, s.call, s.look.off), ("call", 2, false));
+        assert!(pico::lines(&s, w.now, 0x0239).contains("\ncall\t2\n") && pico::lines(&s, w.now, 0x0238).ends_with("\ncompanion\tcalm\t-\t0\t-\t\n"));
+        w.play();
+        assert_eq!((&*w.see().scene, w.see().call), ("gta", 2), "a small one during a game");
+        assert_eq!(w.set(json!({"discord": {"on": false}})).see().call, 0);
+        assert_eq!(w.set(json!({"discord": {"on": true}, "view": "clock"})).see().scene, "clock");
+    }
+
+    #[test]
+    fn plays_minecraft_along() {
+        use crate::craft::Craft;
+        let mut w = World::new("craft");
+        w.seen.front = Some(Program { exe: "javaw.exe".into(), title: "Minecraft 26.3".into(), process: 5, ..Program::default() });
+        let s = w.see();
+        assert_eq!((&*s.scene, s.health, s.night, s.dead, s.game), ("minecraft", None, false, false, Some(5)), "without the mod");
+        w.seen.craft = Some(Craft { fps: Some(144), health: Some(5), dead: false, night: true, creeper: true });
+        let s = w.see();
+        assert_eq!((s.health, s.night, s.creeper, s.dead), (Some(5), true, true, false));
+        assert!(pico::lines(&s, w.now, 0x0239).contains("\ncraft\t5\t1\t1\n") && !pico::lines(&s, w.now, 0x0238).contains("craft\t5"));
+        let s = w.set(json!({"games": {"minecraft": {"hearts": false, "react": false}}})).see();
+        assert_eq!((s.health, s.night, s.creeper), (None, false, false));
+        w.seen.craft = Some(Craft { dead: true, health: Some(0), ..Craft::default() });
+        assert!(w.see().dead && !w.set(json!({"games": {"minecraft": {"death": false}}})).see().dead);
+        // Its own frames go before what Windows counts.
+        w.set(json!({"view": "pc"})).seen.craft = Some(Craft { fps: Some(144), ..Craft::default() });
+        w.seen.health = Some(Health { cpu: 7, cpu_temp: None, gpu: Some(97), gpu_temp: Some(71), memory: 48, fps: Some(90) });
+        let s = w.see();
+        assert_eq!((&*s.scene, s.pc.unwrap().fps), ("pc", Some(144)));
+        assert!(pico::lines(&s, w.now, 0x0239).contains("\npc\t7\t-\t97\t71\t48\t144\n"));
+        assert!(pico::lines(&s, w.now, 0x0238).ends_with("\ncompanion\tclock\t-\t0\t-\t\n"));
+        w.play();
+        w.seen.craft = None;
+        assert_eq!(w.see().pc.unwrap().fps, Some(90));
+        w.seen.front = None;
+        assert_eq!(w.see().pc.unwrap().fps, None, "no game");
+        assert_eq!(w.set(json!({"view": "character"})).see().pc, None);
     }
 
     #[test]

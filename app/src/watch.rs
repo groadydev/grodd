@@ -36,28 +36,28 @@ pub fn music_app(s: &Settings, exe: &str) -> Option<String> {
 }
 
 /// The name of an open game that has no outfit of its own.
-pub fn other_game(s: &Settings, seen: &Seen) -> Option<String> {
+pub fn other_game(s: &Settings, seen: &Seen) -> Option<(String, u32)> {
     if !s.on("games.other.on") { return None }
     seen.front.iter().chain(&seen.open).find_map(|w| {
         let known = |pattern: &str| fits(pattern.as_bytes(), w.exe.as_bytes());
         // What you say about a program goes before what it looks like.
         if let Some(p) = s.list("programs").iter().find(|p| known(p["exe"].as_str().unwrap_or(""))) {
-            return (p["scene"] == "game").then(|| p["name"].as_str().unwrap_or("").to_string());
+            return (p["scene"] == "game").then(|| (p["name"].as_str().unwrap_or("").to_string(), w.process));
         }
         if GAMES.iter().any(|g| g.exe.iter().any(|e| known(e))) || NOT_GAMES.iter().any(|e| known(e)) { return None }
         let folder = format!("{}\\", w.folder.to_lowercase());
         let is = GAME_FILES.iter().any(|e| known(e)) || SHOPS.iter().any(|shop| folder.contains(shop))
             || seen.games.iter().any(|g| g.eq_ignore_ascii_case(&format!("{}\\{}", w.folder, w.exe)));
         let title = w.title.trim();
-        is.then(|| if title.is_empty() || title.chars().count() > 40 { w.exe.rsplit_once('.').map_or(&*w.exe, |e| e.0) } else { title }.to_string())
+        is.then(|| (if title.is_empty() || title.chars().count() > 40 { w.exe.rsplit_once('.').map_or(&*w.exe, |e| e.0) } else { title }.to_string(), w.process))
     })
 }
 
 #[derive(Debug, PartialEq)]
-pub struct Doing { pub scene: String, pub reason: String, pub report: Option<PathBuf> }
+pub struct Doing { pub scene: String, pub reason: String, pub report: Option<PathBuf>, /** The game that is open. */ pub process: Option<u32> }
 
 /// Does a name fit a pattern with * and ? in it? Capitals do not matter.
-fn fits(pattern: &[u8], name: &[u8]) -> bool {
+pub fn fits(pattern: &[u8], name: &[u8]) -> bool {
     match (pattern.first(), name.first()) {
         (None, None) => true,
         (Some(b'*'), _) => fits(&pattern[1..], name) || (!name.is_empty() && fits(pattern, &name[1..])),
@@ -69,7 +69,8 @@ fn fits(pattern: &[u8], name: &[u8]) -> bool {
 /// An open game wins even when it is not in front, so checking a wiki on another
 /// monitor, or playing with a controller, does not take the outfit off.
 pub fn pick(s: &Settings, seen: &Seen) -> Doing {
-    let doing = |scene: &str, reason: String, report| Doing { scene: scene.into(), reason, report };
+    let doing = |scene: &str, reason: String, report| Doing { scene: scene.into(), reason, report, process: None };
+    let game = |doing: Doing, process| Doing { process: Some(process), ..doing };
     let own = |w: &Program, among: &[&str]| s.list("programs").iter().find_map(|p| {
         let get = |key: &str| p[key].as_str().unwrap_or("");
         (among.contains(&get("scene")) && fits(get("exe").as_bytes(), w.exe.as_bytes())).then(|| (get("scene").to_string(), get("name").to_string()))
@@ -79,18 +80,19 @@ pub fn pick(s: &Settings, seen: &Seen) -> Doing {
         for g in &GAMES {
             if on(g.scene) && g.exe.iter().any(|e| fits(e.as_bytes(), w.exe.as_bytes())) && w.title.to_lowercase().contains(g.title) {
                 let report = (!g.report.is_empty()).then(|| Path::new(&w.folder).join(g.report));
-                return doing(g.scene, format!("Playing {}", g.name), report);
+                return game(doing(g.scene, format!("Playing {}", g.name), report), w.process);
             }
         }
         if let Some((scene, name)) = own(w, &OUTFITS).filter(|(scene, _)| on(scene)) {
-            return doing(&scene, format!("Playing {name}"), None);
+            return game(doing(&scene, format!("Playing {name}"), None), w.process);
         }
     }
-    if let Some(name) = other_game(s, seen) {
+    if let Some((name, process)) = other_game(s, seen) {
         // A controller counts until the keyboard or mouse has had a few seconds to itself.
         let pad = seen.pad.is_some_and(|ago| ago <= seen.idle + 5.0);
-        return doing(PLAYS[!pad as usize], format!("Playing {name}"), None);
+        return game(doing(PLAYS[!pad as usize], format!("Playing {name}"), None), process);
     }
+    if seen.call > 0 && s.on("discord.on") { return doing("call", if seen.call == 2 { "In a call, muted" } else { "In a call" }.into(), None) }
     if let Some(m) = seen.music.as_ref().filter(|_| s.on("music.on")) { return doing("music", format!("Listening to {}", m.name), None) }
     let sleep = s.number("sleep_minutes");
     if sleep > 0 && seen.idle >= sleep as f64 * 60.0 { return doing("asleep", "You are away".into(), None) }
@@ -101,7 +103,7 @@ pub fn pick(s: &Settings, seen: &Seen) -> Doing {
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Found { pub wanted: Option<u8>, pub dead: bool, pub mission: Option<String>, pub profile: Option<u8> }
+pub struct Found { pub wanted: Option<u8>, pub dead: bool, pub mission: Option<String>, pub profile: Option<u8>, pub health: Option<u8>, pub night: bool, pub creeper: bool }
 
 /// What a mod last reported. See the mods folder.
 pub fn read(path: &Path) -> Found {
@@ -151,7 +153,7 @@ mod tests {
     use std::sync::Arc;
 
     fn program(exe: &str, title: &str) -> Program {
-        Program { exe: exe.into(), title: title.into(), folder: "C:\\game".into() }
+        Program { exe: exe.into(), title: title.into(), folder: "C:\\game".into(), process: 7 }
     }
 
     #[test]
@@ -181,7 +183,7 @@ mod tests {
 
     #[test]
     fn other_games() {
-        let at = |folder: &str, exe: &str, title: &str| Program { exe: exe.into(), title: title.into(), folder: folder.into() };
+        let at = |folder: &str, exe: &str, title: &str| Program { exe: exe.into(), title: title.into(), folder: folder.into(), process: 7 };
         let steam = r"C:\Program Files (x86)\Steam\steamapps\common\Hearts of Iron IV";
         let own = Settings::default().with(&serde_json::json!({"programs": [{"name": "Chess", "exe": "chess.exe", "scene": "game"}, {"name": "Krita", "exe": "krita.exe", "scene": "happy"}]}));
         let games = Arc::new(vec![r"D:\old\Tetris.exe".to_string(), r"C:\java\javaw.exe".to_string()]);
@@ -218,15 +220,17 @@ mod tests {
         let name = |exe: &str| music_app(&s, exe);
         assert_eq!([name("spotify.exe"), name("Chrome.exe"), name("vlc.exe"), name("SpotifyLauncher.exe")], [Some("Spotify".into()), Some("Browser".into()), None, None]);
         let mut seen = Seen { front: Some(program("Code.exe", "")), idle: 900.0, music: Some(Music { name: "Spotify".into(), ..Default::default() }), ..Seen::default() };
-        assert_eq!(pick(&s, &seen), Doing { scene: "music".into(), reason: "Listening to Spotify".into(), report: None });
+        assert_eq!(pick(&s, &seen), Doing { scene: "music".into(), reason: "Listening to Spotify".into(), report: None, process: None });
         assert_eq!(pick(&s.with(&serde_json::json!({"music": {"on": false}})), &seen).scene, "asleep");
+        seen.call = 1; // goes before the music, and nobody sleeps in a call
+        assert_eq!((pick(&s, &seen).scene, pick(&s.with(&serde_json::json!({"discord": {"on": false}})), &seen).scene), ("call".into(), "music".into()));
         seen.open = vec![program("GTA5.exe", "")];
-        assert_eq!(pick(&s, &seen).scene, "gta");
+        assert_eq!((&*pick(&s, &seen).scene, pick(&s, &seen).process), ("gta", Some(7)));
     }
 
     #[test]
     fn reads_what_the_mods_write() {
-        let f = |wanted, dead, mission: &str, profile| Found { wanted, dead, mission: Some(mission.to_string()).filter(|m| !m.is_empty()), profile };
+        let f = |wanted, dead, mission: &str, profile| Found { wanted, dead, mission: Some(mission.to_string()).filter(|m| !m.is_empty()), profile, ..Found::default() };
         for (text, want) in [
             ("wanted=4\ndead=0\nmission=The Rescue\n", f(Some(4), false, "The Rescue", None)),
             ("wanted=0\ndead=1\nmission=\n", f(Some(0), true, "", None)),

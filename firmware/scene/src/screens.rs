@@ -1,7 +1,8 @@
 //! The information screens: clock, weather, focus timer and notes.
+use crate::art::SWEAT;
 use crate::frame::{round, text_width, DEGREE};
 use crate::words::wrap;
-use crate::{bubble, first, small_face, Crowd, Frame, Info, Scene, PW, PX};
+use crate::{bubble, ease, face, first, mood, paw, small_face, ticker, Crowd, Frame, Info, Mood, Pc, Pose, Scene, FULL, PW, PX};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Sky { Sun, Moon, #[default] Cloud, Fog, Rain, Storm, Snow }
@@ -145,6 +146,60 @@ fn sky(f: &mut Frame, kind: Sky, x: i32, y: i32, t: i64) {
         },
         _ => {}
     }
+}
+
+/// A number with something after it, right-aligned.
+fn number(f: &mut Frame, n: Option<i32>, after: &[u8], right: i32, y: i32) {
+    let mut text = [b'-'; 12];
+    let mut at = text.len();
+    let mut put = |c| { at -= 1; text[at] = c };
+    match n {
+        Some(n) => {
+            for &c in after.iter().rev() { put(c) }
+            let mut n = n.clamp(0, 9999);
+            loop { put(b'0' + (n % 10) as u8); n /= 10; if n == 0 { break } }
+        }
+        None => put(b'-'),
+    }
+    f.text(&text[at..], right - text_width(&text[at..]), y, 1);
+}
+
+/// How the PC is doing. He sweats along when it works hard or gets hot.
+pub fn pc(f: &mut Frame, t: i64, d: &Pc, dress: Crowd) {
+    let busy = d.cpu.max(d.gpu.unwrap_or(0)) >= 90 || d.cpu_temp.max(d.gpu_temp).unwrap_or(0) >= 85;
+    small_face(f, if busy { Scene::Sad } else if d.fps.is_some() { Scene::Happy } else { Scene::Calm }, t, None, dress);
+    if busy {
+        for (x, o) in [(0, 0.0), (38, 0.5)] { f.art(SWEAT, x, 20 + round((t as f64 / 1500.0 + o) % 1.0 * 26.0)) }
+    }
+    f.text(b"PC", PX, 5, 1);
+    if d.fps.is_some() { number(f, d.fps, b" fps", PX + PW, 5) }
+    for ((name, part, temp), y) in [(b"CPU", Some(d.cpu), d.cpu_temp), (b"GPU", d.gpu, d.gpu_temp), (b"RAM", Some(d.memory), None)].into_iter().zip([18, 34, 50]) {
+        f.text(name, PX, y, 1);
+        number(f, part, b"%", PX + PW, y);
+        if temp.is_some() { number(f, temp, &[DEGREE], PX + 45, y) }
+        f.rect(PX, y + 9, PW, 4, true);
+        f.rect(PX + 1, y + 10, PW - 2, 2, false);
+        if let Some(n) = part.filter(|n| *n > 0) { f.rect(PX + 1, y + 10, round((PW - 2) as f64 * n as f64 / 100.0).max(1), 2, true) }
+    }
+}
+
+/// Something wants your attention. He holds up a sign with the app's name, and no more than that.
+pub fn notice(f: &mut Frame, t: i64, name: &[u8]) {
+    let say = if name.is_empty() { b"Hello" } else { name };
+    let (up, seen) = (round(26.0 * (1.0 - ease(t as f64 / 350.0))), t > 1500 && t % 4000 > 1500);
+    let wear = Mood { h: 20, pupil: (12, 14), blush: false, ..mood(Scene::Calm) };
+    face(f, Scene::Calm, t, wear, Pose { dy: -5, gap: 22, outfit: true, mouth: false, look: Some((0, if seen { 2 } else { -2 })), ..FULL });
+    if t / 300 % 2 == 0 && t < 2400 {
+        for x in [2, 122] { f.round(x, 3, 3, 8, 1, true); f.rect(x, 13, 3, 3, true) }
+    }
+    f.round(14, 42 + up, 100, 21, 3, false);
+    f.round(15, 43 + up, 98, 20, 3, true);
+    f.round(16, 44 + up, 96, 18, 2, false);
+    if up == 0 {
+        let width = text_width(say);
+        if width * 2 <= 84 { f.text(say, 64 - width, 46, 2) } else { ticker(f, &[say], t, 22, 84, 49, true) }
+    }
+    for x in [9, 108] { paw(f, x, 47 + up, 11, 11) }
 }
 
 pub fn screen(f: &mut Frame, scene: Scene, t: i64, d: &Info, dress: Crowd) {

@@ -25,7 +25,7 @@ use words::{mission_lines, wrap};
 pub const LONG_AGO: i64 = 1 << 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Music, Player, Controller, Keyboard, Clock, Weather, Focus, Message, Alone, Goodbye }
+pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Music, Player, Controller, Keyboard, Clock, Weather, Focus, Message, Alone, Goodbye, Pc, Notice, Call }
 
 impl Scene {
     pub fn from_name(name: &str) -> Option<Scene> {
@@ -36,6 +36,7 @@ impl Scene {
             "minecraft" => Minecraft, "cyberpunk" => Cyberpunk, "gta" => Gta,
             "music" => Music, "player" => Player, "controller" => Controller, "keyboard" => Keyboard,
             "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message, "alone" => Alone, "goodbye" => Goodbye,
+            "pc" => Pc, "notice" => Notice, "call" => Call,
             _ => return None,
         })
     }
@@ -65,6 +66,25 @@ pub struct Data<'a> {
     pub who: &'a [u8],
     pub say: &'a [u8],
     pub info: Info<'a>,
+    pub pc: Pc,
+    /// The app that has a notification.
+    pub notice: &'a [u8],
+    /// Whether you are in a call, and cannot be heard there.
+    pub call: bool,
+    pub muted: bool,
+    pub craft: Craft,
+    pub craft_age: i64,
+}
+
+/// How the PC is doing: percent, degrees and frames per second.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Pc { pub cpu: i32, pub cpu_temp: Option<i32>, pub gpu: Option<i32>, pub gpu_temp: Option<i32>, pub memory: i32, pub fps: Option<i32> }
+
+/// What the Minecraft mod tells. Two health is one heart, and a creeper hisses.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Craft { pub health: Option<i32>, pub night: bool, pub creeper: bool }
+impl Craft {
+    fn low(&self) -> bool { self.health.is_some_and(|h| h <= 6) }
 }
 
 /// The rows of a cover. Bit x is the pixel in column x.
@@ -102,6 +122,7 @@ impl Default for Data<'_> {
         Data {
             wanted: None, mission: b"", mission_age: LONG_AGO, dead: false, dead_age: LONG_AGO, profile: None,
             profile_age: LONG_AGO, beat: 0, period: 0, dress: Crowd::NOBODY, theme: None, air: None, song: Song::default(), every: TALK_EVERY, who: b"", say: b"", info: Info::default(),
+            pc: Pc::default(), notice: b"", call: false, muted: false, craft: Craft::default(), craft_age: LONG_AGO,
         }
     }
 }
@@ -342,7 +363,42 @@ fn pickaxe(f: &mut Frame, x: i32, y: i32) {
     }
 }
 
-fn minecraft(f: &mut Frame, t: i64, open: f64) {
+fn hearts(f: &mut Frame, health: Option<i32>, t: i64) {
+    let Some(health) = health else { return };
+    for i in 0..10 {
+        let shake = if health <= 6 && health > 0 { ((t / 90 * (i as i64 + 3)) >> 1) % 2 } else { 0 };
+        f.art(HEARTS[(health - i * 2).clamp(0, 2) as usize], 82 + i % 5 * 9, 1 + if i > 4 { 8 } else { 0 } + shake as i32);
+    }
+}
+
+fn minecraft(f: &mut Frame, t: i64, open: f64, d: &Data) {
+    let (c, top, tall) = (&d.craft, [1, 6, 11, 16, 23], [5, 5, 5, 7, 7]);
+    let wear = Mood { w: 16, h: 20, pupil: (12, 14), corner: Some(2), blush: false, mouth: (MOUTH_BLOCK, MINI_SMILE), ..BASE };
+    if !c.creeper { hearts(f, c.health, t) }
+    if c.creeper { // it hisses, flashes and grows
+        let (on, shiver) = ((t / 180 % 2) as i32, (t / 60 % 2) as i32);
+        helmet(f, 4 + shiver, top, tall, 9);
+        let wear = Mood { pupil: (8, 10), mouth: (MOUTH_OH, MINI_OH), ..wear };
+        face(f, Scene::Calm, t, wear, Pose { open, no_blink: open == 1.0, at: 40 + shiver, gap: 18, outfit: true, look: Some((3, 0)), ..FULL });
+        f.rect(91 - on, 27 - on, 24 + on * 2, 24 + on * 2, true);
+        for (row, y) in CREEPER.iter().zip(0..) {
+            for (p, x) in row.bytes().zip(0..) { if p == b'.' { f.rect(91 + x * 3, 27 + y * 3, 3, 3, false) } }
+        }
+        return;
+    }
+    let low = c.low();
+    if c.night || low { // nobody digs now
+        let shiver = if low && t % 1500 < 400 { (t / 60 % 2) as i32 } else { 0 };
+        helmet(f, 4 + shiver, top, tall, 9);
+        let (wear, x) = if low { (Mood { mouth: (MOUTH_FROWN, MINI_FROWN), ..wear }, 0) } else { (wear, gaze(t).0) };
+        face(f, Scene::Calm, t, wear, Pose { open, at: 40 + shiver, gap: 18, outfit: true, look: Some((x, 1)), ..FULL });
+        if low { f.art(SWEAT, 71, 24 + round((t % 1700) as f64 / 1700.0 * 22.0)) }
+        if c.night {
+            f.big_art(FLAMES[(t / 160 % 3) as usize], 94, 20, 2);
+            f.big_art(TORCH, 98, 32, 2);
+        } else { pickaxe(f, 87, 23) }
+        return;
+    }
     let st = t % 1100; // wind up, strike, rest
     let k = match st {
         0..=449 => -ease(st as f64 / 450.0),
@@ -350,8 +406,7 @@ fn minecraft(f: &mut Frame, t: i64, open: f64) {
         _ => 1.0 - ease((st - 700) as f64 / 300.0),
     };
     let hit = st > 540 && st < 900;
-    helmet(f, 4, [1, 6, 11, 16, 23], [5, 5, 5, 7, 7], 9);
-    let wear = Mood { w: 16, h: 20, pupil: (12, 14), corner: Some(2), blush: false, mouth: (MOUTH_BLOCK, MINI_SMILE), ..BASE };
+    helmet(f, 4, top, tall, 9);
     face(f, Scene::Calm, t, wear, Pose { open, at: 40, gap: 18, outfit: true, look: Some((hit as i32, 1)), ..FULL });
     pickaxe(f, round(84.0 + k * 3.0), round(20.0 + k * 3.0));
     if hit {
@@ -563,6 +618,26 @@ fn goodbye(f: &mut Frame, t: i64, open: f64) {
     for j in 0..HAND.len() { // it leans from the wrist
         f.art(&HAND[j..j + 1], 100 + round(tilt * (17 - j as i32) as f64 / 17.0), 25 + j as i32);
     }
+}
+
+/// In a call: the headset with its microphone. Crossed out when that is muted.
+fn call(f: &mut Frame, t: i64, open: f64, muted: bool) {
+    let talk = !muted && t % 5200 < 2600;
+    for x in 30..98 {
+        let u = (x as f64 + 0.5 - 64.0) / 34.0;
+        f.rect(x, round(41.0 - 24.0 * libm::sqrt(1.0 - u * u)), 1, if libm::fabs(x as f64 + 0.5 - 64.0) > 29.0 { 5 } else { 3 }, true);
+    }
+    hat(f, 64, 15);
+    let wear = Mood { w: 20, h: 22, blush: false, pupil: (12, 14), mouth: if talk && t / 170 % 3 != 0 { (MOUTH_SMALL, MINI_SMALL) } else { SMILE }, ..BASE };
+    face(f, Scene::Calm, t, wear, Pose { open, outfit: true, dy: 2, gap: 14, ..FULL });
+    for (x, line) in [(25, 33), (92, 94)] {
+        f.round(x, 28, 11, 23, 4, true);
+        f.rect(line, 31, 1, 17, false);
+    }
+    for i in 0..=18 { f.rect(29 + i, round(51.0 + 9.0 * libm::sin(i as f64 / 18.0 * PI / 2.0)), 2, 2, true) } // the boom
+    f.round(47, 57, 8, 6, 2, true);
+    f.art(if muted { MIC_OFF } else { MIC }, 110, 1);
+    if talk { for i in 0..2 { if t / 260 % 3 > i { f.art(WAVE[i as usize], 119 + i as i32 * 4, 3 - i as i32 * 2) } } }
 }
 
 fn paw(f: &mut Frame, x: i32, y: i32, w: i32, h: i32) {
@@ -926,21 +1001,54 @@ fn wasted(f: &mut Frame, a: i64) {
     if t > 90 { f.text(b"WASTED", x, 29, 3) }
 }
 
+/// He turns red, falls over like everything in there does, and goes up in smoke.
+fn you_died(f: &mut Frame, a: i64) {
+    if a < 1200 {
+        let drop = ((a - 500) as f64 / 500.0).clamp(0.0, 1.0);
+        let (n, shake) = (round(44.0 * drop * drop), if a >= 400 { 0 } else if a / 50 % 2 == 1 { 2 } else { -2 });
+        for x in [44, 84] {
+            if a < 500 { f.rect(x + shake - 8, 24, 16, 18, true); f.rect(x + shake - 5, 28, 10, 12, false) } else { cross_eye(f, x, 33, 6) }
+        }
+        f.rect(58 + shake, 54, 12, 2, true);
+        let mut g = Frame { theme: f.theme, ..Frame::default() };
+        helmet(&mut g, 28, [1, 6, 11, 16, 23], [5, 5, 5, 7, 7], 9);
+        for y in 0..(H - n) as usize { f.rows[y + n as usize] |= if shake < 0 { g.rows[y] >> 2 } else { g.rows[y] << shake } }
+        return;
+    }
+    if a < 1900 {
+        let p = (a - 1200) as f64 / 700.0;
+        let (r, up) = (round(7.0 * (1.0 - p)), round(p * 14.0));
+        let size = 1 + (r + 1) / 2;
+        for ((x, y), i) in [(34, 40), (52, 30), (64, 44), (78, 28), (92, 42)].into_iter().zip(0..) {
+            for (dx, dy) in [(0, 0), (r, -4), (-r, -6)] { f.rect(x + dx, y + dy - up + i % 2 * 3, size, size, true) }
+        }
+        return;
+    }
+    let (t, say) = (a - 1900, b"You Died!");
+    f.text(first(say, t / 60), 64 - text_width(say), 22, 2);
+    if t > 700 {
+        f.rect(24, 46, 80, 13, true);
+        f.rect(25, 47, 78, 11, false);
+        f.text(b"Respawn", 64 - text_width(b"Respawn") / 2, 49, 1);
+        if t % 1400 < 900 { for x in [26, 101] { f.rect(x, 48, 1, 9, true) } }
+    }
+}
+
 // -------------------------------------------------------------------- scenes
 const CUT: i64 = 110;
 const OPEN: i64 = 170;
 
 fn game(f: &mut Frame, name: Scene, t: i64, open: f64, seed: i64, d: &Data) {
     let modded = name != Scene::Minecraft;
-    if d.dead && modded {
-        if name == Scene::Gta { wasted(f, d.dead_age) } else { flatlined(f, d.dead_age) }
+    if d.dead {
+        match name { Scene::Gta => wasted(f, d.dead_age), Scene::Cyberpunk => flatlined(f, d.dead_age), _ => you_died(f, d.dead_age) }
         return;
     }
     let p = if d.every > 0 { t % d.every } else { LONG_AGO };
     let on_mission = modded && !d.mission.is_empty();
     let fresh = on_mission && d.mission_age < ANNOUNCE;
     // It blinks between pictures: the lids close near every change.
-    let mut near = d.profile_age.min(d.dead_age);
+    let mut near = d.profile_age.min(d.dead_age).min(d.craft_age);
     if fresh {
         near = near.min(d.mission_age).min(ANNOUNCE - d.mission_age);
     } else {
@@ -949,11 +1057,12 @@ fn game(f: &mut Frame, name: Scene, t: i64, open: f64, seed: i64, d: &Data) {
     }
     let lids = open.min(near as f64 / CUT as f64);
     if fresh { new_mission(f, name, d.mission_age, lids, d); return }
-    if (TALK_FIRST..TALK_FIRST + TALK_LAST).contains(&p) {
+    let busy = !modded && (d.craft.creeper || d.craft.low()); // no time for jokes
+    if !busy && (TALK_FIRST..TALK_FIRST + TALK_LAST).contains(&p) {
         speak(f, name, p - TALK_FIRST, lids, if d.say.is_empty() { line_for(name, t / d.every, seed).as_bytes() } else { d.say }, on_mission, d);
     } else {
         match name {
-            Scene::Minecraft => minecraft(f, t, lids),
+            Scene::Minecraft => minecraft(f, t, lids, d),
             Scene::Cyberpunk => cyberpunk(f, t, on_mission, d.wanted),
             _ => gta(f, t, lids, on_mission, d),
         }
@@ -992,6 +1101,9 @@ fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
         Scene::Controller => controller(f, t, lids(open, t)),
         Scene::Keyboard => keyboard(f, t, lids(open, t)),
         Scene::Goodbye => goodbye(f, t, lids(open, t)),
+        Scene::Call => call(f, t, lids(open, t), d.muted),
+        Scene::Pc => screens::pc(f, t, &d.pc, d.dress),
+        Scene::Notice => screens::notice(f, t, d.notice),
         Scene::Clock | Scene::Weather | Scene::Focus | Scene::Message | Scene::Alone => screens::screen(f, scene, t, &d.info, d.dress),
         _ => {
             face(f, scene, t, mood(scene), Pose { open, up: UP, no_blink: open < 1.0, ..FULL });
@@ -1010,5 +1122,10 @@ pub fn render(scene: Scene, from: Option<Scene>, t: i64, since: i64, seed: i64, 
         None => draw(&mut f, scene, since, 1.0, seed, d),
     }
     air(&mut f, t);
+    // During a game a small headset in the corner says that you are in a call.
+    if d.call && !d.dead && matches!(scene, Scene::Minecraft | Scene::Cyberpunk | Scene::Gta | Scene::Controller | Scene::Keyboard) {
+        f.rect(0, 0, 11, 11, false);
+        f.art(if d.muted { MIC_OFF } else { HEADSET }, 1, 1);
+    }
     f
 }

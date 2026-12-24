@@ -46,7 +46,7 @@ between displays, so go by the names printed on yours.
    wakes up. Later updates need no button.
 
 Press BOOTSEL while the companion is running to step through the character, the clock, the
-weather, the focus timer, and back to the character. While there is music, one press swaps
+weather, how your PC is doing, the focus timer, and back to the character. While there is music, one press swaps
 the character and the music player instead, and pressing again quickly goes on to the clock.
 It stays on the one you choose, and only the button or the app changes it.
 The button needs the app to be running. It skips the weather until you pick a town.
@@ -162,21 +162,45 @@ In the app you can change:
 - what it does in each game, and the lines it says
 - which programs give it which mood, and which apps play music
 - the clock and the weather
+- which apps may hold up a sign, and when
 - a focus timer, notes and reminders
 - brightness, night dimming, and when the screen turns off
 - the look of the app: Windows, macOS or Material You style, light or dark, and
   colours, including one for each game
 
+### PC health, notifications and Discord
+
+![PC health, notifications and calls](images/pc.png)
+
+One more press of the button shows how busy the processor, the graphics card and the memory
+are, how warm they get, and the frames per second while a game is open. Grodd sweats along.
+Windows does not tell how warm the processor is, so that number needs
+[Libre Hardware Monitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
+to run with its Remote Web Server on. Windows itself counts the frames, so nothing is added
+to the game, but it only lets some accounts do that. PC Health in the app has a
+button that adds yours, if it is needed.
+
+When an app shows a notification, Grodd holds up a sign with the name of that app. During a
+call in Discord, or in Vesktop and others like it, it wears a headset. The microphone on it is
+crossed out when it is muted in Windows. Discord does not tell if you muted yourself with
+its own button, so that does not show.
+
+### What it looks at
+
 The app looks at the names of open programs and window titles, and they stay on your
-PC. To find the beat it listens to the sound of your music app or browser, only while music plays
+PC. Of a notification it takes the name of the app, and never what it says. It knows that you
+are in a call because Discord has the microphone open, and does not open it itself.
+ To find the beat it listens to the sound of your music app or browser, only while music plays
 (on Windows 10, to everything your speakers play). It never uses the microphone.
 It remembers the speed and beats of each song in `songs.json` next to the settings, under
 a code instead of its name, so it is on the beat right away the next time. Music has
-buttons for half and double speed, and to switch the memory off or empty it. It uses the internet for two things. The weather comes from
+buttons for half and double speed, and to switch the memory off or empty it. 
+It uses the internet for three things. The weather comes from
 [Open-Meteo.com](https://open-meteo.com), and only once you search for a town. Open-Meteo gets what you search for, the town's
 position and your internet address. It asks GitHub for a
 new version when it starts, every few hours, when you open General and when you press
-Check for updates. Settings are kept in
+Check for updates. And when you install a game mod that needs something you do not have,
+it gets that too, from GitHub or fabricmc.net, after asking you. Settings are kept in
 `%LOCALAPPDATA%\Grodd`.
 
 GTA 6 is recognised when it runs through VODKA. The launcher alone does not
@@ -186,7 +210,7 @@ count. GTA V and GTA IV use the same outfit.
 
 ![Missions and deaths](images/missions-and-deaths.png)
 
-Two small mods tell the companion about your game while you play. They only
+Small mods tell the companion about your game while you play. They only
 read, and change nothing. It shows your stars, announces a new mission, keeps
 its name at the bottom right, and dies when you do.
 
@@ -197,14 +221,31 @@ Professional, and more violent at every step down to Irredeemable.
 
 ![Flatlined](images/death-cyberpunk.gif) ![Wasted](images/death-gta.gif)
 
-| Game | Needs | Stars |
+| Game | Needs | Shows |
 | --- | --- | --- |
-| Cyberpunk 2077 | Cyber Engine Tweaks | 5 |
-| GTA 6 | VODKA with VISE scripts | 6 |
+| Cyberpunk 2077 | [Cyber Engine Tweaks](https://github.com/maximegmd/CyberEngineTweaks) | 5 stars, jobs, deaths |
+| GTA 6 | VODKA with [VISE](https://github.com/letilav0/VISE) | 6 stars, missions, deaths |
+| Minecraft for Java | Fabric, Quilt, Forge or NeoForge | hearts, night, creepers, deaths |
 
-Install or remove them under Games in the app. Without the mods, only the outfits
-and lines are shown. Cyber Engine Tweaks must support your game version: after a
+Install or remove them under Games in the app. If Cyber Engine Tweaks, VISE or a mod loader
+is missing, the app asks, and then downloads the newest one from its makers and installs it.
+It only adds files, and never replaces yours. VODKA you have to get yourself.
+Without the mods, only the outfits and lines are shown. Cyber Engine Tweaks must support your game version: after a
 game update, update it too.
+
+### Minecraft
+
+![Minecraft](images/minecraft.png)
+
+One file works with all four mod loaders. The app finds Minecraft in Prism Launcher, MultiMC,
+PolyMC, CurseForge, the Modrinth App, ATLauncher, GDLauncher, Technic, the FTB App and
+Minecraft's own launcher, and puts it in every one that has a mod loader. If only
+Minecraft's own launcher is there, without any, the app can add Fabric to it. For anything
+else, press Show the file and put that in the `mods` folder.
+
+It has been played with Fabric, Forge and NeoForge in Minecraft 26.3. It is made to work in
+older versions, from 1.7.10, and with Quilt too, but nobody has tried those yet.
+`node tools/minecraft.js` builds it from `mods/minecraft/`, and needs a JDK.
 
 ### Themes
 
@@ -217,7 +258,8 @@ The weather on the screen can be picked by itself too: sunshine, a clear night, 
 fog, rain, thunder, snow, hail, wind or falling leaves, with any theme or none. A switch
 makes it match the weather outside, once you have picked a town.
 
-A Pico needs firmware 2.34 for all this, and 2.35 to wave goodbye. An Arduino needs nothing new.
+A Pico needs firmware 2.34 for all this, 2.35 to wave goodbye, and 2.39 for PC health,
+notifications, calls and Minecraft's hearts. An Arduino needs nothing new.
 
 ## Design rules
 

@@ -310,3 +310,7 @@ dialog .list { overflow-y: auto; padding: 0 18px } dialog footer { display: flex
 .guide footer { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 8px }
 .dots { order: -1; flex: 0 0 100%; display: flex; justify-content: center; gap: 7px } .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--soft); opacity: .35 } .dots .on { background: var(--accent); opacity: 1 }
 #toast { z-index: 6 }
+
+/* How busy a part of the PC is. */
+.load { width: 120px; height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, currentColor 16%, transparent); }
+.load i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .4s; }
