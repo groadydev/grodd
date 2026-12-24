@@ -24,7 +24,7 @@ const TITLES = ['X', 'The Rescue', 'Nocturne Op55N1', 'WWWWWWWWWWWWWWWWWWWWWWWW'
 for (const s of ['boot', ...C.MOODS]) for (let t = 0; t < 13000; t += 37) add(s, t, t);
 for (const s of C.OUTFITS) for (let t = 0; t < 34000; t += 41) add(s, t, t);
 for (let seed = 0; seed < 90; seed++) for (const turn of [0, 3]) add('minecraft', 0, turn * 30000 + 6500, { seed: seed * 7919 });
-for (const [from, to] of [['calm', 'gta'], ['gta', 'calm'], ['minecraft', 'asleep'], ['love', 'cyberpunk'], ['happy', 'sad']])
+for (const [from, to] of [['calm', 'gta'], ['gta', 'calm'], ['minecraft', 'asleep'], ['love', 'cyberpunk'], ['batman', 'gta'], ['calm', 'batman'], ['fortnite', 'batman'], ['happy', 'fortnite'], ['happy', 'sad']])
   for (let s = 0; s < 400; s += 7) add(to, 5000 + s, s, { from });
 for (const s of C.DEATHS) {
   for (let w = 0; w <= C.MAX_STARS[s]; w++) for (const t of [1000, 5000]) add(s, t, t, { data: { wanted: w } });

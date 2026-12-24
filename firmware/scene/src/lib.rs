@@ -25,7 +25,7 @@ use words::{mission_lines, wrap};
 pub const LONG_AGO: i64 = 1 << 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Music, Player, Controller, Keyboard, Clock, Weather, Focus, Message, Alone, Goodbye, Pc, Notice, Call }
+pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Batman, Fortnite, Music, Player, Controller, Keyboard, Clock, Weather, Focus, Message, Alone, Goodbye, Pc, Notice, Call }
 
 impl Scene {
     pub fn from_name(name: &str) -> Option<Scene> {
@@ -33,7 +33,7 @@ impl Scene {
         Some(match name {
             "boot" => Boot, "calm" => Calm, "happy" => Happy, "curious" => Curious, "surprised" => Surprised,
             "love" => Love, "sad" => Sad, "focused" => Focused, "asleep" => Asleep,
-            "minecraft" => Minecraft, "cyberpunk" => Cyberpunk, "gta" => Gta,
+            "minecraft" => Minecraft, "cyberpunk" => Cyberpunk, "gta" => Gta, "batman" => Batman, "fortnite" => Fortnite,
             "music" => Music, "player" => Player, "controller" => Controller, "keyboard" => Keyboard,
             "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message, "alone" => Alone, "goodbye" => Goodbye,
             "pc" => Pc, "notice" => Notice, "call" => Call,
@@ -594,6 +594,40 @@ fn gta(f: &mut Frame, t: i64, open: f64, open_line: bool, d: &Data) {
     if open_line { f.lift(3) }
 }
 
+/// Batman's eyes are white, and slant. Lids close them from above.
+fn bat_eyes(f: &mut Frame, cx: i32, y: i32, open: f64, art: Art, gap: i32) {
+    let (n, w) = (art.len() as i32, art[0].len() as i32);
+    let cut = round((1.0 - open) * n as f64).min(n - 1);
+    for (row, y) in art.iter().zip(y..).skip(cut as usize) {
+        for (c, i) in row.bytes().zip(0..) {
+            if c == b'#' { f.set(cx - gap - w + i, y, true); f.set(cx + gap + w - 1 - i, y, true) }
+        }
+    }
+}
+
+/// Still, watching, and now and then he narrows his eyes.
+fn batman(f: &mut Frame, t: i64, open: f64) {
+    hat(f, 64, 18);
+    f.picture(&COWL, 0);
+    bat_eyes(f, 64 + gaze(t).0.signum(), 28, open, if (4201..5600).contains(&(t % 6400)) { BAT_SQUINT } else { BAT_EYE }, 6);
+}
+
+/// Fortnite: holds a SCAR, and fires a burst now and then.
+fn fortnite(f: &mut Frame, t: i64, open: f64) {
+    let q = t % 5200 - 3600;
+    let shot = (0..480).contains(&q) && q % 160 < 70;
+    let (gx, gy) = (if shot { 66 } else { 69 }, 32 + sway(t, 2400, 0.9) - shot as i32);
+    let wear = Mood { top: if q > -300 && q < 700 { 0.4 } else { 0.15 }, w: 20, h: 26, pupil: (12, 14), blush: false, mouth: SMIRK, ..BASE };
+    face(f, Scene::Calm, t, wear, Pose { open, at: 35, gap: 17, look: Some((2, 0)), ..FULL });
+    f.art(SCAR, gx, gy);
+    for (x, y) in [(gx + 12, gy + 11), (gx + 35, gy + 8)] { // the hands
+        f.round(x - 1, y - 1, 11, 9, 4, false);
+        f.round(x, y, 9, 7, 3, true);
+        for dy in [2, 4] { f.rect(x + 4, y + dy, 4, 1, false) }
+    }
+    if shot { f.art(FLASH, gx + 52, gy + 2) }
+}
+
 // ---------------------------------------------------------------------- acts
 /// How far the head is down: all the way on the beat, up in between. Without a
 /// known beat it only sways a little.
@@ -859,6 +893,15 @@ fn small(f: &mut Frame, game: Scene, t: i64, open: f64, talking: bool, d: &Data)
             hat(f, 21, 15);
             f.picture(if talking { &JOHNNY_TALKS } else { &JOHNNY }, 0);
         }
+        Scene::Batman => {
+            hat(f, 21, 30);
+            f.picture(if talking { &SMALL_COWL_TALKS } else { &SMALL_COWL }, 0);
+            bat_eyes(f, 21, 36, open, BAT_MINI, 3);
+        }
+        Scene::Fortnite => {
+            let wear = Mood { top: 0.1, mouth: if talking { SMALL } else { SMIRK }, ..BASE };
+            face(f, Scene::Calm, t, wear, Pose { look: Some((0, 0)), ..pose });
+        }
         _ => {
             let p = d.profile.and_then(|p| PROFILES.get(p as usize));
             let burning = p.is_some_and(|p| p.fire);
@@ -877,7 +920,7 @@ fn small(f: &mut Frame, game: Scene, t: i64, open: f64, talking: bool, d: &Data)
 /// Random lines step through the list by a stride picked from the seed, so
 /// nothing repeats until every line has been used.
 fn line_for(game: Scene, turn: i64, seed: i64) -> &'static str {
-    let say = match game { Scene::Minecraft => SAY_MINECRAFT, Scene::Cyberpunk => SAY_CYBERPUNK, _ => SAY_GTA };
+    let say = match game { Scene::Minecraft => SAY_MINECRAFT, Scene::Cyberpunk => SAY_CYBERPUNK, Scene::Batman => SAY_BATMAN, Scene::Fortnite => SAY_FORTNITE, _ => SAY_GTA };
     let n = say.len() as i64;
     let i = if game == Scene::Minecraft { (seed + turn * (1 + seed % (n - 1))) % n } else { turn % n };
     say[i as usize]
@@ -897,7 +940,7 @@ fn bubble(f: &mut Frame) {
 fn speak(f: &mut Frame, game: Scene, t: i64, open: f64, text: &[u8], open_line: bool, d: &Data) {
     let (lines, typed) = (wrap(text), t / 70);
     small(f, game, t, open, typed < text.len() as i64 && t / 140 % 2 == 0, d);
-    let who = match game { Scene::Minecraft => WHO_MINECRAFT, Scene::Cyberpunk => WHO_CYBERPUNK, _ => WHO_GTA };
+    let who = match game { Scene::Minecraft => WHO_MINECRAFT, Scene::Cyberpunk => WHO_CYBERPUNK, Scene::Batman => WHO_BATMAN, Scene::Fortnite => WHO_FORTNITE, _ => WHO_GTA };
     f.text(if d.who.is_empty() { who.as_bytes() } else { d.who }, PX, 5, 1);
     bubble(f);
     let width = text_width(text) * 2;
@@ -1039,8 +1082,8 @@ const CUT: i64 = 110;
 const OPEN: i64 = 170;
 
 fn game(f: &mut Frame, name: Scene, t: i64, open: f64, seed: i64, d: &Data) {
-    let modded = name != Scene::Minecraft;
-    if d.dead {
+    let modded = matches!(name, Scene::Cyberpunk | Scene::Gta);
+    if d.dead && (modded || name == Scene::Minecraft) {
         match name { Scene::Gta => wasted(f, d.dead_age), Scene::Cyberpunk => flatlined(f, d.dead_age), _ => you_died(f, d.dead_age) }
         return;
     }
@@ -1057,13 +1100,15 @@ fn game(f: &mut Frame, name: Scene, t: i64, open: f64, seed: i64, d: &Data) {
     }
     let lids = open.min(near as f64 / CUT as f64);
     if fresh { new_mission(f, name, d.mission_age, lids, d); return }
-    let busy = !modded && (d.craft.creeper || d.craft.low()); // no time for jokes
+    let busy = name == Scene::Minecraft && (d.craft.creeper || d.craft.low()); // no time for jokes
     if !busy && (TALK_FIRST..TALK_FIRST + TALK_LAST).contains(&p) {
         speak(f, name, p - TALK_FIRST, lids, if d.say.is_empty() { line_for(name, t / d.every, seed).as_bytes() } else { d.say }, on_mission, d);
     } else {
         match name {
             Scene::Minecraft => minecraft(f, t, lids, d),
             Scene::Cyberpunk => cyberpunk(f, t, on_mission, d.wanted),
+            Scene::Batman => batman(f, t, lids),
+            Scene::Fortnite => fortnite(f, t, lids),
             _ => gta(f, t, lids, on_mission, d),
         }
     }
@@ -1095,7 +1140,7 @@ fn lids(open: f64, t: i64) -> f64 {
 fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
     match scene {
         Scene::Boot => boot(f, t),
-        Scene::Minecraft | Scene::Cyberpunk | Scene::Gta => game(f, scene, t, lids(open, t), seed, d),
+        Scene::Minecraft | Scene::Cyberpunk | Scene::Gta | Scene::Batman | Scene::Fortnite => game(f, scene, t, lids(open, t), seed, d),
         Scene::Music => music(f, t, lids(open, t), d),
         Scene::Player => music_player(f, t, d),
         Scene::Controller => controller(f, t, lids(open, t)),
@@ -1123,7 +1168,7 @@ pub fn render(scene: Scene, from: Option<Scene>, t: i64, since: i64, seed: i64, 
     }
     air(&mut f, t);
     // During a game a small headset in the corner says that you are in a call.
-    if d.call && !d.dead && matches!(scene, Scene::Minecraft | Scene::Cyberpunk | Scene::Gta | Scene::Controller | Scene::Keyboard) {
+    if d.call && !d.dead && matches!(scene, Scene::Minecraft | Scene::Cyberpunk | Scene::Gta | Scene::Batman | Scene::Fortnite | Scene::Controller | Scene::Keyboard) {
         f.rect(0, 0, 11, 11, false);
         f.art(if d.muted { MIC_OFF } else { HEADSET }, 1, 1);
     }

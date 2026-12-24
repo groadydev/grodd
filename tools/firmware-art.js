@@ -10,7 +10,7 @@ glyphs[0] = [0, 0, 0];                                     // space
 out.push(`pub const FONT: [&[u8]; ${glyphs.length}] = [${glyphs.map(g => `&[${g}]`).join(', ')}];`);
 for (const k in A.MOUTH) art(`MOUTH_${k.toUpperCase()}`, A.MOUTH[k]);
 for (const k in A.MINI_MOUTH) art(`MINI_${k.toUpperCase()}`, A.MINI_MOUTH[k]);
-for (const k of ['BOLT', 'HEART', 'NOTE', 'PLAY', 'PAUSE', 'STAR', 'PISTOL', 'HELMET', 'PICKAXE', 'FLASH', 'DROP', 'CREEPER', 'TORCH', 'MIC', 'MIC_OFF', 'HEADSET', 'SWEAT']) art(k, A[k]);
+for (const k of ['BOLT', 'HEART', 'NOTE', 'PLAY', 'PAUSE', 'STAR', 'PISTOL', 'HELMET', 'PICKAXE', 'FLASH', 'DROP', 'CREEPER', 'TORCH', 'MIC', 'MIC_OFF', 'HEADSET', 'SWEAT', 'BAT_EYE', 'BAT_SQUINT', 'BAT_MINI', 'SCAR']) art(k, A[k]);
 A.FIRE.forEach((r, i) => art(`FIRE_${i}`, r));
 for (const k of ['HEARTS', 'FLAMES', 'WAVE']) out.push(`pub const ${k}: [Art; ${A[k].length}] = [${A[k].map(rows)}];`);
 A.NOTES.forEach((r, i) => art(`NOTES_${i}`, r));
@@ -30,6 +30,7 @@ const glass = draw(f => { f.px.fill(1); A.aviators(f, 64, 20, 0, true); for (let
 picture('AVIATORS', lit, 20, 45); picture('GLASS', glass, 20, 45);
 picture('BEARD', draw(f => A.beard(f, 64))); picture('BEARD_DEAD', draw(f => A.beard(f, 64, true)));
 picture('JOHNNY', draw(f => A.SMALL.cyberpunk(f, 0, 1, null, null))); picture('JOHNNY_TALKS', draw(f => A.SMALL.cyberpunk(f, 0, 1, 'small', null)));
+picture('COWL', draw(f => A.cowl(f, 64, 0, 1))); picture('SMALL_COWL', draw(f => A.cowl(f, 21, 19, 0.6))); picture('SMALL_COWL_TALKS', draw(f => A.cowl(f, 21, 19, 0.6, 'open')));
 // What it wears for some music. Pictures with nothing in them are left out.
 const hex = f => { const r = []; for (let y = 0; y < C.H; y++) { let v = 0n; for (let x = 0; x < C.W; x++) if (f.px[y * C.W + x]) v |= 1n << BigInt(x); r.push(v); } return r.some(Boolean) ? `&[${r.map(v => '0x' + v.toString(16)).join(', ')}]` : '&[]'; };
 out.push(`pub static DRESSES: [crate::Dress; ${Object.keys(A.LOOK).length}] = [`);

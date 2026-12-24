@@ -9,7 +9,7 @@ use windows_sys::Win32::Devices::Communication::{PurgeComm, SetCommTimeouts, COM
 // The IDs, serial number and version set in firmware/pico/src/main.rs.
 const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD";
 const SERIALS: [&str; 2] = ["GRODD", "DESKTOPCOMPANION"]; // the second one up to firmware 2.20
-const FIRMWARE: u16 = 0x0239;
+const FIRMWARE: u16 = 0x0240;
 const IMAGE: &[u8] = include_bytes!("../../firmware/grodd.uf2");
 
 /// What to send. firmware/scene/src/companion.rs reads it.
@@ -19,6 +19,7 @@ pub fn lines(s: &State, now: f64, version: u16) -> String {
     let (soon, period) = s.beat.map_or((0, 0), |(at, every)| (((at - now).rem_euclid(every) * 1000.0) as i64, (every * 1000.0).round() as i64));
     let scene = match &*s.scene { // what older firmware does not know yet
         "goodbye" if version < 0x0235 => "sad",
+        "batman" | "fortnite" if version < 0x0240 => "controller",
         "pc" if version < 0x0239 => "clock",
         "notice" if version < 0x0239 => "message",
         "call" if version < 0x0239 => "calm",

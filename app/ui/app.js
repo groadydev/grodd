@@ -136,7 +136,7 @@ const seconds = list => list.map(n => [n, n < 60 ? `${n} seconds` : n === 60 ? '
 
 // ---------------------------------------------------------------- the face
 const cap = s => s[0].toUpperCase() + s.slice(1);
-const NAMES = { minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', asleep: 'Asleep', boot: 'Wake up', message: 'Note', focus: 'Focus', controller: 'Controller', keyboard: 'Keyboard and mouse', music: 'Nodding to music', pc: 'PC', notice: 'Notification', call: 'In a call', other: 'Other games' };
+const NAMES = { minecraft: 'Minecraft', cyberpunk: 'Cyberpunk', gta: 'GTA', batman: 'Batman', fortnite: 'Fortnite', asleep: 'Asleep', boot: 'Wake up', message: 'Note', focus: 'Focus', controller: 'Controller', keyboard: 'Keyboard and mouse', music: 'Nodding to music', pc: 'PC', notice: 'Notification', call: 'In a call', other: 'Other games' };
 const label = s => NAMES[s] || cap(s);
 const MOODS = [...C.MOODS];
 function paint(canvas, frame, { level = 100, off = false, invert = false } = {}) {
@@ -260,7 +260,7 @@ async function hold(scene) {
 // ------------------------------------------------------------------- pages
 let tab = 'moods', gameTab = 'cyberpunk';
 const redraw = () => show(current, true);
-const OUTFITS = ['cyberpunk', 'gta', 'minecraft'], PLAYS = ['controller', 'keyboard'];
+const OUTFITS = ['cyberpunk', 'gta', 'minecraft', 'batman', 'fortnite'], PLAYS = ['controller', 'keyboard'];
 // Release notes, as plain elements. If they have a section about what is new, only that.
 function notes(text) {
   const parts = text.replace(/\r/g, '').split(/^(?=## )/m), fresh = parts.filter(p => /^## New\b/i.test(p));
@@ -310,7 +310,7 @@ const PAGES = {
       flip('Job name', 'mission'),
       h('label', {}, 'Health', menu([20, 13, 6, 3].map(n => [n, `${n / 2} hearts`]), () => demo.health, pick('health'))), flip('Night', 'night'), flip('Creeper', 'creeper'),
       button('Die', () => { demo.dead = !demo.dead; hold(live.pinned); }));
-    updates.push(() => { const p = live?.pinned; tries.hidden = !OUTFITS.includes(p); [...tries.children].forEach((x, i) => { x.hidden = i === 6 ? false : i > 2 ? p !== 'minecraft' : p === 'minecraft' || i === 1 && p !== 'gta'; }); tries.lastChild.textContent = demo.dead ? 'Come back' : 'Die'; });
+    updates.push(() => { const p = live?.pinned; tries.hidden = !OUTFITS.includes(p) || p === 'batman' || p === 'fortnite'; [...tries.children].forEach((x, i) => { x.hidden = i === 6 ? false : i > 2 ? p !== 'minecraft' : p === 'minecraft' || i === 1 && p !== 'gta'; }); tries.lastChild.textContent = demo.dead ? 'Come back' : 'Die'; });
     const say = h('input', { type: 'text', class: 'field wide', maxLength: 48, placeholder: 'Write a note for the screen', 'aria-label': 'Note' });
     return [
       h('div', { class: 'hero' }, h('button', { type: 'button', class: 'device', title: 'Next screen', 'aria-label': 'Next screen', onclick: () => press() }, h('span', { class: 'glass' }, h('canvas', { class: 'live', width: 768, height: 384 }))),
@@ -336,12 +336,12 @@ const PAGES = {
       group(null, [row('Is a game missing?', button('Open Programs', () => open('programs')), { sub: 'Add it there and choose Other game. Choose a mood instead for a program that is no game' })])];
     const rows = [toggle('Dress up while I play', p + '.on')];
     if (g === 'minecraft') rows.push(toggle('Hearts', p + '.hearts', { sub: 'How much health you have left', when: on }), toggle('React to danger', p + '.react', { sub: 'A torch at night, and a fright when a creeper hisses next to you', when: on }), toggle('Die when I die', p + '.death', { when: on }));
-    else {
+    else if (mod) {
       rows.push(toggle('Wanted stars', p + '.stars', { when: on }));
       if (g === 'gta') rows.push(toggle('Criminal Profile', p + '.profile', { sub: 'Calmer as a Professional, wilder at every step down', when: on }));
       rows.push(toggle('Job name', p + '.mission', { when: on }), toggle('Announce new jobs', p + '.announce', { when: () => on() && at(S, p).mission }), toggle('Die when I die', p + '.death', { when: on }));
     }
-    const out = [tabs, group(null, rows)];
+    const out = [tabs, group(null, rows, g === 'batman' ? 'For any game with Batman in its name: the Arkham games, Telltale\'s, the LEGO ones and those that are still to come.' : undefined)];
     if (mod) {
       const act = h('span', { class: 'end' }), m = () => mods.find(x => x.name === mod) || {};
       const craft = g === 'minecraft', job = () => live?.jobs?.[mod] || {}, spots = () => m().places || [], left = () => spots().filter(x => !x.installed);
@@ -389,7 +389,7 @@ const PAGES = {
     });
     const said = h('section', {}, h('h2', {}, 'Lines'), list, h('p', { class: 'foot' }, 'One is picked at random each time. Up to three short rows fit in the bubble.'));
     updates.push(() => { said.hidden = !talks(); });
-    const room = g === 'minecraft' ? 70 : g === 'gta' ? 28 : 36;
+    const room = g === 'minecraft' ? 70 : g === 'gta' ? 28 : mod ? 36 : 70;
     out.push(group('Talking', [toggle('Say something now and then', p + '.speak', { when: on }),
       row('Name', field(() => at(S, p).who, v => C.textWidth(v.trim()) <= room ? set(p + '.who', v) : (toast('That name is too wide for the screen'), refresh()), { maxLength: 16 }), { when: talks }),
       popup('How often', 'talk_seconds', seconds([10, 15, 20, 30, 45, 60, 120, 300, 600]), { sub: 'The same for every game', when: talks })]), said);

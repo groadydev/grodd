@@ -152,7 +152,8 @@ taskbar. To quit, right-click the icon there.
 The companion dresses up while a game is open, concentrates when you are in a code
 editor, and falls asleep after five minutes without keyboard or mouse input. It also
 talks: Johnny's lines in Cyberpunk, a random splash text in Minecraft, and "Okay",
-"Cool" and "Yeah" in GTA.
+"Cool" and "Yeah" in GTA. In any game with Batman in its name it wears his mask,
+and in Fortnite it holds a SCAR.
 
 In any other game it plays along, with a controller or with a keyboard and mouse,
 whichever you use. When music plays, it puts on headphones and nods to the beat.
@@ -277,15 +278,16 @@ The weather on the screen can be picked by itself too: sunshine, a clear night, 
 fog, rain, thunder, snow, hail, wind or falling leaves, with any theme or none. A switch
 makes it match the weather outside, once you have picked a town.
 
-A Pico needs firmware 2.34 for all this, 2.35 to wave goodbye, and 2.39 for PC health,
-notifications, calls and Minecraft's hearts. An Arduino needs program 4 for its
+A Pico needs firmware 2.34 for all this, 2.35 to wave goodbye, 2.39 for PC health,
+notifications, calls and Minecraft's hearts, and 2.40 for Batman
+and Fortnite. An Arduino needs program 4 for its
 games, and nothing new for the rest.
 
 ## Design rules
 
 - 128x64, 1 bit per pixel. No greys: the blush is a checkerboard.
 - Rows 0-15 hold hats, labels and accents. Rows 16-63 hold the face or
-  content. Only the Minecraft helmet and some faces for music cross the line, so
+  content. Only the Minecraft helmet, Batman's mask and some faces for music cross the line, so
   two-tone yellow/blue panels work too.
 - At most 30% of the pixels are lit, to go easy on an OLED. Several faces at once,
   for songs by more than one artist, can reach about half.

@@ -6,13 +6,14 @@ use std::{fs::File, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}};
 struct Game { scene: &'static str, name: &'static str, exe: &'static [&'static str], title: &'static str, report: &'static str }
 
 /// The games it knows. `report` is the file its mod writes, next to the program.
-const GAMES: [Game; 5] = [
+const GAMES: [Game; 6] = [
     Game { scene: "minecraft", name: "Minecraft", exe: &["javaw.exe", "java.exe"], title: "minecraft", report: "" },
     Game { scene: "minecraft", name: "Minecraft", exe: &["Minecraft.Windows.exe"], title: "", report: "" },
     Game { scene: "cyberpunk", name: "Cyberpunk 2077", exe: &["Cyberpunk2077.exe"], title: "",
         report: "plugins/cyber_engine_tweaks/mods/companion_wanted/state.txt" },
     Game { scene: "gta", name: "GTA", exe: &["GTA5.exe", "GTA5_Enhanced.exe", "GTA5 Enhanced.exe", "GTAIV.exe"], title: "", report: "" },
     Game { scene: "gta", name: "GTA 6", exe: &["vodka.exe", "game_scarlett_master.exe"], title: "", report: "vise.log" },
+    Game { scene: "fortnite", name: "Fortnite", exe: &["FortniteClient*.exe"], title: "", report: "" },
 ];
 
 /// Where the shops put their games, and what is in there without being one.
@@ -35,6 +36,35 @@ pub fn music_app(s: &Settings, exe: &str) -> Option<String> {
         .or_else(|| MUSIC.iter().find(|m| known(m.1)).map(|m| m.0.to_string()))
 }
 
+/// The Batman games: Asylum, City, Origins, Knight, Telltale's, and the LEGO ones.
+const BATMAN: [&str; 3] = ["ShippingPC-BmGame.exe", "Batman*.exe", "LEGOBatman*.exe"];
+
+/// Does this program look like a game?
+fn is_game(seen: &Seen, w: &Program) -> bool {
+    let known = |pattern: &&str| fits(pattern.as_bytes(), w.exe.as_bytes());
+    let folder = format!("{}\\", w.folder.to_lowercase());
+    !NOT_GAMES.iter().any(known) && (GAME_FILES.iter().any(known) || SHOPS.iter().any(|shop| folder.contains(shop))
+        || seen.games.iter().any(|g| g.eq_ignore_ascii_case(&format!("{}\\{}", w.folder, w.exe))))
+}
+
+/// Any game with Batman in its name, also one that came out after this was written.
+fn batman(s: &Settings, seen: &Seen, w: &Program) -> bool {
+    let known = |pattern: &str| fits(pattern.as_bytes(), w.exe.as_bytes());
+    let named = |text: &str| text.to_lowercase().contains("batman");
+    let name = named(&w.exe) || named(&w.title) || named(&w.folder);
+    // What you say about a program goes before what it looks like.
+    match s.list("programs").iter().find(|p| known(p["exe"].as_str().unwrap_or(""))) {
+        Some(p) => p["scene"] == "game" && name,
+        None => !NOT_GAMES.iter().any(|e| known(e)) && BATMAN.iter().any(|e| known(e)) || name && is_game(seen, w),
+    }
+}
+
+/// What to call a game: its title, unless that is empty or very long.
+fn name_of(w: &Program) -> String {
+    let title = w.title.trim();
+    if title.is_empty() || title.chars().count() > 40 { w.exe.rsplit_once('.').map_or(&*w.exe, |e| e.0) } else { title }.to_string()
+}
+
 /// The name of an open game that has no outfit of its own.
 pub fn other_game(s: &Settings, seen: &Seen) -> Option<(String, u32)> {
     if !s.on("games.other.on") { return None }
@@ -44,12 +74,8 @@ pub fn other_game(s: &Settings, seen: &Seen) -> Option<(String, u32)> {
         if let Some(p) = s.list("programs").iter().find(|p| known(p["exe"].as_str().unwrap_or(""))) {
             return (p["scene"] == "game").then(|| (p["name"].as_str().unwrap_or("").to_string(), w.process));
         }
-        if GAMES.iter().any(|g| g.exe.iter().any(|e| known(e))) || NOT_GAMES.iter().any(|e| known(e)) { return None }
-        let folder = format!("{}\\", w.folder.to_lowercase());
-        let is = GAME_FILES.iter().any(|e| known(e)) || SHOPS.iter().any(|shop| folder.contains(shop))
-            || seen.games.iter().any(|g| g.eq_ignore_ascii_case(&format!("{}\\{}", w.folder, w.exe)));
-        let title = w.title.trim();
-        is.then(|| (if title.is_empty() || title.chars().count() > 40 { w.exe.rsplit_once('.').map_or(&*w.exe, |e| e.0) } else { title }.to_string(), w.process))
+        if GAMES.iter().any(|g| g.exe.iter().any(|e| known(e))) { return None }
+        is_game(seen, w).then(|| (name_of(w), w.process))
     })
 }
 
@@ -86,6 +112,7 @@ pub fn pick(s: &Settings, seen: &Seen) -> Doing {
         if let Some((scene, name)) = own(w, &OUTFITS).filter(|(scene, _)| on(scene)) {
             return game(doing(&scene, format!("Playing {name}"), None), w.process);
         }
+        if on("batman") && batman(s, seen, w) { return game(doing("batman", format!("Playing {}", name_of(w)), None), w.process) }
     }
     if let Some((name, process)) = other_game(s, seen) {
         // A controller counts until the keyboard or mouse has had a few seconds to itself.
@@ -171,6 +198,8 @@ mod tests {
             ("only the VODKA launcher", Some(("vodka-launcher.exe", "VODKA")), vec![], 0.0, "calm"),
             ("GTA 6 trailer in a browser", Some(("firefox.exe", "Grand Theft Auto VI Trailer")), vec![], 0.0, "calm"),
             ("two games, the front one wins", Some(("GTA5.exe", "")), vec![java], 0.0, "gta"),
+            ("Fortnite", Some(("FortniteClient-Win64-Shipping.exe", "Fortnite  ")), vec![], 0.0, "fortnite"),
+            ("only its launcher", Some(("FortniteLauncher.exe", "")), vec![], 0.0, "calm"),
             ("coding", Some(("code.exe", "main.py")), vec![], 0.0, "focused"),
             ("a pattern", Some(("Godot_v4.3.exe", "")), vec![], 0.0, "focused"),
             ("away from an editor", Some(("Code.exe", "")), vec![], 300.0, "asleep"),
@@ -179,6 +208,36 @@ mod tests {
             let seen = Seen { front: front.map(|(e, t)| program(e, t)), open: open.into_iter().map(|(e, t)| program(e, t)).collect(), idle, ..Seen::default() };
             assert_eq!(pick(&Settings::default(), &seen).scene, want, "{what}");
         }
+    }
+
+    #[test]
+    fn batman_games() {
+        let steam = |folder: &str, exe: &str, title: &str| Program { exe: exe.into(), title: title.into(), folder: format!(r"D:\Steam\steamapps\common\{folder}"), process: 7 };
+        let own = Settings::default().with(&serde_json::json!({"programs": [{"name": "Snes9x", "exe": "snes9x.exe", "scene": "game"}, {"name": "Batman notes", "exe": "batman-notes.exe", "scene": "focused"}]}));
+        for (w, want) in [
+            (steam(r"Batman Arkham Asylum GOTY\Binaries", "ShippingPC-BmGame.exe", "Batman: Arkham Asylum"), "batman"),
+            (steam(r"Batman Arkham City GOTY\Binaries\Win32", "BatmanAC.exe", ""), "batman"),
+            (steam(r"Batman Arkham Origins\SinglePlayer\Binaries\Win32", "BatmanOrigins.exe", ""), "batman"),
+            (steam(r"Batman Arkham Knight\Binaries\Win64", "BatmanAK.exe", "Batman: Arkham Knight"), "batman"),
+            (steam(r"Batman Arkham VR\Binaries", "Game-Win64-Shipping.exe", ""), "batman"),
+            (steam("LEGO Batman 3", "LEGOBatman3_DX11.exe", ""), "batman"),
+            (steam("A new one", "Dark-Win64-Shipping.exe", "LEGO Batman: Something New"), "batman"),
+            (steam(r"Batman Arkham City GOTY\Binaries\Win32", "BmLauncher.exe", "Batman: Arkham City"), "calm"),
+            (Program { folder: r"C:\old".into(), ..steam("", "BatmanAK.exe", "") }, "batman"),
+            (program("snes9x.exe", "Batman Returns - Snes9x"), "batman"),
+            (program("snes9x.exe", "Super Metroid - Snes9x"), "keyboard"),
+            (program("chrome.exe", "Batman: Arkham Knight - Wikipedia"), "calm"),
+            (program("batman-notes.exe", "Plot"), "focused"),
+            (steam("Hearts of Iron IV", "hoi4.exe", "Hearts of Iron IV"), "keyboard"),
+        ] {
+            let seen = Seen { front: Some(w), ..Seen::default() };
+            assert_eq!(pick(&own, &seen).scene, want, "{:?}", seen.front.as_ref().map(|w| (&w.exe, &w.title)));
+        }
+        let knight = Seen { front: Some(steam("Batman Arkham Knight", "BatmanAK.exe", "Batman: Arkham Knight")), ..Seen::default() };
+        assert_eq!(pick(&own, &knight).reason, "Playing Batman: Arkham Knight");
+        let behind = Seen { front: Some(program("chrome.exe", "A guide")), open: vec![knight.front.clone().unwrap()], ..Seen::default() };
+        assert_eq!(pick(&own, &behind).scene, "batman", "it keeps the mask on behind a browser");
+        assert_eq!(pick(&own.with(&serde_json::json!({"games": {"batman": {"on": false}}})), &knight).scene, "keyboard", "without the mask it is a game like any other");
     }
 
     #[test]

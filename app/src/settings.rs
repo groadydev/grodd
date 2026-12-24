@@ -4,7 +4,7 @@ use std::{fs, io, path::Path};
 use unicode_normalization::UnicodeNormalization;
 
 pub const MOODS: [&str; 8] = ["calm", "happy", "curious", "surprised", "love", "sad", "focused", "asleep"];
-pub const OUTFITS: [&str; 3] = ["minecraft", "cyberpunk", "gta"];
+pub const OUTFITS: [&str; 5] = ["minecraft", "cyberpunk", "gta", "batman", "fortnite"];
 /// What the button steps through. The first one is the character itself.
 pub const VIEWS: [&str; 6] = ["character", "player", "clock", "weather", "pc", "focus"];
 /// The two general ways to play, for games without an outfit. In the settings both
@@ -170,6 +170,8 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("minecraft", "Minecraft", json!(SPLASHES), &["hearts", "react", "death"][..]),
         ("cyberpunk", "Johnny", json!(["Wake up, samurai.", "We have a city to burn."]), &["stars", "mission", "announce", "death"]),
         ("gta", "Jason", json!(["Okay", "Cool", "Yeah"]), &["stars", "mission", "announce", "death", "profile"]),
+        ("batman", "Batman", json!(["I'm Batman.", "I am vengeance.", "I am the night."]), &[]),
+        ("fortnite", "Fortnite", json!(["Where we dropping?", "Thank the bus driver!", "Storm's closing in!", "Victory Royale!"]), &[]),
     ] {
         let mut add = |key: &str, default, rule| out.push((format!("games.{game}.{key}"), default, rule));
         for key in ["on", "speak"].iter().chain(extra) { add(key, json!(true), Switch) }

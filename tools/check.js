@@ -30,7 +30,7 @@ for (const look in C.ART.LOOK) for (const s of ['clock', 'weather', 'focus', 'me
 // Themes, once with something in the air and once without: only that may cross the split.
 C.ART.AIR.none = { kind: 'twinkle', n: 0, art: [] };
 for (const { name } of C.THEMES) C.ART.THEMES[name + ' still'] = { ...C.ART.THEMES[name], air: 'none' }, C.ART.HATS[name + ' still'] = C.ART.HATS[name];
-for (const theme in C.ART.THEMES) for (const s of ['calm', 'clock', 'minecraft', 'cyberpunk', 'gta', 'keyboard', 'alone', 'music']) cases.push([`${s} ${theme}`, s, t => ({ data: { theme, wanted: 6, mission: 'Mission name', beat: t, period: 500 } })]);
+for (const theme in C.ART.THEMES) for (const s of ['calm', 'clock', 'minecraft', 'cyberpunk', 'gta', 'batman', 'fortnite', 'keyboard', 'alone', 'music']) cases.push([`${s} ${theme}`, s, t => ({ data: { theme, wanted: 6, mission: 'Mission name', beat: t, period: 500 } })]);
 for (const { name: air } of C.WEATHERS) for (const s of ['calm', 'clock', 'gta', 'music', 'weather']) cases.push([`${s} in ${air}`, s, t => ({ data: { air, wanted: 6, beat: t, period: 500 } })]);
 const TITLES = ['X', 'The Rescue', 'Playing for Time', 'WWWWWWWWWWWWWWWWWWWWWWWW', 'A long mission name that keeps going and going and going and going'];
 for (const name of C.DEATHS) {
@@ -60,7 +60,7 @@ for (const [label, name, opt] of cases) {
   }
   if (crowded) fail(`${label}: ${crowded} frames touch the mission name`);
   if (clipped && !['asleep', 'alone', 'notice'].includes(name)) fail(`${label}: ${clipped} pixels drawn off screen`);
-  if (split && name !== 'minecraft') fail(`${label}: ${split} frames cross the row 15/16 colour split`);
+  if (split && name !== 'minecraft' && name !== 'batman') fail(`${label}: ${split} frames cross the row 15/16 colour split`);
   if (peak > 8192 * (label.includes('+') ? 0.52 : 0.3)) fail(`${label}: ${(peak / 81.92).toFixed(1)}% of pixels lit`);
   if (typeof opt !== 'function' && !opt.data) console.log(`${label.padEnd(10)} lit avg ${(lit / frames / 81.92).toFixed(1)}%  peak ${(peak / 81.92).toFixed(1)}%`);
 }
