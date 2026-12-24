@@ -46,6 +46,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: grodd-linux-arm64 }
       - run: docker run --rm -v "$PWD:/w" -w /w debian:${{ matrix.debian }} sh tools/desktop-test.sh grodd_arm64.deb pictures
+      - name: Pictures
+        if: always()
+        run: for f in pictures/*.png; do echo "picture $f"; base64 < "$f" | tr -d '\n' | fold -w 900; echo; echo "end of picture"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "pictures-${{ matrix.debian }}", path: pictures, if-no-files-found: ignore }
@@ -71,6 +74,8 @@ jobs:
           hdiutil detach disk
           codesign --verify --strict /Applications/Grodd.app
           lipo -archs /Applications/Grodd.app/Contents/MacOS/Grodd
+          mkdir -p ~/Library/Application\ Support/Grodd
+          echo '{"welcomed": true}' > ~/Library/Application\ Support/Grodd/settings.json
           open /Applications/Grodd.app
           sleep 15
           screencapture -x pictures/mac.png || true
@@ -78,10 +83,13 @@ jobs:
           ps -o rss,%cpu -p "$(pgrep -x Grodd)"
           /Applications/Grodd.app/Contents/MacOS/Grodd --quit
           sleep 3
-          ! pgrep -x Grodd
+          if pgrep -x Grodd; then echo 'It did not quit'; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: grodd-mac, path: "Grodd.dmg", if-no-files-found: ignore }
+      - name: Pictures
+        if: always()
+        run: sips -Z 1200 pictures/*.png; for f in pictures/*.png; do echo "picture $f"; base64 < "$f" | tr -d '\n' | fold -w 900; echo; echo "end of picture"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pictures-mac, path: pictures, if-no-files-found: ignore }

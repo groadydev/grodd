@@ -18,10 +18,15 @@ export XDG_RUNTIME_DIR=/tmp/run-pi WLR_BACKENDS=headless WLR_RENDERER=pixman WLR
 mkdir -p -m 700 $XDG_RUNTIME_DIR
 $(command -v labwc || command -v sway) > /tmp/labwc.log 2>&1 & sleep 3
 export WAYLAND_DISPLAY=$(basename "$(ls $XDG_RUNTIME_DIR/wayland-? | head -1)")
-foot --title 'A terminal' sleep 100 > /dev/null 2>&1 & sleep 1
+mkdir -p ~/.local/share/Grodd
+echo '{"welcomed": true, "programs": [{"name": "Terminal", "exe": "foot", "scene": "focused"}]}' > ~/.local/share/Grodd/settings.json
 grodd > /tmp/grodd.log 2>&1 & app=$!
-sleep 15
+sleep 12
 grim /tmp/window.png
+# With another window in front, Grodd concentrates, since that is what it was told above.
+foot --title 'A terminal' --window-size-pixels=300x150 sleep 100 > /dev/null 2>&1 &
+sleep 6
+grim /tmp/reacts.png
 kill -0 $app
 # Opening it again only brings the first one forward, and quitting works.
 timeout 10 grodd
@@ -29,11 +34,12 @@ top -b -n 2 -d 5 -p $app | tail -1
 grep -E 'VmRSS|Threads' /proc/$app/status
 timeout 20 grodd --quit
 sleep 2
-! kill -0 $app
+if kill -0 $app; then echo 'It did not quit'; exit 1; fi
 ls -R ~/.local/share/Grodd | head -20
 I
 chmod 755 /tmp/inside.sh
-su pi -c 'dbus-run-session -- sh /tmp/inside.sh' || { cat /tmp/grodd.log /tmp/labwc.log; cp /tmp/window.png "$out/" || true; exit 1; }
+su pi -c 'dbus-run-session -- sh /tmp/inside.sh' || { cat /tmp/grodd.log /tmp/labwc.log; cp /tmp/*.png "$out/" || true; exit 1; }
 cat /tmp/grodd.log
-cp /tmp/window.png "$out/window.png"
+cp /tmp/window.png /tmp/reacts.png "$out/"
 apt-get remove -qq -y grodd > /dev/null && test ! -e /usr/bin/grodd
+echo 'All of it works'

@@ -36,5 +36,7 @@ P
 mpris=$!
 trap 'kill $player $mpris 2> /dev/null || true; pulseaudio --kill || true' EXIT
 sleep 2
+pactl --version | head -1
+pactl --format=json list sink-inputs
 cd "$here/app"
 COMPANION_ONLY=paplay cargo test --quiet hears_ -- --ignored --nocapture
