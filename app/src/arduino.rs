@@ -1,13 +1,10 @@
 //! An Arduino Uno R3 or Nano: finding it, drawing for it, and putting the program on it.
 //! It has no room to draw Grodd itself, so it only gets the pixels that changed.
-use crate::windows::Key;
+use crate::os::cable::{ports, trouble, Cable};
 use crate::{engine::FAREWELL, pico, App, Button};
 use scene::{Companion, Frame, Look};
 use serde_json::{json, Value};
-use std::{fs::{File, OpenOptions}, io::{self, Read, Write}, os::windows::io::AsRawHandle, sync::Arc, thread::sleep, time::{Duration, Instant}};
-use windows_sys::Win32::Devices::Communication::{
-    EscapeCommFunction, GetCommState, PurgeComm, SetCommState, SetCommTimeouts, CLRDTR, CLRRTS, COMMTIMEOUTS, DCB, PURGE_RXCLEAR, SETDTR, SETRTS,
-};
+use std::{io::{self, Read, Write}, sync::Arc, thread::sleep, time::{Duration, Instant}};
 
 /// Built by tools/arduino.js. The version is the one in its HELLO.
 pub const PROGRAM: &[u8] = include_bytes!("../../firmware/grodd-arduino.bin");
@@ -183,68 +180,6 @@ pub fn wipe(port: &mut impl Port, baud: u32, step: impl Fn(usize)) -> Result<(),
     upload(port, &vec![0xff; if baud == 115_200 { 0x7e00 } else { 0x7800 }], step)
 }
 
-// ----------------------------------------------------------------- the cable
-struct Cable(File);
-
-impl Cable {
-    fn open(port: &str, baud: u32) -> io::Result<Cable> {
-        let file = OpenOptions::new().read(true).write(true).open(format!(r"\\.\{port}"))?;
-        let h = file.as_raw_handle();
-        // Reads return what is there, or wait up to PATIENCE for the first byte.
-        let limits = COMMTIMEOUTS { ReadIntervalTimeout: u32::MAX, ReadTotalTimeoutMultiplier: u32::MAX, ReadTotalTimeoutConstant: PATIENCE, WriteTotalTimeoutConstant: 500, ..Default::default() };
-        let mut set: DCB = unsafe { std::mem::zeroed() };
-        set.DCBlength = size_of::<DCB>() as u32;
-        let good = unsafe {
-            GetCommState(h, &mut set) != 0 && {
-                // Plain bytes, with DTR and RTS let go: pulling them restarts it.
-                (set.BaudRate, set.ByteSize, set.Parity, set.StopBits, set._bitfield) = (baud, 8, 0, 0, 1);
-                SetCommState(h, &set) != 0 && SetCommTimeouts(h, &limits) != 0
-            }
-        };
-        if !good { return Err(io::Error::last_os_error()) }
-        unsafe { PurgeComm(h, PURGE_RXCLEAR) };
-        Ok(Cable(file))
-    }
-}
-impl Read for Cable {
-    fn read(&mut self, to: &mut [u8]) -> io::Result<usize> { self.0.read(to) }
-}
-impl Write for Cable {
-    fn write(&mut self, from: &[u8]) -> io::Result<usize> { self.0.write(from) }
-    fn flush(&mut self) -> io::Result<()> { Ok(()) }
-}
-impl Port for Cable {
-    fn restart(&mut self) {
-        let pull = |lines: [u32; 2]| for l in lines { unsafe { EscapeCommFunction(self.0.as_raw_handle(), l) }; };
-        pull([CLRDTR, CLRRTS]);
-        sleep(Duration::from_millis(250));
-        pull([SETDTR, SETRTS]);
-        sleep(Duration::from_millis(100));
-    }
-}
-
-/// Ports that could be an Arduino, with the name of the chip that makes them. A Nano,
-/// or a copy of an Uno, has a chip that other things use too, so you pick the port.
-fn ports() -> Vec<(String, &'static str)> {
-    let there = Key::machine(r"HARDWARE\DEVICEMAP\SERIALCOMM").map_or(Vec::new(), |k| k.texts());
-    let mut out = Vec::new();
-    if there.is_empty() { return out }
-    for bus in ["USB", "FTDIBUS"] {
-        let root = format!(r"SYSTEM\CurrentControlSet\Enum\{bus}");
-        for device in Key::machine(&root).map_or(Vec::new(), |k| k.names()) {
-            let id = device.to_uppercase();
-            let Some((_, name)) = [("VID_2341", "Arduino"), ("VID_2A03", "Arduino"), ("VID_1A86", "CH340"), ("VID_0403", "FTDI"), ("VID_10C4", "CP210x")].into_iter().find(|(v, _)| id.starts_with(v)) else { continue };
-            for one in Key::machine(&format!(r"{root}\{device}")).map_or(Vec::new(), |k| k.names()) {
-                let port = Key::machine(&format!(r"{root}\{device}\{one}\Device Parameters")).and_then(|k| k.text("PortName"));
-                if let Some(port) = port.filter(|p| there.contains(p)) { out.push((port, name)) }
-            }
-        }
-    }
-    out.sort();
-    out.dedup();
-    out
-}
-
 // ------------------------------------------------------------------- the app
 #[derive(Default)]
 pub struct Arduino { connected: bool, version: u16, display: bool, error: Option<String>, installing: Option<String>, wiping: bool }
@@ -285,14 +220,6 @@ fn chosen(app: &App) -> String {
     app.settings().get("arduino.port").as_str().unwrap_or("").into()
 }
 
-fn plain(error: io::Error, port: &str) -> String {
-    match error.raw_os_error() {
-        Some(5 | 32) => format!("Another program is using {port}. Close it, the Arduino IDE for example."),
-        Some(2) => format!("Nothing is plugged in on {port}."),
-        _ => error.to_string(),
-    }
-}
-
 /// Asks for the program to be put on the Arduino, or for everything on it to be wiped.
 /// The thread below does it, as it has the port.
 pub fn install(app: &App, wiping: bool) {
@@ -310,7 +237,7 @@ pub fn run(app: Arc<App>) {
             app.arduino.lock().unwrap().installing = Some(end.err().unwrap_or("done".into()));
         }
         let there = !port.is_empty() && ports().iter().any(|(p, _)| *p == port);
-        let error = if there { follow(&app, &port).err().map(|e| plain(e, &port)) } else { None };
+        let error = if there { follow(&app, &port).err().map(|e| trouble(e, &port)) } else { None };
         let failed = error.is_some();
         {
             let mut a = app.arduino.lock().unwrap();
@@ -330,7 +257,7 @@ fn put_on(app: &App, port: &str, wiping: bool) -> Result<(), String> {
     let mut last = String::new();
     // Older Nanos, and most copies, listen at the slower speed.
     for baud in [115_200, 57_600, 115_200] {
-        let mut cable = Cable::open(port, baud).map_err(|e| plain(e, port))?;
+        let mut cable = Cable::open(port, baud).map_err(|e| trouble(e, port))?;
         let started = std::cell::Cell::new(false);
         let step = |n| {
             started.set(true);

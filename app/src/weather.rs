@@ -1,5 +1,5 @@
 //! The weather from Open-Meteo.com. It is only told the position of your town.
-use crate::windows::fetch;
+use crate::os::fetch;
 use serde_json::{json, Value};
 
 pub const FRESH: f64 = 1200.0; // seconds between updates

@@ -1,4 +1,4 @@
-//! The companion's helper app. It lives next to the clock on the taskbar, and
+//! The companion's helper app. It lives next to the clock, and
 //! its window is only there while you use it.
 //!
 //!     --background   start without opening the window
@@ -23,9 +23,15 @@ mod sound;
 mod uno;
 mod update;
 mod weather;
-mod windows;
 mod window;
 mod watch;
+// What each system does in its own way. All of them have the same functions.
+#[cfg_attr(windows, path = "windows/mod.rs")]
+#[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
+#[cfg_attr(target_os = "macos", path = "mac/mod.rs")]
+mod os;
+#[cfg(unix)]
+mod unix;
 
 use engine::{Engine, State};
 use serde_json::{json, Value};
@@ -33,12 +39,22 @@ use settings::{plain, Settings};
 use std::{env, fs, path::PathBuf, sync::{atomic::{AtomicI32, AtomicIsize, Ordering}, Arc, Condvar, Mutex}, thread, time::{Duration, Instant}};
 use watch::Found;
 use weather::Weather;
-use windows::Key;
 
 const NAME: &str = "Grodd";
 /// What it was called up to version 1.6.0.
 const OLD_NAME: &str = "Desktop Companion";
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Program { pub exe: String, pub title: String, pub folder: String, pub process: u32 }
+
+/// What is open right now. `pad` is how long ago a controller was used, in seconds
+/// like `idle`, and `games` are the files Windows knows to be games. `call` is 1 in a call,
+/// and 2 when nobody hears you there.
+#[derive(Clone, Default)]
+pub struct Seen { pub front: Option<Program>, pub open: Vec<Program>, pub idle: f64, pub pad: Option<f64>, pub games: Arc<Vec<String>>, pub music: Option<sound::Music>, pub call: u8, pub craft: Option<craft::Craft>, pub health: Option<health::Health> }
+
+#[derive(Clone, Copy)]
+pub struct Today { pub hour: u16, pub minute: u16, pub weekday: u16, pub day: u16, pub month: u16, pub year: u16 }
 
 /// Counts something, and lets threads wait for the next one.
 #[derive(Default)]
@@ -77,7 +93,7 @@ pub struct App {
     /// Songs it knows, and how much faster you just asked it to nod: -1 for half the speed.
     pub songs: Mutex<songs::Songs>,
     pub speed: AtomicI32,
-    pads: Mutex<windows::Pads>,
+    pads: Mutex<os::Pads>,
     games: Mutex<(f64, Arc<Vec<String>>)>,
     /// What the Minecraft mod told and when, whether you are in a call, and how the PC is doing.
     pub craft: Mutex<Option<(craft::Craft, f64)>>,
@@ -132,13 +148,13 @@ impl App {
     }
 
     fn think(&self) {
-        let (s, mut seen, now) = (self.settings(), windows::look(), self.now());
+        let (s, mut seen, now) = (self.settings(), os::look(), self.now());
         seen.music = self.music.lock().unwrap().clone();
         seen.craft = self.craft.lock().unwrap().filter(|c| now - c.1 < craft::GONE).map(|c| c.0);
         (seen.call, seen.health) = (*self.call.lock().unwrap(), self.health.lock().unwrap().now);
         {
             let mut games = self.games.lock().unwrap();
-            if now - games.0 > 30.0 { *games = (now, Arc::new(windows::games())) }
+            if now - games.0 > 30.0 { *games = (now, Arc::new(os::games())) }
             seen.games = games.1.clone();
         }
         // Controllers are only looked at during a game that needs it.
@@ -147,7 +163,7 @@ impl App {
         {
             // Kept until the state is stored, so an older one never replaces a newer one.
             let mut engine = self.engine.lock().unwrap();
-            let state = engine.think(&s, &seen, weather, now, windows::today());
+            let state = engine.think(&s, &seen, weather, now, os::today());
             {
                 let mut h = self.health.lock().unwrap();
                 if state.scene == "pc" { h.want(now) }
@@ -189,7 +205,7 @@ impl App {
     }
 
     fn everything(&self) -> Value {
-        json!({"settings": self.settings().0, "login": at_login(), "mods": mods::status()})
+        json!({"system": os::SYSTEM, "settings": self.settings().0, "login": os::at_login(), "mods": mods::status()})
     }
 
     /// A button on the Pico or Arduino, or in the window.
@@ -236,7 +252,7 @@ impl App {
                 let song = self.state.lock().unwrap().song.clone();
                 out["song"] = song.map_or(Value::Null, |p| json!({"title": p.song.title, "artist": p.song.artist, "pos": (p.at(self.now()) * 1000.0).round(), "length": (p.song.length * 1000.0).round(), "paused": p.held.is_some(),
                     "cover": p.song.cover.map(|c| c.map(|r| format!("{r:011x}")).to_vec())}));
-                out["covered"] = windows::covered(self.window.load(Ordering::Relaxed)).into();
+                out["covered"] = os::covered(self.window.load(Ordering::Relaxed)).into();
                 out["songs"] = self.songs.lock().unwrap().count().into();
                 out["update"] = self.update.lock().unwrap().status();
                 out["device"] = self.pico.lock().unwrap().status();
@@ -249,7 +265,7 @@ impl App {
             "settings" => return self.change(|s| s.with(q)),
             "reset" => return self.change(|_| Settings::default()),
             "login" => {
-                set_login(q["on"] == true)?;
+                os::set_login(q["on"] == true)?;
                 return Ok(self.everything());
             }
             "mod" => {
@@ -261,8 +277,8 @@ impl App {
                 return Ok(json!({"towns": weather::towns(name).ok_or("Can't reach the weather service")?}));
             }
             "programs" => {
-                let mut open = windows::look().open;
-                open.retain(|p| !p.title.is_empty() && !["explorer.exe", "textinputhost.exe", "applicationframehost.exe", "grodd.exe", "desktop companion.exe"].contains(&&*p.exe.to_lowercase()));
+                let mut open = os::look().open;
+                open.retain(|p| !p.title.is_empty() && !["explorer.exe", "textinputhost.exe", "applicationframehost.exe", "grodd.exe", "desktop companion.exe", "grodd"].contains(&&*p.exe.to_lowercase()));
                 open.sort_by_key(|p| p.exe.to_lowercase());
                 open.dedup_by_key(|p| p.exe.to_lowercase());
                 return Ok(json!({"programs": open.iter().map(|p| json!({"exe": p.exe, "title": p.title})).collect::<Vec<_>>()}));
@@ -282,12 +298,12 @@ impl App {
                     health: small("health", 20), night: q["night"] == true, creeper: q["creeper"] == true };
                 engine(&|e, _, _| e.hold(q["scene"].as_str(), example.clone()));
             }
-            "count_frames" => if !health::allow() { return Err("Windows did not allow that".into()) },
-            "notice_settings" => windows::browse("ms-settings:privacy-notifications"),
+            "count_frames" => if !os::health::allow() { return Err("Your computer did not allow that".into()) },
+            "notice_settings" => if cfg!(windows) { os::browse("ms-settings:privacy-notifications") },
             "mod_file" => { // for a launcher that it does not find
                 let file = self.folder().join("Grodd for Minecraft.jar");
                 fs::write(&file, minecraft::MOD).map_err(|e| e.to_string())?;
-                windows::reveal(&file);
+                os::reveal(&file);
             }
             "check" => {
                 let app = self.clone();
@@ -316,19 +332,6 @@ impl App {
         }
         Ok(json!({}))
     }
-}
-
-// --------------------------------------------------------- starting with Windows
-fn login_command() -> Option<String> {
-    Some(format!("\"{}\" --background", env::current_exe().ok()?.display()))
-}
-fn at_login() -> bool {
-    Key::user(RUN).and_then(|k| k.text(NAME)).is_some_and(|v| Some(v) == login_command())
-}
-fn set_login(on: bool) -> Result<(), String> {
-    let command = login_command();
-    let done = Key::user_write(RUN).is_some_and(|k| k.set(NAME, command.as_deref().filter(|_| on)));
-    if done { Ok(()) } else { Err("Windows did not allow that".into()) }
 }
 
 /// Brings the settings and songs along from the folder with the old name, and clears
@@ -365,11 +368,11 @@ fn moves_in() {
 
 /// Asks the running copy to close, and waits until it has.
 fn quit(show: &str, stop: &str) {
-    let (stop, there) = windows::Bell::new(stop);
+    let (stop, there) = os::Bell::new(stop);
     if !there { return }
     stop.ring();
     for _ in 0..100 {
-        if !windows::Bell::new(show).1 { return }
+        if !os::Bell::new(show).1 { return }
         thread::sleep(Duration::from_millis(100));
     }
 }
@@ -380,14 +383,14 @@ fn main() {
     // Still the old name, so that it notices and can close a copy from before it was called Grodd.
     let name = |what: &str| format!("DesktopCompanion{what}{}", own.as_deref().unwrap_or("").replace(['\\', '/', ':'], "_"));
     if env::args().any(|a| a == "--quit") { return quit(&name("Show"), &name("Quit")) }
-    let Some(bell) = windows::Bell::first(&name("Show")) else { return };
-    let (stop, _) = windows::Bell::new(&name("Quit"));
-    let place = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let Some(bell) = os::Bell::first(&name("Show")) else { return };
+    let (stop, _) = os::Bell::new(&name("Quit"));
+    let place = os::data();
     if let (None, Some(place)) = (&own, &place) { move_in(&place.join(OLD_NAME), &place.join(NAME)) }
     // The installer cannot remove the old program's folder while it is started from there.
     if let Some(programs) = env::current_exe().ok().as_deref().and_then(|e| e.parent()?.parent()) { let _ = fs::remove_dir(programs.join(OLD_NAME)); } // only if empty
     let folder = own.map(PathBuf::from).or_else(|| Some(place?.join(NAME)));
-    let Some(folder) = folder else { return windows::alert("Windows did not say where settings are kept.") };
+    let Some(folder) = folder else { return os::alert("Your computer did not say where settings are kept.") };
     let app = Arc::new(App::new(folder.clone()));
 
     let a = app.clone();

@@ -1,0 +1,88 @@
+# Builds and tests the app on the systems it is for. It publishes nothing: what it built is
+# under Artifacts on the page of each run.
+name: Build
+on:
+  push:
+    branches: [main, linux-mac]
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest, so that it also runs on what came later, such as Raspberry Pi OS 12.
+        include: [{ on: ubuntu-22.04, arch: amd64 }, { on: ubuntu-22.04-arm, arch: arm64 }]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -qq -y libwebkit2gtk-4.1-dev pulseaudio pulseaudio-utils dbus python3-dbus python3-gi > /dev/null
+      - run: cargo test
+        working-directory: app
+      - run: dbus-run-session -- sh tools/linux-test.sh pictures
+      - run: node tools/app.js --installer
+      - uses: actions/upload-artifact@v4
+        with: { name: grodd-linux-${{ matrix.arch }}, path: "grodd_*.deb" }
+  desktop:
+    needs: linux
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        # What Raspberry Pi OS 12 and 13 are made from.
+        debian: [bookworm, trixie]
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: grodd-linux-arm64 }
+      - run: docker run --rm -v "$PWD:/w" -w /w debian:${{ matrix.debian }} sh tools/desktop-test.sh grodd_arm64.deb pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures-${{ matrix.debian }}, path: pictures, if-no-files-found: ignore }
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: cargo test
+        working-directory: app
+      - run: cargo test -- --nocapture looks_at asks_ 2>&1 | grep -v '^running'
+        working-directory: app
+      - run: node tools/app.js --installer
+      - name: Try the window
+        run: |
+          mkdir pictures disk
+          hdiutil attach -nobrowse -mountpoint disk Grodd.dmg
+          ditto disk/Grodd.app /Applications/Grodd.app
+          hdiutil detach disk
+          codesign --verify --strict /Applications/Grodd.app
+          lipo -archs /Applications/Grodd.app/Contents/MacOS/Grodd
+          open /Applications/Grodd.app
+          sleep 15
+          screencapture -x pictures/mac.png || true
+          pgrep -x Grodd
+          ps -o rss,%cpu -p "$(pgrep -x Grodd)"
+          /Applications/Grodd.app/Contents/MacOS/Grodd --quit
+          sleep 3
+          ! pgrep -x Grodd
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: grodd-mac, path: "Grodd.dmg", if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures-mac, path: pictures, if-no-files-found: ignore }
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test
+        working-directory: app

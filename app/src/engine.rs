@@ -2,7 +2,7 @@
 use crate::settings::{Settings, MOODS, OUTFITS, PLAYS, VIEWS};
 use crate::{health::Health, sound::Song};
 use crate::watch::{self, Doing, Found};
-use crate::windows::{Seen, Today};
+use crate::os::{Seen, Today};
 use serde::Serialize;
 
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -399,7 +399,7 @@ fn random() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{pico, windows::Program};
+    use crate::{pico, os::Program};
     use serde_json::{json, Value};
 
     struct World { e: Engine, s: Settings, seen: Seen, weather: Option<(f64, &'static str)>, now: f64, today: Today, dir: std::path::PathBuf }

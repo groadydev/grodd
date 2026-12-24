@@ -10,7 +10,20 @@ pub const VIEWS: [&str; 6] = ["character", "player", "clock", "weather", "pc", "
 /// The two general ways to play, for games without an outfit. In the settings both
 /// are "game", since the companion sees for itself which one it is.
 pub const PLAYS: [&str; 2] = ["controller", "keyboard"];
+/// The look that fits the system.
+const STYLE: &str = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "material" };
 const COLORS: [&str; 12] = ["blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "graphite", "nightcity", "vice", "overworld"];
+#[cfg(target_os = "macos")]
+const EDITORS: [(&str, &str); 8] = [
+    ("VS Code", "Visual Studio Code"), ("Cursor", "Cursor"), ("Xcode", "Xcode"), ("IntelliJ IDEA", "IntelliJ IDEA*"),
+    ("PyCharm", "PyCharm*"), ("Godot", "Godot*"), ("Blender", "Blender"), ("Fusion", "Autodesk Fusion*"),
+];
+#[cfg(target_os = "linux")]
+const EDITORS: [(&str, &str); 8] = [
+    ("VS Code", "code"), ("Cursor", "cursor"), ("Geany", "geany"), ("IntelliJ IDEA", "idea*"),
+    ("PyCharm", "pycharm*"), ("Godot", "godot*"), ("Blender", "blender"), ("Thonny", "thonny"),
+];
+#[cfg(windows)]
 const EDITORS: [(&str, &str); 8] = [
     ("VS Code", "Code.exe"), ("Cursor", "Cursor.exe"), ("Visual Studio", "devenv.exe"), ("IntelliJ IDEA", "idea64.exe"),
     ("PyCharm", "pycharm64.exe"), ("Godot", "godot*.exe"), ("Blender", "blender.exe"), ("Fusion", "Fusion360.exe"),
@@ -116,7 +129,7 @@ fn all() -> Vec<(String, Value, Rule)> {
     use Rule::*;
     let mut out = vec![
         ("welcomed", json!(false), Switch), // has seen the guide
-        ("theme.style", json!("windows"), OneOf(&["windows", "macos", "material"])),
+        ("theme.style", json!(STYLE), OneOf(&["windows", "macos", "material"])),
         ("theme.mode", json!("auto"), OneOf(&["auto", "light", "dark"])),
         ("theme.color", json!("blue"), Color),
         ("theme.tint", json!(false), Switch),
@@ -137,7 +150,7 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("music.apps", json!([]), Apps),
         ("games.other.on", json!(true), Switch),
         ("screen.brightness", json!(60), Number(1, 100)),
-        ("arduino.port", json!(""), Text(16)),
+        ("arduino.port", json!(""), Text(60)),
         ("screen.flip", json!(false), Switch),
         ("screen.invert", json!(false), Switch),
         ("screen.off_minutes", json!(30), Number(0, 240)),
@@ -255,7 +268,7 @@ fn who_gets_the_guide() {
     let file = folder.join("settings.json");
     let seen = || Settings::load(&file).on("welcomed");
     assert!(!seen(), "the first time");
-    assert_eq!(Settings::load(&file).text("theme.style"), "windows");
+    assert_eq!(Settings::load(&file).text("theme.style"), STYLE);
     Settings::load(&file).save(&file).unwrap();
     fs::create_dir_all(folder.join("window")).unwrap();
     assert!(!seen(), "closed halfway, so again");

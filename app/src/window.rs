@@ -1,18 +1,16 @@
 //! The window, its own title bar, and the icon next to the clock.
-use crate::windows::{clear_leftovers, alert, browse, Bell};
+use crate::os::{self, alert, browse, Bell};
 use crate::{App, NAME};
 use serde_json::Value;
 use std::{borrow::Cow, path::PathBuf, sync::Arc, thread};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
-use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
-use tao::window::{Icon, ResizeDirection, Window, WindowBuilder};
+use tao::window::{ResizeDirection, Window, WindowBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use wry::http::{header::CONTENT_TYPE, Request, Response};
-use wry::{MemoryUsageLevel, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{WebContext, WebView, WebViewBuilder};
 
 /// The page, all of it inside the program.
 const FILES: [(&str, &str, &[u8]); 5] = [
@@ -22,7 +20,7 @@ const FILES: [(&str, &str, &[u8]); 5] = [
     ("/companion.js", "text/javascript; charset=utf-8", include_bytes!("../../design/companion.js")),
     ("/icon.png", "image/png", include_bytes!("../../images/icon.png")),
 ];
-const PAGE: &str = "http://companion.localhost/";
+const PAGE: &str = if cfg!(windows) { "http://companion.localhost/" } else { "companion://localhost/" };
 
 enum Ask { Show, Quit, Page(String) }
 
@@ -50,30 +48,22 @@ impl Open {
         if away == self.away { return }
         self.away = away;
         let _ = self.view.set_visible(!away);
-        let _ = self.view.set_memory_usage_level(if away { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal });
+        os::window::rest(&self.view, away);
     }
 }
 
 fn open(app: &Arc<App>, on: &EventLoopWindowTarget<Ask>, tell: &EventLoopProxy<Ask>, web: &mut WebContext) -> Result<Open, String> {
-    let icon = |size| Icon::from_resource(1, Some(tao::dpi::PhysicalSize::new(size, size))).ok();
-    let window = WindowBuilder::new()
+    let window = os::window::prepare(WindowBuilder::new()
         .with_title(NAME)
         .with_inner_size(LogicalSize::new(1060.0, 760.0))
         .with_min_inner_size(LogicalSize::new(560.0, 420.0))
-        .with_decorations(false)             // the page draws the title bar, to fit the theme
-        .with_undecorated_shadow(true)
-        .with_visible(false)                 // until the page is drawn
-        .with_window_icon(icon(32))
-        .with_taskbar_icon(icon(256))
+        .with_visible(false))                // until the page is drawn
         .build(on)
         .map_err(|e| e.to_string())?;
     if let Some(monitor) = window.current_monitor() {
         let (screen, own) = (monitor.size(), window.outer_size());
         let middle = |all: u32, part: u32| (all.saturating_sub(part) / 2) as i32;
         window.set_outer_position(tao::dpi::PhysicalPosition::new(monitor.position().x + middle(screen.width, own.width), monitor.position().y + middle(screen.height, own.height)));
-    }
-    unsafe {
-        DwmSetWindowAttribute(window.hwnd() as _, DWMWA_WINDOW_CORNER_PREFERENCE as _, &DWMWCP_ROUND as *const _ as _, 4);
     }
     let (here, app, tell) = (app, app.clone(), tell.clone());
     let builder = WebViewBuilder::new_with_web_context(web)
@@ -87,19 +77,9 @@ fn open(app: &Arc<App>, on: &EventLoopWindowTarget<Ask>, tell: &EventLoopProxy<A
             if url.starts_with("https://") { browse(&url) }
             wry::NewWindowResponse::Deny
         })
-        .with_browser_accelerator_keys(false)
         .with_url(PAGE);
-    // The first is what wry always asks for. The rest saves the memory of the graphics
-    // card's part, which a page this simple does not need.
-    const LIGHT: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --disable-software-rasterizer";
-    let builder = builder.with_additional_browser_args(LIGHT);
-    #[cfg(debug_assertions)]
-    let builder = match std::env::var("COMPANION_DEBUG") {
-        Ok(port) => builder.with_additional_browser_args(format!("{LIGHT} --remote-debugging-port={port} --remote-allow-origins=*")),
-        Err(_) => builder,
-    };
-    let view = builder.build(&window).map_err(|e| e.to_string())?;
-    here.window.store(window.hwnd(), std::sync::atomic::Ordering::Relaxed);
+    let view = os::window::view(builder, &window)?;
+    here.window.store(os::window::number(&window), std::sync::atomic::Ordering::Relaxed);
     Ok(Open { view, window, away: false })
 }
 
@@ -120,7 +100,8 @@ fn obey(o: &Open, what: &str) {
 }
 
 pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
-    let events = EventLoopBuilder::<Ask>::with_user_event().build();
+    let mut events = EventLoopBuilder::<Ask>::with_user_event();
+    let events = os::window::events(&mut events);
     let tell = events.create_proxy();
     let t = tell.clone();
     thread::spawn(move || loop {
@@ -146,8 +127,7 @@ pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e { let _ = t.send_event(Ask::Show); }
     }));
 
-    let mine = folder.join("grodd.pid"); // whose window it is
-    let mut web = WebContext::new(Some(folder));
+    let mut web = None::<WebContext>;
     let mut menu = Some(menu);
     let (mut tray, mut current): (_, Option<Open>) = (None, None);
     events.run(move |event, on, flow| {
@@ -155,7 +135,8 @@ pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
         let mut wanted = false;
         match event {
             Event::NewEvents(StartCause::Init) => {
-                let icon = tray_icon::Icon::from_resource(1, Some((32, 32))).ok();
+                os::window::begin();
+                let icon = os::window::tray_icon();
                 let mut b = TrayIconBuilder::new().with_tooltip(NAME).with_menu_on_left_click(false);
                 if let Some(menu) = menu.take() { b = b.with_menu(Box::new(menu)) }
                 if let Some(icon) = icon { b = b.with_icon(icon) }
@@ -163,39 +144,30 @@ pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
                 wanted = show;
             }
             Event::UserEvent(Ask::Show) => wanted = true,
-            Event::UserEvent(Ask::Quit) => { crate::health::stop(); tray = None; *flow = ControlFlow::Exit }
+            Event::UserEvent(Ask::Quit) => { crate::os::health::stop(); tray = None; *flow = ControlFlow::Exit }
             Event::UserEvent(Ask::Page(what)) => match &*what {
-                "close" => current = None,   // the companion itself carries on
-                "quit" => { crate::health::stop(); tray = None; *flow = ControlFlow::Exit }
+                "close" => { current = None; os::window::shown(on, false) } // the companion itself carries on
+                "quit" => { crate::os::health::stop(); tray = None; *flow = ControlFlow::Exit }
                 _ => if let Some(o) = &current { obey(o, &what) },
             },
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => current = None,
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => { current = None; os::window::shown(on, false) }
+            Event::Reopen { .. } => wanted = true,
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => if let Some(o) = &mut current { o.rest() },
             _ => {}
         }
         if wanted {
+            os::window::shown(on, true);
             if let Some(o) = &current {
                 o.window.set_minimized(false);
                 o.window.set_visible(true);
                 o.window.set_focus();
             } else {
-                // After a crash, the old window still holds on to the files.
-                let busy = |e: &str| e.contains("0x800700AA");
-                let mut tries = 0;
-                let opened = loop {
-                    match open(&app, on, &tell, &mut web).map_err(|e| e.to_string()) {
-                        Err(e) if busy(&e) && tries < 10 => {
-                            if tries == 0 { clear_leftovers(std::fs::read_to_string(&mine).ok().and_then(|id| id.parse().ok()).unwrap_or(0)) }
-                            tries += 1;
-                            std::thread::sleep(std::time::Duration::from_millis(300));
-                        }
-                        done => break done,
-                    }
-                };
-                match opened {
-                    Ok(o) => { let _ = std::fs::write(&mine, std::process::id().to_string()); current = Some(o) }
-                    Err(e) if busy(&e) => alert("The window from last time did not close. Restart the PC, then open Grodd again."),
-                    Err(e) => alert(&format!("The window could not open. It needs WebView2, a free part of Windows. You do not need the Edge browser.\n\n{e}")),
+                // Linux wants a new one of these for every window.
+                if cfg!(target_os = "linux") { web = None }
+                let web = web.get_or_insert_with(|| WebContext::new(Some(folder.clone())));
+                match os::window::insist(&folder, || open(&app, on, &tell, web)) {
+                    Ok(o) => current = Some(o),
+                    Err(e) => alert(&e),
                 }
             }
         }

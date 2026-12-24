@@ -1,6 +1,6 @@
 //! Works out what you are doing, and reads what the game mods report.
 use crate::settings::{plain, Settings, MOODS, OUTFITS, PLAYS};
-use crate::windows::{Program, Seen};
+use crate::{Program, Seen};
 use std::{fs::File, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}};
 
 struct Game { scene: &'static str, name: &'static str, exe: &'static [&'static str], title: &'static str, report: &'static str }
@@ -9,7 +9,7 @@ struct Game { scene: &'static str, name: &'static str, exe: &'static [&'static s
 const GAMES: [Game; 6] = [
     Game { scene: "minecraft", name: "Minecraft", exe: &["javaw.exe", "java.exe"], title: "minecraft", report: "" },
     Game { scene: "minecraft", name: "Minecraft", exe: &["Minecraft.Windows.exe"], title: "", report: "" },
-    Game { scene: "cyberpunk", name: "Cyberpunk 2077", exe: &["Cyberpunk2077.exe"], title: "",
+    Game { scene: "cyberpunk", name: "Cyberpunk 2077", exe: &["Cyberpunk2077.exe", "Cyberpunk 2077.exe"], title: "",
         report: "plugins/cyber_engine_tweaks/mods/companion_wanted/state.txt" },
     Game { scene: "gta", name: "GTA", exe: &["GTA5.exe", "GTA5_Enhanced.exe", "GTA5 Enhanced.exe", "GTAIV.exe"], title: "", report: "" },
     Game { scene: "gta", name: "GTA 6", exe: &["vodka.exe", "game_scarlett_master.exe"], title: "", report: "vise.log" },
@@ -17,21 +17,30 @@ const GAMES: [Game; 6] = [
 ];
 
 /// Where the shops put their games, and what is in there without being one.
-const SHOPS: [&str; 7] = [r"\steamapps\common\", r"\epic games\", r"\xboxgames\", r"\gog galaxy\games\", r"\riot games\", r"\ubisoft game launcher\games\", r"\ea games\"];
+const SHOPS: [&str; 8] = [r"\steamapps\common\", r"\epic games\", r"\xboxgames\", r"\gog galaxy\games\", r"\riot games\", r"\ubisoft game launcher\games\", r"\ea games\", r"\games\heroic\"];
 const NOT_GAMES: [&str; 17] = ["*launcher*", "*crash*", "*setup*", "*install*", "*helper*", "*server*", "*editor*", "*studio*", "*webhelper*", "*overlay*",
     "riot client*", "wallpaper*", "ui32.exe", "*anticheat*", "steamvr*", "vr*.exe", "sound*pad*.exe"];
 const GAME_FILES: [&str; 1] = ["RobloxPlayerBeta.exe"]; // moves to a new folder with every update
 
 /// The music apps it knows.
-const MUSIC: [(&str, &str); 15] = [
+const MUSIC: [(&str, &str); 21] = [
     ("Spotify", "Spotify.exe"), ("Apple Music", "AppleMusic.exe"), ("iTunes", "iTunes.exe"), ("TIDAL", "TIDAL*.exe"), ("Deezer", "Deezer.exe"),
     ("YouTube Music", "YouTube Music*.exe"), ("Amazon Music", "Amazon Music*.exe"), ("Qobuz", "Qobuz.exe"), ("foobar2000", "foobar2000.exe"),
     ("MusicBee", "MusicBee.exe"), ("AIMP", "AIMP.exe"), ("Winamp", "winamp.exe"), ("Plexamp", "Plexamp.exe"), ("Cider", "Cider*.exe"), ("Sonora", "sonora.exe"),
+    // On a Mac, and on Linux.
+    ("Apple Music", "Music"), ("Rhythmbox", "rhythmbox"), ("Strawberry", "strawberry"), ("Elisa", "elisa"), ("Amberol", "amberol"), ("Lollypop", "lollypop"),
 ];
+
+/// Does this program go by that file name? It may have * and ? in it. Outside of Windows
+/// the names are the same, but without .exe.
+pub fn is_program(pattern: &str, exe: &str) -> bool {
+    let bare = |n: &str| n.len().checked_sub(4).filter(|&at| n.is_char_boundary(at) && n[at..].eq_ignore_ascii_case(".exe")).map(|at| n[..at].to_string());
+    fits(pattern.as_bytes(), exe.as_bytes()) || cfg!(unix) && bare(pattern).is_some_and(|p| fits(p.as_bytes(), exe.as_bytes()))
+}
 
 /// The name of this music app, if it is one: yours first, then those it knows.
 pub fn music_app(s: &Settings, exe: &str) -> Option<String> {
-    let known = |pattern: &str| fits(pattern.as_bytes(), exe.as_bytes());
+    let known = |pattern: &str| is_program(pattern, exe);
     s.list("music.apps").iter().find(|a| known(a["exe"].as_str().unwrap_or(""))).map(|a| a["name"].as_str().unwrap_or("").to_string())
         .or_else(|| MUSIC.iter().find(|m| known(m.1)).map(|m| m.0.to_string()))
 }
@@ -41,15 +50,15 @@ const BATMAN: [&str; 3] = ["ShippingPC-BmGame.exe", "Batman*.exe", "LEGOBatman*.
 
 /// Does this program look like a game?
 fn is_game(seen: &Seen, w: &Program) -> bool {
-    let known = |pattern: &&str| fits(pattern.as_bytes(), w.exe.as_bytes());
-    let folder = format!("{}\\", w.folder.to_lowercase());
+    let known = |pattern: &&str| is_program(pattern, &w.exe);
+    let folder = format!("{}\\", w.folder.to_lowercase().replace('/', "\\"));
     !NOT_GAMES.iter().any(known) && (GAME_FILES.iter().any(known) || SHOPS.iter().any(|shop| folder.contains(shop))
         || seen.games.iter().any(|g| g.eq_ignore_ascii_case(&format!("{}\\{}", w.folder, w.exe))))
 }
 
 /// Any game with Batman in its name, also one that came out after this was written.
 fn batman(s: &Settings, seen: &Seen, w: &Program) -> bool {
-    let known = |pattern: &str| fits(pattern.as_bytes(), w.exe.as_bytes());
+    let known = |pattern: &str| is_program(pattern, &w.exe);
     let named = |text: &str| text.to_lowercase().contains("batman");
     let name = named(&w.exe) || named(&w.title) || named(&w.folder);
     // What you say about a program goes before what it looks like.
@@ -69,7 +78,7 @@ fn name_of(w: &Program) -> String {
 pub fn other_game(s: &Settings, seen: &Seen) -> Option<(String, u32)> {
     if !s.on("games.other.on") { return None }
     seen.front.iter().chain(&seen.open).find_map(|w| {
-        let known = |pattern: &str| fits(pattern.as_bytes(), w.exe.as_bytes());
+        let known = |pattern: &str| is_program(pattern, &w.exe);
         // What you say about a program goes before what it looks like.
         if let Some(p) = s.list("programs").iter().find(|p| known(p["exe"].as_str().unwrap_or(""))) {
             return (p["scene"] == "game").then(|| (p["name"].as_str().unwrap_or("").to_string(), w.process));
@@ -99,12 +108,12 @@ pub fn pick(s: &Settings, seen: &Seen) -> Doing {
     let game = |doing: Doing, process| Doing { process: Some(process), ..doing };
     let own = |w: &Program, among: &[&str]| s.list("programs").iter().find_map(|p| {
         let get = |key: &str| p[key].as_str().unwrap_or("");
-        (among.contains(&get("scene")) && fits(get("exe").as_bytes(), w.exe.as_bytes())).then(|| (get("scene").to_string(), get("name").to_string()))
+        (among.contains(&get("scene")) && is_program(get("exe"), &w.exe)).then(|| (get("scene").to_string(), get("name").to_string()))
     });
     let on = |scene: &str| s.on(&format!("games.{scene}.on"));
     for w in seen.front.iter().chain(&seen.open) {
         for g in &GAMES {
-            if on(g.scene) && g.exe.iter().any(|e| fits(e.as_bytes(), w.exe.as_bytes())) && w.title.to_lowercase().contains(g.title) {
+            if on(g.scene) && g.exe.iter().any(|e| is_program(e, &w.exe)) && w.title.to_lowercase().contains(g.title) {
                 let report = (!g.report.is_empty()).then(|| Path::new(&w.folder).join(g.report));
                 return game(doing(g.scene, format!("Playing {}", g.name), report), w.process);
             }

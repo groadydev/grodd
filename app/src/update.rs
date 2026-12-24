@@ -1,12 +1,11 @@
 //! Finds new versions on GitHub and installs them. It looks by itself, but only
 //! installs when asked to.
-use crate::windows::{download, sha256};
+use crate::os::{download, sha256, update::{installed, put_in_place, SETUP}};
 use crate::App;
 use serde_json::{json, Value};
-use std::{env, fs, path::{Path, PathBuf}, process::Command, sync::Arc, thread::sleep, time::{Duration, Instant}};
+use std::{fs, path::{Path, PathBuf}, sync::Arc, thread::sleep, time::{Duration, Instant}};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const SETUP: &str = "Grodd.Setup.exe";
 /// The project by its number, which stays the same when the project gets another name.
 const LATEST: &str = "/repositories/1507105180/releases/latest";
 const DOWNLOADS: [&str; 2] = ["https://github.com/groadydev/grodd/releases/download/", "https://github.com/groadydev/desktop-companion/releases/download/"];
@@ -40,12 +39,6 @@ fn read(answer: &str) -> Option<Release> {
     let good = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()) && ours(url);
     let notes = r["body"].as_str().unwrap_or("").chars().take(6000).collect();
     good.then(|| Release { version, notes, url: url.into(), sha256 })
-}
-
-/// The program's folder, if the installer put it there.
-fn installed() -> Option<PathBuf> {
-    let folder = env::current_exe().ok()?.parent()?.to_path_buf();
-    folder.join("unins000.exe").is_file().then_some(folder)
 }
 
 impl Update {
@@ -144,13 +137,8 @@ pub fn install(app: Arc<App>) {
         Ok(setup) => {
             app.update.lock().unwrap().step = "installing";
             #[cfg(debug_assertions)] // the test edition must not install the real one
-            let setup = env::var_os("COMPANION_SETUP").map_or(setup, PathBuf::from);
-            let started = Command::new(&setup)
-                .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/REOPEN=1"]).arg(format!("/DIR={}", home.display())).spawn();
-            match started.map(|mut s| s.wait()) {
-                Err(_) => "Windows did not let the installer start",
-                Ok(_) => "The update was not installed", // it closes this program when all is well
-            }
+            let setup = std::env::var_os("COMPANION_SETUP").map_or(setup, PathBuf::from);
+            put_in_place(&setup, &home)
         }
     };
     end(&app, Some(error));
@@ -181,8 +169,8 @@ mod tests {
         assert_eq!((&*good.version, &*good.notes), ("9.0.0", "Notes"));
         assert!(read(&answer("v9.0.0", SETUP, &sum, &format!("{}v9.0.0/{SETUP}", DOWNLOADS[1]))).is_some(), "before the project was renamed");
         for bad in [
-            answer("nightly", SETUP, &sum, &url), answer("v9.0.0", "Setup.exe", &sum, &url), answer("v9.0.0", SETUP, "", &url),
-            answer("v9.0.0", SETUP, "sha256:12", &url), answer("v9.0.0", SETUP, &sum, "https://example.com/Grodd.Setup.exe"),
+            answer("nightly", SETUP, &sum, &url), answer("v9.0.0", "Other.exe", &sum, &url), answer("v9.0.0", SETUP, "", &url),
+            answer("v9.0.0", SETUP, "sha256:12", &url), answer("v9.0.0", SETUP, &sum, &format!("https://example.com/{SETUP}")),
             r#"{"message": "Not Found"}"#.into(), "".into(),
         ] { assert_eq!(read(&bad), None, "{bad}") }
     }
@@ -230,11 +218,11 @@ mod tests {
     #[test]
     #[ignore]
     fn downloads_the_real_one() {
-        let folder = env::temp_dir().join(format!("companion-update-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("companion-update-{}", std::process::id()));
         let page = download("api.github.com", &question(), 1_000_000).unwrap();
         let mut new = read(&String::from_utf8(page).unwrap()).unwrap();
         let setup = fetch(&new, &folder).unwrap();
-        assert!(fs::read(&setup).unwrap().starts_with(b"MZ"));
+        assert!(fs::read(&setup).unwrap().len() > 1_000_000);
         fs::remove_file(&setup).unwrap();
         new.sha256 = "00".repeat(32);
         assert_eq!(fetch(&new, &folder).unwrap_err(), "The download was damaged, so it was not installed");

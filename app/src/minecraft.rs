@@ -1,8 +1,10 @@
 //! Finds every Minecraft with a mod loader, whatever launcher it belongs to, and puts the
 //! mod in. The same file works on Fabric, Quilt, Forge and NeoForge.
-use crate::windows::{fetch, look, today, Today};
+use crate::os::{fetch, look, today, Today};
 use serde_json::{json, Value};
-use std::{env, fs, path::{Path, PathBuf}};
+#[cfg(any(windows, test))]
+use std::env;
+use std::{fs, path::{Path, PathBuf}};
 
 pub const MOD: &[u8] = include_bytes!("../../mods/minecraft/grodd.jar");
 const FILE: &str = "grodd.jar";
@@ -14,14 +16,23 @@ const LOADERS: [&str; 4] = ["fabric", "quilt", "forge", "neoforge"];
 #[derive(Clone, PartialEq, Debug)]
 pub struct Place { pub launcher: &'static str, pub name: String, folder: PathBuf }
 
-/// Where Windows keeps things for this account.
-pub struct Homes { pub roaming: PathBuf, pub local: PathBuf, pub user: PathBuf }
+/// Where things are kept for this account. Windows has two places for programs.
+pub struct Homes { pub roaming: PathBuf, pub local: PathBuf, pub user: PathBuf, /** Of Minecraft's own launcher. */ pub official: PathBuf }
 impl Homes {
     pub fn here() -> Option<Homes> {
-        let get = |key| env::var_os(key).map(PathBuf::from);
-        Some(Homes { roaming: get("APPDATA")?, local: get("LOCALAPPDATA")?, user: get("USERPROFILE")? })
+        #[cfg(windows)]
+        {
+            let get = |key| env::var_os(key).map(PathBuf::from);
+            let roaming = get("APPDATA")?;
+            Some(Homes { official: roaming.join(".minecraft"), roaming, local: get("LOCALAPPDATA")?, user: get("USERPROFILE")? })
+        }
+        #[cfg(unix)]
+        {
+            let (user, data) = (crate::os::home()?, crate::os::data()?);
+            Some(Homes { official: if cfg!(target_os = "macos") { data.join("minecraft") } else { user.join(".minecraft") }, roaming: data.clone(), local: data, user })
+        }
     }
-    fn official(&self) -> PathBuf { self.roaming.join(".minecraft") }
+    fn official(&self) -> PathBuf { self.official.clone() }
 }
 
 fn read(path: impl AsRef<Path>) -> Value {
@@ -45,7 +56,7 @@ pub fn places(h: &Homes) -> Vec<Place> {
     };
     // Prism and the ones it comes from say which loader there is.
     for (launcher, home, file) in [("Prism Launcher", "PrismLauncher", "prismlauncher.cfg"), ("PolyMC", "PolyMC", "polymc.cfg"), ("MultiMC", "MultiMC", "multimc.cfg")] {
-        for home in [h.roaming.join(home), h.local.join("Programs").join(home), h.user.join("Desktop").join(home), h.user.join("Downloads").join(home), PathBuf::from("C:\\").join(home)] {
+        for home in [h.roaming.join(home), h.local.join("Programs").join(home), h.user.join("Desktop").join(home), h.user.join("Downloads").join(home), PathBuf::from("C:\\").join(home), h.user.join(".var/app/org.prismlauncher.PrismLauncher/data").join(home)] {
             let own = setting(&home.join(file), "InstanceDir").unwrap_or("instances".into());
             for i in folders(&home.join(own)) {
                 let parts = read(i.join("mmc-pack.json"));
@@ -58,11 +69,12 @@ pub fn places(h: &Homes) -> Vec<Place> {
     }
     // The others make a mods folder when there is a loader.
     for (launcher, home, inside) in [
-        ("CurseForge", h.user.join(r"curseforge\minecraft\Instances"), ""), ("CurseForge", h.user.join(r"Documents\Curse\Minecraft\Instances"), ""),
-        ("Modrinth App", h.roaming.join(r"ModrinthApp\profiles"), ""), ("Modrinth App", h.roaming.join(r"com.modrinth.theseus\profiles"), ""),
-        ("ATLauncher", h.roaming.join(r"ATLauncher\instances"), ""), ("GDLauncher", h.roaming.join(r"gdlauncher_next\instances"), ""),
-        ("GDLauncher", h.roaming.join(r"gdlauncher_carbon\data\instances"), "instance"), ("Technic Launcher", h.roaming.join(r".technic\modpacks"), ""),
-        ("FTB App", h.local.join(r".ftba\instances"), ""), ("FTB App", h.user.join(r".ftba\instances"), ""),
+        ("CurseForge", h.user.join("curseforge/minecraft/Instances"), ""), ("CurseForge", h.user.join("Documents/curseforge/minecraft/Instances"), ""),
+        ("CurseForge", h.user.join("Documents/Curse/Minecraft/Instances"), ""),
+        ("Modrinth App", h.roaming.join("ModrinthApp/profiles"), ""), ("Modrinth App", h.roaming.join("com.modrinth.theseus/profiles"), ""),
+        ("ATLauncher", h.roaming.join("ATLauncher/instances"), ""), ("GDLauncher", h.roaming.join("gdlauncher_next/instances"), ""),
+        ("GDLauncher", h.roaming.join("gdlauncher_carbon/data/instances"), "instance"), ("Technic Launcher", h.roaming.join(".technic/modpacks"), ""),
+        ("FTB App", h.local.join(".ftba/instances"), ""), ("FTB App", h.user.join(".ftba/instances"), ""),
     ] {
         for i in folders(&home) {
             let folder = if inside.is_empty() { i.clone() } else { i.join(inside) };
@@ -118,7 +130,7 @@ const META: &str = "meta.fabricmc.net";
 
 /// The Minecraft you played last, or else the newest.
 fn version(home: &Path) -> Option<String> {
-    let newest = |kind: &str| read(home.join(r"versions\version_manifest_v2.json"))["latest"][kind].as_str().map(String::from);
+    let newest = |kind: &str| read(home.join("versions/version_manifest_v2.json"))["latest"][kind].as_str().map(String::from);
     let mut last: Vec<(String, String)> = PROFILES.iter().flat_map(|f| read(home.join(f))["profiles"].as_object().cloned().unwrap_or_default()).map(|(_, p)| {
         let text = |key: &str| p[key].as_str().unwrap_or("").to_string();
         (text("lastUsed"), text("lastVersionId"))
@@ -130,7 +142,7 @@ fn version(home: &Path) -> Option<String> {
 /// Adds Fabric to Minecraft's own launcher, the way Fabric's installer does: a version,
 /// and a profile that starts it. The launcher gets the rest itself.
 pub fn add_fabric(h: &Homes) -> Result<(), String> {
-    if look().open.iter().any(|p| ["minecraftlauncher.exe", "minecraft.exe"].contains(&&*p.exe.to_lowercase())) { return Err("Close the Minecraft Launcher first, then try again".into()) }
+    if look().open.iter().any(|p| ["minecraftlauncher.exe", "minecraft.exe", "minecraft-launcher", "launcher"].contains(&&*p.exe.to_lowercase())) { return Err("Close the Minecraft Launcher first, then try again".into()) }
     let home = h.official();
     let game = version(&home).filter(|v| v.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))).ok_or("Start Minecraft once in its launcher first, then try again")?;
     let answer = |path: String| fetch(META, &path).ok_or("Can't reach Fabric right now").and_then(|t| serde_json::from_str::<Value>(&t).map_err(|_| "Fabric gave a strange answer"));
@@ -168,7 +180,7 @@ mod tests {
     fn home(name: &str) -> (PathBuf, Homes) {
         let at = env::temp_dir().join(format!("grodd-minecraft-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&at);
-        (at.clone(), Homes { roaming: at.join("roaming"), local: at.join("local"), user: at.join("user") })
+        (at.clone(), Homes { roaming: at.join("roaming"), local: at.join("local"), user: at.join("user"), official: at.join("roaming/.minecraft") })
     }
     fn put(path: PathBuf, text: &str) { fs::create_dir_all(path.parent().unwrap()).unwrap(); fs::write(path, text).unwrap() }
 
@@ -179,27 +191,27 @@ mod tests {
         let prism = h.roaming.join("PrismLauncher");
         put(prism.join("prismlauncher.cfg"), "[General]\nInstanceDir=mine\n");
         for (i, uid) in [("a", "net.fabricmc.fabric-loader"), ("b", "net.minecraft"), ("c", "net.neoforged")] { put(prism.join("mine").join(i).join("mmc-pack.json"), &format!(r#"{{"components":[{{"uid":"net.minecraft"}},{{"uid":"{uid}"}}]}}"#)) }
-        put(prism.join(r"mine\a\instance.cfg"), "[General]\nname=My pack\n");
-        put(prism.join(r"mine\a\.minecraft\options.txt"), "");
-        put(h.user.join(r"curseforge\minecraft\Instances\Big pack\mods\x.jar"), "");
-        put(h.user.join(r"curseforge\minecraft\Instances\Plain\options.txt"), "");
-        put(h.roaming.join(r"ModrinthApp\profiles\Fast\mods\x.jar"), "");
-        put(h.roaming.join(r"gdlauncher_carbon\data\instances\One\instance\mods\x.jar"), "");
-        put(h.roaming.join(r".minecraft\versions\1.20.1-forge-47.2.0\x.json"), "");
+        put(prism.join("mine/a/instance.cfg"), "[General]\nname=My pack\n");
+        put(prism.join("mine/a/.minecraft/options.txt"), "");
+        put(h.user.join("curseforge/minecraft/Instances/Big pack/mods/x.jar"), "");
+        put(h.user.join("curseforge/minecraft/Instances/Plain/options.txt"), "");
+        put(h.roaming.join("ModrinthApp/profiles/Fast/mods/x.jar"), "");
+        put(h.roaming.join("gdlauncher_carbon/data/instances/One/instance/mods/x.jar"), "");
+        put(h.roaming.join(".minecraft/versions/1.20.1-forge-47.2.0/x.json"), "");
         let own = at.join("own"); fs::create_dir_all(&own).unwrap();
-        put(h.roaming.join(r".minecraft\launcher_profiles.json"), &json!({"profiles": {"x": {"name": "Quilted", "lastVersionId": "quilt-loader-0.2-1.21", "gameDir": own}, "y": {"name": "Plain", "lastVersionId": "1.21", "gameDir": at}}}).to_string());
+        put(h.roaming.join(".minecraft/launcher_profiles.json"), &json!({"profiles": {"x": {"name": "Quilted", "lastVersionId": "quilt-loader-0.2-1.21", "gameDir": own}, "y": {"name": "Plain", "lastVersionId": "1.21", "gameDir": at}}}).to_string());
         let all = places(&h);
         assert_eq!(all.iter().map(|p| (p.launcher, &*p.name)).collect::<Vec<_>>(), [("Prism Launcher", "My pack"), ("Prism Launcher", "c"), ("CurseForge", "Big pack"), ("Modrinth App", "Fast"), ("GDLauncher", "One"), ("Minecraft Launcher", "Minecraft"), ("Minecraft Launcher", "Quilted")]);
         assert!(!all.iter().any(Place::installed));
         change(&all, true).unwrap();
-        assert!(all.iter().all(|p| p.installed() && p.current()) && prism.join(r"mine\a\.minecraft\mods\grodd.jar").is_file() && own.join(r"mods\grodd.jar").is_file());
+        assert!(all.iter().all(|p| p.installed() && p.current()) && prism.join("mine/a/.minecraft/mods/grodd.jar").is_file() && own.join("mods/grodd.jar").is_file());
         fs::write(all[0].file(), "older").unwrap();
         assert!(all[0].installed() && !all[0].current());
         fs::rename(all[1].file(), all[1].file().with_file_name(RESTING)).unwrap();
         change(&all, true).unwrap();
         assert!(all[0].current() && all[1].current() && !all[1].file().exists(), "one that is switched off stays so");
         change(&all, false).unwrap();
-        assert!(!all.iter().any(Place::installed) && h.user.join(r"curseforge\minecraft\Instances\Big pack\mods\x.jar").is_file());
+        assert!(!all.iter().any(Place::installed) && h.user.join("curseforge/minecraft/Instances/Big pack/mods/x.jar").is_file());
         fs::remove_dir_all(at).unwrap();
     }
 
@@ -208,7 +220,7 @@ mod tests {
         let (at, h) = home("fabric");
         let mc = h.official();
         put(mc.join(PROFILES[0]), r#"{"profiles":{"a":{"lastUsed":"2026-01-01T00:00:00.000Z","lastVersionId":"1.20.1","name":"Old"},"b":{"lastUsed":"2026-05-01T00:00:00.000Z","lastVersionId":"latest-release"}},"settings":{"keep":true}}"#);
-        put(mc.join(r"versions\version_manifest_v2.json"), r#"{"latest":{"release":"26.3","snapshot":"26w50a"}}"#);
+        put(mc.join("versions/version_manifest_v2.json"), r#"{"latest":{"release":"26.3","snapshot":"26w50a"}}"#);
         assert!(bare(&h));
         assert_eq!(version(&mc).as_deref(), Some("26.3"));
         let t = Today { hour: 1, minute: 2, weekday: 4, day: 24, month: 12, year: 2026 };

@@ -84,6 +84,8 @@ body.idle #bar { opacity: .75 }
   body.idle #buttons:not(:hover) button { background: light-dark(#cfcfd3, #55555a) !important }
 }
 :root:not([data-style=macos]) #buttons { margin-left: auto }
+/* A Mac draws its own three buttons in that place. */
+[data-system=mac] { #buttons { display: none !important } #title { margin-left: 68px } }
 
 /* ---------------------------------------------------------------- sidebar */
 #side { background: var(--side); border-right: 1px solid var(--line); padding: 42px 10px 12px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto }

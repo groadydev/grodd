@@ -1,15 +1,15 @@
 //! The small game mods, and what they need to work. Of what is in a game's folder already,
 //! nothing is ever replaced or deleted, except this project's own files.
-use crate::{minecraft, windows::{download, sha256, Key}, App};
+use crate::{minecraft, os::{self, download, sha256}, App};
 use serde_json::{json, Value};
-use std::{env, fs, os::windows::process::CommandExt, path::{Path, PathBuf}, process::Command, sync::Arc, thread};
+use std::{env, fs, path::{Path, PathBuf}, sync::Arc, thread};
 
 struct Mod { name: &'static str, file: &'static [u8], place: &'static str, needs: Need }
 /// What loads a mod: a project on GitHub, the file to get there, the folder in it that
 /// matters, and which files of that. `heart` is how to tell that it is installed.
 struct Need { name: &'static str, repo: &'static str, starts: &'static str, ends: &'static str, inside: &'static str, only: &'static [&'static str], heart: &'static [&'static str], /** What starts it. Another mod loader may have one with the same name. */ rival: &'static str }
 
-const MODS: [Mod; 2] = [
+static MODS: [Mod; 2] = [
     Mod { name: "Cyberpunk 2077", file: include_bytes!("../../mods/cyberpunk/companion_wanted/init.lua"), place: "bin/x64/plugins/cyber_engine_tweaks/mods/companion_wanted/init.lua",
         needs: Need { name: "Cyber Engine Tweaks", repo: "maximegmd/CyberEngineTweaks", starts: "cet_", ends: ".zip", inside: "", only: &["bin/x64/"], heart: &["bin/x64/plugins/cyber_engine_tweaks.asi"], rival: "bin/x64/version.dll" } },
     // Without the rest of VISE, such as its cheat menu and its own mouse control.
@@ -28,12 +28,16 @@ pub fn jobs(all: &Jobs) -> Value {
     all.iter().map(|(name, j)| (name.to_string(), json!({"step": j.step, "error": j.error}))).collect::<serde_json::Map<_, _>>().into()
 }
 
+/// Those there are for this system: GTA 6 needs Windows, and on a Mac Cyberpunk takes no mods.
+fn mods() -> &'static [Mod] { if cfg!(windows) { &MODS } else if cfg!(target_os = "linux") { &MODS[..1] } else { &[] } }
+
 /// Every folder Steam keeps games in.
 fn libraries() -> Vec<PathBuf> {
-    let Some(steam) = Key::user(r"Software\Valve\Steam").and_then(|k| k.text("SteamPath")) else { return vec![] };
-    let list = fs::read_to_string(Path::new(&steam).join("steamapps/libraryfolders.vdf")).unwrap_or_default();
-    let more = list.lines().filter_map(|l| l.trim().strip_prefix("\"path\"")).map(|p| p.trim().trim_matches('"').replace("\\\\", "\\").into());
-    [PathBuf::from(&steam)].into_iter().chain(more).collect()
+    os::steam().into_iter().flat_map(|steam| {
+        let list = fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
+        let more = list.lines().filter_map(|l| l.trim().strip_prefix("\"path\"")).map(|p| p.trim().trim_matches('"').replace("\\\\", "\\").into()).collect::<Vec<PathBuf>>();
+        [steam].into_iter().chain(more)
+    }).collect()
 }
 
 /// The folder of the game, or of what runs it.
@@ -56,7 +60,7 @@ impl Need {
 
 /// `found` says whether there is a game to install it in, `ready` whether what it needs is there.
 pub fn status() -> Value {
-    let mut out: Vec<Value> = MODS.iter().map(|m| {
+    let mut out: Vec<Value> = mods().iter().map(|m| {
         let home = home(m);
         let there = home.as_ref().and_then(|h| fs::read(h.join(m.place)).ok());
         let ready = home.as_ref().is_some_and(|h| m.needs.there(h));
@@ -74,7 +78,7 @@ pub fn status() -> Value {
 
 /// Installs or removes a mod. When what it needs has to be fetched first, that goes on by itself.
 pub fn change(app: &Arc<App>, name: &str, install: bool) -> Result<(), String> {
-    let name = MODS.iter().map(|m| m.name).chain([CRAFT]).find(|n| *n == name).ok_or("There is no such mod")?;
+    let name = mods().iter().map(|m| m.name).chain([CRAFT]).find(|n| *n == name).ok_or("There is no such mod")?;
     let ready = status().as_array().into_iter().flatten().any(|m| m["name"] == name && m["ready"] == true);
     {
         let mut jobs = app.jobs.lock().unwrap();
@@ -91,8 +95,8 @@ pub fn change(app: &Arc<App>, name: &str, install: bool) -> Result<(), String> {
 }
 
 fn put_in(name: &str, install: bool) -> Result<(), String> {
-    let Some(m) = MODS.iter().find(|m| m.name == name) else {
-        return minecraft::change(&minecraft::places(&minecraft::Homes::here().ok_or("Windows did not say where Minecraft is")?), install);
+    let Some(m) = mods().iter().find(|m| m.name == name) else {
+        return minecraft::change(&minecraft::places(&minecraft::Homes::here().ok_or("Your computer did not say where Minecraft is")?), install);
     };
     let target = home(m).ok_or(format!("{} was not found", m.name))?.join(m.place);
     put(&target, install.then_some(m.file)).map_err(|e| e.to_string())
@@ -100,8 +104,8 @@ fn put_in(name: &str, install: bool) -> Result<(), String> {
 
 // ------------------------------------------------------------ what a mod needs
 fn get(app: &App, name: &str) -> Result<(), String> {
-    let Some(m) = MODS.iter().find(|m| m.name == name) else {
-        return minecraft::add_fabric(&minecraft::Homes::here().ok_or("Windows did not say where Minecraft is")?);
+    let Some(m) = mods().iter().find(|m| m.name == name) else {
+        return minecraft::add_fabric(&minecraft::Homes::here().ok_or("Your computer did not say where Minecraft is")?);
     };
     let home = home(m).ok_or(format!("{} was not found", m.name))?;
     if m.needs.blocked(&home) { return Err(format!("Another version of {} or another mod loader is in the way", m.needs.name)) }
@@ -135,9 +139,7 @@ fn fetch(n: &Need, work: &Path) -> Result<PathBuf, String> {
     let failed = |e: std::io::Error| format!("It could not be unpacked: {e}");
     fs::create_dir_all(&out).map_err(failed)?;
     fs::write(work.join("file.zip"), &file).map_err(failed)?;
-    let tar = env::var("SystemRoot").unwrap_or(r"C:\Windows".into()) + r"\System32\tar.exe"; // comes with Windows
-    let done = Command::new(tar).arg("-xf").arg(work.join("file.zip")).arg("-C").arg(&out).creation_flags(0x0800_0000 /* no window */).status().map_err(failed)?;
-    if !done.success() { return Err("It could not be unpacked".into()) }
+    if !os::unpack(&work.join("file.zip"), &out).map_err(failed)? { return Err("It could not be unpacked".into()) }
     if n.inside.is_empty() { return Ok(out) }
     fs::read_dir(&out).map_err(failed)?.flatten().map(|e| e.path()).find(|p| p.is_dir()).ok_or("The download was empty".into())
 }

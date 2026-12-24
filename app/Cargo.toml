@@ -15,9 +15,11 @@ scene = { path = "../firmware/scene" } # draws for the Arduino
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tao = "0.38"
-tray-icon = "0.28"
+tray-icon = { version = "0.28", default-features = false }
 unicode-normalization = "0.1"
 wry = "0.58"
+
+[target.'cfg(windows)'.dependencies]
 # For sound, which needs COM. windows-sys has no COM, and wry uses this one already.
 windows = { version = "0.62", features = ["ApplicationModel", "Foundation_Collections", "Graphics_Imaging", "Media_Control", "Storage_Streams", "UI_Notifications_Management", "Win32_Media_Audio_Endpoints", "Win32_System_Com_StructuredStorage", "Win32_System_SystemInformation", "Win32_System_Variant"] }
 windows-core = "0.62"
@@ -26,6 +28,28 @@ windows-sys = { version = "0.101", features = [
     "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Etw", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Performance", "Win32_System_Time", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_XboxController", "Win32_Media_Multimedia", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(unix)'.dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] } # covers
+libc = "0.2"
+sha2 = "0.11"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "component"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+wry = { version = "0.58", features = ["linux-body"] }
+x11rb = { version = "0.14.0", features = ["screensaver"] }
+zbus = "5"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
 
 [build-dependencies]
 winresource = "0.1"

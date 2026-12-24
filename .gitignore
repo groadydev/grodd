@@ -4,3 +4,8 @@ settings.json
 settings.tmp
 *.lnk
 *.exe
+*.apk
+*.deb
+*.dmg
+/Grodd.app/
+/grodd

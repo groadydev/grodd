@@ -2,9 +2,6 @@
 //! drawing of their own instead, from design/covers.
 use scene::{Cover, COVER};
 use unicode_normalization::UnicodeNormalization;
-use windows::Graphics::Imaging::*;
-use windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties as About;
-use windows_core::Result;
 
 const N: usize = COVER as usize;
 
@@ -40,22 +37,6 @@ pub fn drawn(artist: &str, album: &str) -> Option<Cover> {
     }))
 }
 
-/// The cover a music app gives Windows, if it does.
-pub fn of(about: &About) -> Result<Cover> {
-    let picture = BitmapDecoder::CreateAsync(&about.Thumbnail()?.OpenReadAsync()?.join()?)?.join()?;
-    let (w, h) = (picture.PixelWidth()?.max(1), picture.PixelHeight()?.max(1));
-    let less = (640.0 / w.max(h) as f64).min(1.0);
-    let small = |n: u32| ((n as f64 * less) as u32).max(1);
-    let size = BitmapTransform::new()?;
-    size.SetScaledWidth(small(w))?;
-    size.SetScaledHeight(small(h))?;
-    size.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
-    let pixels = picture.GetPixelDataTransformedAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Premultiplied, &size,
-        ExifOrientationMode::IgnoreExifOrientation, ColorManagementMode::DoNotColorManage)?.join()?.DetachPixelData()?;
-    let grey = pixels.as_chunks::<4>().0.iter().map(|[b, g, r, _]| 0.114 * *b as f32 + 0.587 * *g as f32 + 0.299 * *r as f32).collect::<Vec<_>>();
-    simplify(&grey, small(w) as usize, small(h) as usize).ok_or(windows_core::Error::empty())
-}
-
 /// The square with the cover in it. Spotify puts its own name under the cover, and
 /// one plain colour around both.
 fn inside(grey: &[f32], w: usize, h: usize) -> (usize, usize, usize) {
@@ -70,7 +51,7 @@ fn inside(grey: &[f32], w: usize, h: usize) -> (usize, usize, usize) {
 
 /// Like a poster: black, white, and dots for what is in between. More shades than that
 /// turn into noise at this size.
-fn simplify(grey: &[f32], w: usize, h: usize) -> Option<Cover> {
+pub fn simplify(grey: &[f32], w: usize, h: usize) -> Option<Cover> {
     const M: usize = 2 * N;
     if w == 0 || h == 0 || grey.len() < w * h { return None }
     let (left, top, side) = inside(grey, w, h);

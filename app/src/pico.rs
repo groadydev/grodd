@@ -1,14 +1,12 @@
 //! The Pico: finding it, telling it what to show, and updating its firmware.
 use crate::engine::{State, FAREWELL};
-use crate::windows::{drive_named, Key};
+use crate::os::cable::{drive, pico, put, Cable};
 use crate::{App, Button};
 use serde_json::{json, Value};
-use std::{fs::{self, File, OpenOptions}, io::{self, Read, Write}, os::windows::io::AsRawHandle, path::Path, sync::Arc, thread::sleep, time::{Duration, Instant}};
-use windows_sys::Win32::Devices::Communication::{PurgeComm, SetCommTimeouts, COMMTIMEOUTS, PURGE_RXCLEAR};
+use std::{io::{self, Read, Write}, sync::Arc, thread::sleep, time::{Duration, Instant}};
 
 // The IDs, serial number and version set in firmware/pico/src/main.rs.
-const DEVICE: &str = r"SYSTEM\CurrentControlSet\Enum\USB\VID_16C0&PID_27DD";
-const SERIALS: [&str; 2] = ["GRODD", "DESKTOPCOMPANION"]; // the second one up to firmware 2.20
+pub const SERIALS: [&str; 2] = ["GRODD", "DESKTOPCOMPANION"]; // the second one up to firmware 2.20
 const FIRMWARE: u16 = 0x0240;
 const IMAGE: &[u8] = include_bytes!("../../firmware/grodd.uf2");
 
@@ -69,47 +67,21 @@ impl Pico {
     }
 }
 
-/// The port and firmware version of a companion that is plugged in.
-fn find() -> Option<(String, u16)> {
-    SERIALS.iter().find_map(|s| plugged_in(&format!(r"{DEVICE}\{s}")))
-}
-fn plugged_in(device: &str) -> Option<(String, u16)> {
-    let ids = Key::machine(device)?.text("HardwareID")?;
-    let port = Key::machine(&format!(r"{device}\Device Parameters"))?.text("PortName")?;
-    let version = ids.lines().find_map(|l| u16::from_str_radix(l.split_once("REV_")?.1.get(..4)?, 16).ok()).unwrap_or(0);
-    Key::machine(r"HARDWARE\DEVICEMAP\SERIALCOMM")?.texts().contains(&port).then_some((port, version))
-}
-
-/// The drive a Pico shows up as while BOOTSEL is held.
-fn drive() -> Option<String> {
-    drive_named("RPI-RP2")
-}
-
-fn connect(port: &str) -> io::Result<File> {
-    let file = OpenOptions::new().read(true).write(true).open(format!(r"\\.\{port}"))?;
-    // Give up on a write after half a second, so a stuck Pico cannot hang us.
-    // Reading only takes what is there already.
-    let limits = COMMTIMEOUTS { WriteTotalTimeoutConstant: 500, ReadIntervalTimeout: u32::MAX, ..Default::default() };
-    if unsafe { SetCommTimeouts(file.as_raw_handle(), &limits) } == 0 { return Err(io::Error::last_os_error()) }
-    unsafe { PurgeComm(file.as_raw_handle(), PURGE_RXCLEAR) }; // old presses
-    Ok(file)
-}
-
 /// Keeps the Pico up to date for as long as the app runs.
 pub fn run(app: Arc<App>) {
     loop {
-        if let Some((port, version)) = find() {
+        if let Some((port, version)) = pico() {
             let ended = follow(&app, &port, version);
             let mut p = app.pico.lock().unwrap();
             p.port = None;
-            p.error = ended.err().filter(|_| find().is_some()).map(|e| e.to_string());
+            p.error = ended.err().filter(|_| pico().is_some()).map(|e| e.to_string());
         }
         sleep(Duration::from_secs(1));
     }
 }
 
 fn follow(app: &App, port: &str, version: u16) -> io::Result<()> {
-    let mut pico = connect(port)?;
+    let mut pico = Cable::pico(port)?;
     {
         let mut p = app.pico.lock().unwrap();
         (p.port, p.version, p.error) = (Some(port.into()), version, None);
@@ -229,7 +201,7 @@ pub fn install(app: Arc<App>, wiping: bool) {
     };
     say("copying");
     if wiping {
-        if let Err(error) = fs::write(Path::new(&target).join("wipe.uf2"), blank()) {
+        if let Err(error) = put(&target, "wipe.uf2", &blank()) {
             sleep(Duration::from_secs(1));
             if drive().is_some() { return say(&format!("The wipe stopped halfway: {error}. Try again.")) }
         }
@@ -237,7 +209,7 @@ pub fn install(app: Arc<App>, wiping: bool) {
         if !drive_is(false, 90) { return say("The Pico did not restart, so it may not be empty. Try again.") }
         return say(if drive_is(true, 30) { "done" } else { "The Pico did not come back, so it may not be empty. Unplug it, plug it in while you hold BOOTSEL, and try again." });
     }
-    if let Err(error) = fs::write(Path::new(&target).join("grodd.uf2"), IMAGE) {
+    if let Err(error) = put(&target, "grodd.uf2", IMAGE) {
         sleep(Duration::from_secs(1));
         // If the drive is gone, it restarted with the new firmware before the copy was closed.
         if drive().is_some() { return say(&format!("Copying failed: {error}")) }

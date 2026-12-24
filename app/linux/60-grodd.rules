@@ -1,0 +1,4 @@
+# Lets whoever sits at the computer use the port of an Arduino or a Grodd on a Pico, and
+# keeps the program for modems away from it.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2341|2a03|1a86|0403|10c4", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="16c0", ATTRS{idProduct}=="27dd", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"

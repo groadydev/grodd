@@ -1,6 +1,14 @@
-//! The few things the app asks Windows for directly.
-use crate::{craft::Craft, health::Health, sound::Music};
-use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut, sync::Arc};
+//! What the app asks Windows for directly.
+pub mod cable;
+pub mod health;
+pub mod notices;
+pub mod sound;
+pub mod update;
+pub mod window;
+
+pub use crate::{Program, Seen, Today};
+use crate::NAME;
+use std::{env, ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr::null_mut};
 use windows_sys::core::BOOL;
 use windows_sys::Win32::{
     Foundation::*, Media::Multimedia::*, Networking::WinHttp::*, Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE}, Storage::FileSystem::*, System::{Registry::*, SystemInformation::*, Threading::*},
@@ -15,16 +23,16 @@ fn narrow(text: &[u16]) -> String {
     OsString::from_wide(&text[..end]).to_string_lossy().into_owned()
 }
 
+/// Which system this is, for the window.
+pub const SYSTEM: &str = "windows";
+
+/// Some parts of Windows need this on every thread that uses them.
+pub fn ready() {
+    use windows::Win32::System::Com::*;
+    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+}
+
 // ------------------------------------------------------------------ windows
-#[derive(Clone, Default, PartialEq, Debug)]
-pub struct Program { pub exe: String, pub title: String, pub folder: String, pub process: u32 }
-
-/// What is open right now. `pad` is how long ago a controller was used, in seconds
-/// like `idle`, and `games` are the files Windows knows to be games. `call` is 1 in a call,
-/// and 2 when nobody hears you there.
-#[derive(Clone, Default)]
-pub struct Seen { pub front: Option<Program>, pub open: Vec<Program>, pub idle: f64, pub pad: Option<f64>, pub games: Arc<Vec<String>>, pub music: Option<Music>, pub call: u8, pub craft: Option<Craft>, pub health: Option<Health> }
-
 /// The folder and file name of a running program.
 pub fn program_of(id: u32) -> Option<(String, String)> {
     let (mut path, mut size) = ([0u16; 1024], 1024);
@@ -152,9 +160,6 @@ fn notices_a_controller() {
     assert_eq!(p.compare(vec![(0, 1, [0, 20000, 0, 0])], 16.0), Some(0.0));
     assert_eq!(p.compare(vec![], 20.0), Some(4.0));
 }
-
-#[derive(Clone, Copy)]
-pub struct Today { pub hour: u16, pub minute: u16, pub weekday: u16, pub day: u16, pub month: u16, pub year: u16 }
 
 pub fn today() -> Today {
     let mut t = unsafe { std::mem::zeroed::<SYSTEMTIME>() };
@@ -312,4 +317,31 @@ impl Bell {
 }
 impl Drop for Bell {
     fn drop(&mut self) { unsafe { CloseHandle(self.0 as HANDLE); } }
+}
+
+// --------------------------------------------------------- starting with Windows
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+fn login_command() -> Option<String> {
+    Some(format!("\"{}\" --background", env::current_exe().ok()?.display()))
+}
+pub fn at_login() -> bool {
+    Key::user(RUN).and_then(|k| k.text(NAME)).is_some_and(|v| Some(v) == login_command())
+}
+pub fn set_login(on: bool) -> Result<(), String> {
+    let command = login_command();
+    let done = Key::user_write(RUN).is_some_and(|k| k.set(NAME, command.as_deref().filter(|_| on)));
+    if done { Ok(()) } else { Err("Windows did not allow that".into()) }
+}
+
+/// Where programs keep what is theirs.
+pub fn data() -> Option<PathBuf> { env::var_os("LOCALAPPDATA").map(PathBuf::from) }
+
+/// Steam's own folder.
+pub fn steam() -> Vec<PathBuf> { Key::user(r"Software\Valve\Steam").and_then(|k| k.text("SteamPath")).map(PathBuf::from).into_iter().collect() }
+
+/// Unpacks a zip file. False when it is damaged.
+pub fn unpack(file: &std::path::Path, to: &std::path::Path) -> std::io::Result<bool> {
+    use std::os::windows::process::CommandExt;
+    let tar = env::var("SystemRoot").unwrap_or(r"C:\Windows".into()) + r"\System32\tar.exe"; // comes with Windows
+    Ok(std::process::Command::new(tar).arg("-xf").arg(file).arg("-C").arg(to).creation_flags(0x0800_0000 /* no window */).status()?.success())
 }

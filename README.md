@@ -5,8 +5,8 @@ or an Arduino Uno R3 or Nano.
 Grodd is Swedish for sprout. You can give yours another name
 in the app.
 
-**Status:** the design, the firmware and the Windows app are written. Grodd
-runs on a real Arduino. The Pico firmware passes its tests on a PC, but has not run on
+**Status:** the design, the firmware and the app for Windows, Linux and macOS are written. Grodd
+runs on a real Arduino. On Linux and macOS the app is new, and only tested by machines so far. The Pico firmware passes its tests on a PC, but has not run on
 a real Pico W yet.
 
 ![Waking up](images/wake-up.gif)
@@ -123,7 +123,8 @@ Wi-Fi is not used. On the Pico, for a 1.3 inch display (SH1106), set `FIRST_COLU
 
 ![Games](images/games.png)
 
-The app is a Windows program written in Rust. Its window needs WebView2, which is part
+The app is written in Rust, for Windows, [Linux and macOS](#linux-and-macos). This part is about
+Windows, where its window needs WebView2, which is part
 of Windows 11. Most people should use the installer from the
 [latest release](https://github.com/groadydev/grodd/releases/latest). To
 build the app yourself you need Rust and Node:
@@ -187,6 +188,35 @@ In the app you can change:
 - brightness, night dimming, and when the screen turns off
 - the look of the app: Windows, macOS or Material You style, light or dark, and
   colours, including one for each game
+
+### Linux and macOS
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Needs | Windows 10 (1809) | Debian 12, Ubuntu 22.04, Raspberry Pi OS 12, or later | macOS 14.5 |
+| File | `Grodd.Setup.exe` | `grodd_amd64.deb`, or `grodd_arm64.deb` for a Raspberry Pi | `Grodd.dmg` |
+| Programs and games | Yes | Yes, see below | Yes, by the name of the app |
+| Nodding to the beat | Yes | Yes | Yes, after you allow it |
+| Song, artist and cover | Most music apps and browsers | Most music apps and browsers | Spotify and Apple Music |
+| Notifications | Yes | Yes | No, macOS lets no app see them |
+| Discord | Calls, and if you are muted | Calls, and if you are muted | Calls |
+| Frames per second | Every game | Minecraft, with its mod | Minecraft, with its mod |
+| Game mods | All three | Minecraft and Cyberpunk 2077 | Minecraft |
+
+**Linux:** install the package with `sudo apt install ./grodd_arm64.deb`. GNOME and KDE on Wayland only tell about
+programs made for X11, which most games are, so an editor may go unnoticed there. Raspberry Pi's own
+desktop, Sway, Hyprland and everything on X11 tell about all of them. GNOME needs an extension
+to show the icon next to the clock: without it, open Grodd again to get the window back. For the Cyberpunk mod, put
+`WINEDLLOVERRIDES="version=n,b" %command%` in the game's launch options in Steam. Settings are
+in `~/.local/share/Grodd`.
+
+**macOS:** open the file and drag Grodd to Applications. It is not signed by Apple, so the first time you have to allow it
+in System Settings, under Privacy & Security, with Open Anyway. It asks to hear the sound of your music
+app, and to talk to Spotify and Apple Music. You can say no to either, and macOS asks again after an
+update. Settings are in `~/Library/Application Support/Grodd`.
+
+`node tools/app.js --installer` builds the file for the system it runs on. `.github/workflows/build.yml`
+builds and tests all of them on GitHub.
 
 ### PC health, notifications and Discord
 
@@ -303,9 +333,9 @@ The time, weather and message in the pictures are sample data.
 | `design/companion.js` | The design itself. Everything else is generated from it. |
 | `design/preview.html` | Template for the preview page |
 | `index.html`, `images/` | Generated. Rebuild with `node tools/build.js` |
-| `app/src/` | The Windows app, in Rust |
+| `app/src/` | The app, in Rust. What differs is in `windows/`, `linux/` and `mac/` |
 | `app/ui/` | What its window looks like |
-| `app/installer.iss` | Its installer |
+| `app/installer.iss`, `app/linux/`, `app/mac/` | What its installers need |
 | `firmware/grodd.uf2` | The finished firmware |
 | `firmware/scene/` | Drawing code, messages and display driver, in Rust |
 | `firmware/pico/` | The program that runs on the Pico W |

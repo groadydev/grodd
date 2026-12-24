@@ -1,16 +1,9 @@
 //! Hears music, so the companion can nod along. It only listens to what the music
 //! app itself plays, only while it plays, and keeps nothing but the beats. It never
 //! uses the microphone.
-use crate::{browser, cover, settings::plain, Button, beat::{Beat, Tracker, RATE}, settings::Settings, songs::{fingerprint, Guide}, watch, windows::program_of, App};
-use std::{mem::{size_of, ManuallyDrop}, sync::{atomic::Ordering::Relaxed, mpsc, Arc, Mutex}, thread::sleep, time::{Duration, Instant}};
-use windows_core::{implement, Interface, Ref, Result};
-use windows::Win32::Media::Audio::{Endpoints::IAudioMeterInformation, *};
-use windows::Win32::System::Com::{StructuredStorage::PROPVARIANT, *};
-use windows::Win32::System::{SystemInformation::GetSystemTimePreciseAsFileTime, Variant::VT_BLOB};
-use windows::Media::Control::*;
+use crate::{browser, cover, os::{self, sound::{players, playing, press, Ear, Player, Result}}, settings::plain, Button, beat::{Beat, Tracker}, settings::Settings, songs::{fingerprint, Guide}, watch, App};
+use std::{sync::{atomic::Ordering::Relaxed, Arc, Mutex}, thread::sleep, time::{Duration, Instant}};
 
-/// Quieter than this is silence.
-const SILENT: f32 = 1e-5;
 /// Gaps between songs shorter than this do not count as stopping.
 const GAP: Duration = Duration::from_secs(4);
 
@@ -22,115 +15,16 @@ pub struct Music { pub name: String, pub title: Option<String>, pub beat: Option
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Song { pub title: String, pub artist: String, /** When it would have started, like App::now. */ pub began: f64, pub length: f64, pub cover: Option<scene::Cover> }
 
-struct Player { exe: String, process: u32, loud: bool, device: IMMDevice }
-
-/// Every program that has sound open, on any speaker or headphones.
-fn players() -> Result<Vec<Player>> {
-    let mut out = Vec::new();
-    unsafe {
-        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let devices = all.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
-        for d in 0..devices.GetCount()? {
-            let device = devices.Item(d)?;
-            let Ok(sessions) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).and_then(|m| m.GetSessionEnumerator()) else { continue };
-            for i in 0..sessions.GetCount()? {
-                let Ok(control) = sessions.GetSession(i).and_then(|s| s.cast::<IAudioSessionControl2>()) else { continue };
-                let Ok(process) = control.GetProcessId() else { continue };
-                let Some((_, exe)) = program_of(process) else { continue };
-                let loud = control.GetState() == Ok(AudioSessionStateActive)
-                    && control.cast::<IAudioMeterInformation>().and_then(|m| m.GetPeakValue()).is_ok_and(|p| p > SILENT);
-                out.push(Player { exe, process, loud, device: device.clone() });
-            }
-        }
-    }
-    Ok(out)
-}
-
 /// The other programs that have sound open, for the window. Those making sound come first.
 pub fn programs() -> Vec<(String, bool)> {
     std::thread::spawn(|| {
-        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        os::ready();
         let mut out: Vec<(String, bool)> = players().unwrap_or_default().into_iter().filter(|p| p.process != std::process::id()).map(|p| (p.exe, p.loud)).collect();
         out.sort_by_key(|(exe, loud)| (exe.to_lowercase(), !loud));
         out.dedup_by_key(|(exe, _)| exe.to_lowercase());
         out.sort_by_key(|(_, loud)| !loud);
         out
     }).join().unwrap_or_default()
-}
-
-#[implement(IActivateAudioInterfaceCompletionHandler)]
-struct Ready(mpsc::Sender<()>);
-impl IActivateAudioInterfaceCompletionHandler_Impl for Ready_Impl {
-    fn ActivateCompleted(&self, _: Ref<IActivateAudioInterfaceAsyncOperation>) -> Result<()> {
-        let _ = self.0.send(());
-        Ok(())
-    }
-}
-
-/// A recording of what one program plays. Before Windows 11 that does not exist, so
-/// there it is what the speakers play.
-struct Ear { client: IAudioClient, capture: IAudioCaptureClient }
-
-impl Ear {
-    fn open(player: &Player) -> Result<Ear> {
-        Self::one_program(player.process).and_then(Self::start)
-            .or_else(|_| Self::start(unsafe { player.device.Activate(CLSCTX_ALL, None)? }))
-    }
-
-    fn one_program(process: u32) -> Result<IAudioClient> {
-        let mut what = AUDIOCLIENT_ACTIVATION_PARAMS {
-            ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-            Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
-                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: process, ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE },
-            },
-        };
-        // It points at `what`, which is not Windows's to free, so it is never dropped.
-        let mut wrapped = ManuallyDrop::new(PROPVARIANT::default());
-        let (tell, done) = mpsc::channel();
-        unsafe {
-            let inside = &mut *wrapped.Anonymous.Anonymous;
-            inside.vt = VT_BLOB;
-            inside.Anonymous.blob = BLOB { cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32, pBlobData: &mut what as *mut _ as *mut u8 };
-            let ready: IActivateAudioInterfaceCompletionHandler = Ready(tell).into();
-            let asked = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*wrapped), &ready)?;
-            let _ = done.recv_timeout(Duration::from_secs(5));
-            let (mut result, mut client) = (Default::default(), None);
-            asked.GetActivateResult(&mut result, &mut client)?;
-            result.ok()?;
-            client.ok_or(windows_core::Error::empty())?.cast()
-        }
-    }
-
-    fn start(client: IAudioClient) -> Result<Ear> {
-        let format = WAVEFORMATEX { wFormatTag: 3 /* numbers from -1 to 1 */, nChannels: 2, nSamplesPerSec: RATE, nAvgBytesPerSec: RATE * 8, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
-        unsafe {
-            let how = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-            client.Initialize(AUDCLNT_SHAREMODE_SHARED, how, 2_000_000, 0, &format, None)?;
-            let capture = client.GetService()?;
-            client.Start()?;
-            Ok(Ear { client, capture })
-        }
-    }
-
-    /// Hands over what was played since the last time.
-    fn hear(&self, to: &mut Tracker) -> Result<()> {
-        unsafe {
-            while self.capture.GetNextPacketSize()? > 0 {
-                let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0, 0);
-                self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
-                if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                    to.feed(std::iter::repeat_n(0.0, frames as usize));
-                } else {
-                    to.feed(std::slice::from_raw_parts(data as *const [f32; 2], frames as usize).iter().map(|[l, r]| (l + r) / 2.0));
-                }
-                self.capture.ReleaseBuffer(frames)?;
-            }
-        }
-        Ok(())
-    }
-}
-impl Drop for Ear {
-    fn drop(&mut self) { unsafe { let _ = self.client.Stop(); } }
 }
 
 fn find(s: &Settings) -> Option<(Player, String)> {
@@ -149,7 +43,7 @@ fn find(s: &Settings) -> Option<(Player, String)> {
 
 /// Follows the music for as long as the app runs.
 pub fn run(app: Arc<App>) {
-    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    os::ready();
     // Not needed during a game, which goes before music, unless the player is on the screen.
     let wanted = || {
         let (s, state) = (app.settings(), app.state.lock().unwrap());
@@ -164,7 +58,7 @@ pub fn run(app: Arc<App>) {
     }
 }
 
-/// What a music app tells Windows about its song, for the buttons on a keyboard.
+/// What a music app tells the system about its song, for the buttons on a keyboard.
 #[derive(Clone, PartialEq, Debug)]
 struct Now { key: String, title: String, dress: String, /** When it would have started, by our clock. */ began: f64 }
 
@@ -260,7 +154,7 @@ impl Sleeve {
 }
 
 /// Firefox and its relatives only give a number instead of their name.
-fn nameless(id: &str) -> bool { !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()) }
+pub fn nameless(id: &str) -> bool { !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit()) }
 
 /// Which one the music buttons are for: the music that is on, or else the one that was.
 /// The sessions are what they call themselves, and if they are playing.
@@ -278,84 +172,33 @@ fn meant(sessions: &[(String, bool)], last: &str, known: impl Fn(&str) -> bool) 
 pub fn control(app: &App, button: Button) {
     let (settings, last) = (app.settings(), app.player.lock().unwrap().clone());
     // An app can take a while to answer, and the screen should not wait for it.
-    std::thread::spawn(move || -> Result<()> {
-        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
-        let all = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
-        let mut sessions = all.GetSessions()?.into_iter().collect::<Vec<_>>();
-        let only = if cfg!(debug_assertions) { std::env::var("COMPANION_ONLY").ok().map(|o| o.trim_end_matches(".exe").to_lowercase()) } else { None };
-        if let Some(only) = &only { sessions.retain(|s| s.SourceAppUserModelId().is_ok_and(|id| id.to_string().to_lowercase().contains(only))) }
-        let about = |s: &GlobalSystemMediaTransportControlsSession| -> Result<_> {
-            Ok((s.SourceAppUserModelId()?.to_string().to_lowercase(), s.GetPlaybackInfo()?.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing))
-        };
-        let told = sessions.iter().map(|s| about(s).unwrap_or_default()).collect::<Vec<_>>();
+    std::thread::spawn(move || {
+        os::ready();
         // Some say "Spotify.exe", those from the store "Something_123!Spotify".
         let known = |id: &str| [id.to_string(), format!("{}.exe", id.rsplit('!').next().unwrap_or(id))].iter().any(|exe| watch::music_app(&settings, exe).is_some());
-        let session = match meant(&told, &last, known) {
-            Some(i) => sessions[i].clone(),
-            None if only.is_some() => return Ok(()),
-            None => all.GetCurrentSession()?, // what Windows would pick
-        };
-        match button {
-            Button::Previous => session.TrySkipPreviousAsync()?,
-            Button::Pause => session.TryTogglePlayPauseAsync()?,
-            Button::Next => session.TrySkipNextAsync()?,
-            Button::View => return Ok(()),
-        }.join()?;
-        Ok(())
+        let _ = press(button, &|sessions| meant(sessions, &last, known));
     });
 }
 
 /// What is needed for the beat, and what to show.
 type Told = (Option<Now>, Option<Song>);
 
-/// What a program says that it plays.
-struct Playing { about: GlobalSystemMediaTransportControlsSessionMediaProperties, line: GlobalSystemMediaTransportControlsSessionTimelineProperties, title: String, artist: String, album: String, length: f64 }
-
-/// What this program plays now. With `songs`, only when that is a song.
-fn playing(exe: &str, songs: bool) -> Result<Option<Playing>> {
-    let name = exe.rsplit_once('.').map_or(exe, |e| e.0).to_lowercase();
-    let mut all = Vec::new();
-    for s in GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?.GetSessions()? {
-        all.push((s.SourceAppUserModelId()?.to_string().to_lowercase(), s));
-    }
-    // One that gives its name goes before those that do not.
-    all.sort_by_key(|(id, _)| !id.contains(&name));
-    for (id, s) in all {
-        let ours = id.contains(&name) || nameless(&id);
-        if !ours || s.GetPlaybackInfo()?.PlaybackStatus()? != GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing { continue }
-        let (about, line) = (s.TryGetMediaPropertiesAsync()?.join()?, s.GetTimelineProperties()?);
-        let (length, album) = (line.EndTime()?.Duration as f64 / 1e7, about.AlbumTitle()?.to_string());
-        let (mut title, mut artist) = (about.Title()?.to_string(), about.Artist()?.to_string());
-        if songs {
-            let Some(song) = browser::song(&title, &artist, &album, length) else { continue };
-            (title, artist) = song;
-        }
-        return Ok(Some(Playing { about, line, title, artist, album, length }));
-    }
-    Ok(None)
-}
-
 fn now_playing(app: &App, exe: &str, songs: bool, sleeve: &mut Sleeve) -> Result<Told> {
-    if let Some(Playing { about, line, title, artist, album, length }) = playing(exe, songs)? {
-        let told = line.LastUpdatedTime()?.UniversalTime;
-        if title.trim().is_empty() { return Ok((None, None)) }
-        let cover = sleeve.look(format!("{artist}\n{title}\n{length}"), || {
-            let by = about.AlbumArtist().map(|a| a.to_string()).unwrap_or_default();
-            cover::drawn(&format!("{artist}, {by}"), &album).or_else(|| cover::of(&about).ok())
-        });
-        let short = |text: &str| plain(text).chars().take(60).collect::<String>().trim().to_string();
-        let mut song = Song { title: short(&title), artist: short(&artist), cover, ..Song::default() };
-        if song.title.is_empty() { song.title = "Unknown title".into() } // written in letters the display does not have
-        if length <= 0.0 || told <= 0 { return Ok((None, Some(song))) }
-        // The place it told, plus the time since then.
-        let clock = unsafe { GetSystemTimePreciseAsFileTime() };
-        let since = ((clock.dwHighDateTime as i64) << 32 | clock.dwLowDateTime as i64) - told;
-        let began = app.now() - (line.Position()?.Duration + since) as f64 / 1e7;
-        (song.began, song.length) = (began, length);
-        let now = fingerprint(&artist, &title, length).map(|key| Now { key, dress: dress(&artist, &title, &album), title: title.clone(), began });
-        return Ok((now, Some(song)));
-    }
-    Ok((None, None))
+    let Some(p) = playing(exe, songs)? else { return Ok((None, None)) };
+    let (title, artist, album, length) = (&p.title, &p.artist, &p.album, p.length);
+    if title.trim().is_empty() { return Ok((None, None)) }
+    let cover = sleeve.look(format!("{artist}\n{title}\n{length}"), || {
+        cover::drawn(&format!("{artist}, {}", p.by()), album).or_else(|| p.cover())
+    });
+    let short = |text: &str| plain(text).chars().take(60).collect::<String>().trim().to_string();
+    let mut song = Song { title: short(title), artist: short(artist), cover, ..Song::default() };
+    if song.title.is_empty() { song.title = "Unknown title".into() } // written in letters the display does not have
+    if length <= 0.0 { return Ok((None, Some(song))) }
+    let Some(passed) = p.passed() else { return Ok((None, Some(song))) };
+    let began = app.now() - passed;
+    (song.began, song.length) = (began, length);
+    let now = fingerprint(artist, title, length).map(|key| Now { key, dress: dress(artist, title, album), title: title.clone(), began });
+    Ok((now, Some(song)))
 }
 
 /// Keeps asking on a thread of its own, since the answer can take a while. It stops
@@ -364,7 +207,7 @@ fn watch_song(app: &Arc<App>, exe: &str, songs: bool) -> Arc<Mutex<Told>> {
     let out = Arc::new(Mutex::new((None, None)));
     let (app, exe, to) = (app.clone(), exe.to_string(), Arc::downgrade(&out));
     std::thread::spawn(move || {
-        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        os::ready();
         let mut sleeve = Sleeve::default();
         while to.strong_count() > 0 {
             let now = now_playing(&app, &exe, songs, &mut sleeve).unwrap_or_default();

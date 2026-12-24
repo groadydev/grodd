@@ -1,10 +1,12 @@
-//! Songs in a browser. It tells Windows what it plays, but says that all of it is
+//! Songs in a browser. It tells the system what it plays, but says that all of it is
 //! music, so a song has to be told from other videos by what is known about it.
+#![cfg_attr(target_os = "macos", allow(dead_code))] // browsers do not tell there
 use crate::sound::dress;
 
-const BROWSERS: [(&str, &str); 11] = [
+const BROWSERS: [(&str, &str); 14] = [
     ("chrome.exe", "Chrome"), ("msedge.exe", "Edge"), ("firefox.exe", "Firefox"), ("brave.exe", "Brave"), ("opera.exe", "Opera"), ("vivaldi.exe", "Vivaldi"),
     ("zen.exe", "Zen"), ("arc.exe", "Arc"), ("librewolf.exe", "LibreWolf"), ("waterfox.exe", "Waterfox"), ("floorp.exe", "Floorp"),
+    ("chromium*", "Chromium"), ("firefox-*", "Firefox"), ("microsoft-edge*", "Edge"), // on Linux
 ];
 /// Longer than this, in seconds, is something else: a mix, a show or a podcast.
 const LONGEST: f64 = 15.0 * 60.0;
@@ -19,7 +21,7 @@ const NOT_SONGS: [&str; 12] = ["trailer", "teaser", "reaction", "reacts", "inter
 
 /// The name of this browser, if it is one.
 pub fn name(exe: &str) -> Option<&'static str> {
-    BROWSERS.iter().find(|b| b.0.eq_ignore_ascii_case(exe)).map(|b| b.1)
+    BROWSERS.iter().find(|b| crate::watch::is_program(b.0, exe)).map(|b| b.1)
 }
 
 /// Letters and digits only, to compare names.

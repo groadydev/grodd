@@ -1,6 +1,6 @@
 //! Remembers how fast a song is and where its beats land, so the companion is on the
 //! beat right away the next time. A song is kept under a fingerprint, not its name.
-use crate::windows::sha256;
+use crate::os::sha256;
 use serde_json::{json, Value};
 use std::{collections::{BTreeMap, HashMap}, fs, path::PathBuf};
 

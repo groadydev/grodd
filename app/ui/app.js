@@ -31,7 +31,7 @@ function toast(text) {
 const tell = what => window.ipc.postMessage(what);
 document.querySelectorAll('#buttons button').forEach(b => b.addEventListener('click', () => tell(b.dataset.do)));
 const EDGE = 5;
-const edge = e => (e.clientY < EDGE ? 'n' : e.clientY >= innerHeight - EDGE ? 's' : '') + (e.clientX < EDGE ? 'w' : e.clientX >= innerWidth - EDGE ? 'e' : '');
+const edge = e => sys === 'mac' ? '' : (e.clientY < EDGE ? 'n' : e.clientY >= innerHeight - EDGE ? 's' : '') + (e.clientX < EDGE ? 'w' : e.clientX >= innerWidth - EDGE ? 'e' : '');
 addEventListener('mousemove', e => { const d = e.buttons ? '' : edge(e); document.documentElement.style.cursor = d ? d + '-resize' : ''; document.documentElement.classList.toggle('edge', !!d); });
 addEventListener('mousedown', e => {
   if (e.button) return;
@@ -43,7 +43,7 @@ addEventListener('blur', () => document.body.classList.add('idle'));
 addEventListener('focus', () => document.body.classList.remove('idle'));
 
 // ---------------------------------------------------------------- settings
-let S = null, login = false, mods = [], live = null, away = false;
+let S = null, sys = 'windows', login = false, mods = [], live = null, away = false;
 let updates = [];                                          // each control on the page keeps itself current
 const fresh = () => $('menu').querySelector('[data-id=general]')?.classList.toggle('fresh', !!live?.update?.new);
 const refresh = () => { updates.forEach(u => u()); guide.updates.forEach(u => u()); fresh(); $('cardname').textContent = me(); $('card').setAttribute('aria-label', me()); };
@@ -64,7 +64,7 @@ async function send() {
   const answer = await attempt('settings', patch);
   if (answer && !waiting) take(answer);
 }
-function take(a) { S = a.settings; login = a.login; mods = a.mods; theme(); refresh(); }
+function take(a) { S = a.settings; sys = document.documentElement.dataset.system = a.system || sys; login = a.login; mods = a.mods; theme(); refresh(); }
 const SCHEMES = { cyberpunk: 'nightcity', gta: 'vice', minecraft: 'overworld' };
 let themed;
 function theme() {
@@ -269,6 +269,11 @@ function notes(text) {
     /^#+ /.test(l) ? h('b', {}, plain(l.replace(/^#+ (New: *)?/i, '')).replace(/^./, c => c.toUpperCase())) : /^[-*] /.test(l) ? h('li', {}, plain(l.slice(2))) : h('p', {}, plain(l)));
 }
 const me = () => S?.name.trim() || 'Grodd';
+/** The words for the system it runs on. */
+const by = o => o[sys] ?? o.else, OS = () => by({ windows: 'Windows', mac: 'macOS', linux: 'Linux' });
+const TRAY = () => by({ windows: 'You find the app next to the clock on the taskbar', mac: 'You find the app in the menu bar', linux: 'You find the app next to the clock. If your desktop has no place for it there, open Grodd again' });
+/** Only Windows has names that end in .exe. */
+const bare = exe => exe.replace(/\.exe$/i, ''), typed = v => sys !== 'windows' || /[.*]/.test(v) ? v : v + '.exe', LIKE = () => by({ windows: 'Or type a file name, like app.exe', mac: 'Or type its name in Finder', linux: 'Or type the name of its command' });
 const PRESSING = 'For push buttons. If one has four legs, use two that are diagonal to each other. Pause also plays again. In most music apps, Previous song first goes back to the start of the song, and to the one before if you press again.';
 // What goes where, and how far an installation is. Also used by the guide.
 const WIRES = {
@@ -331,7 +336,7 @@ const PAGES = {
     const g = gameTab, p = 'games.' + g, on = () => at(S, p).on, mod = { cyberpunk: 'Cyberpunk 2077', gta: 'GTA 6', minecraft: 'Minecraft' }[g];
     const tabs = h('div', { class: 'bar', style: 'padding:0 0 16px' }, segment([...OUTFITS, 'other'].map(o => [o, NAMES[o]]), () => gameTab, v => { gameTab = v; redraw(); }));
     if (g === 'other') return [tabs,
-      group(null, [toggle('Play along in other games', p + '.on', { sub: 'With a controller, or a keyboard and mouse, whichever you use' })], 'For every game without an outfit of its own. Games from Steam, Epic and other shops are found by themselves, and so are those Windows knows.'),
+      group(null, [toggle('Play along in other games', p + '.on', { sub: 'With a controller, or a keyboard and mouse, whichever you use' })], 'For every game without an outfit of its own. ' + by({ windows: 'Games from Steam, Epic and other shops are found by themselves, and so are those Windows knows.', mac: 'Games from Steam are found by themselves.', linux: 'Games from Steam and Heroic are found by themselves.' })),
       h('section', {}, h('div', { class: 'group' }, tiles(PLAYS))),
       group(null, [row('Is a game missing?', button('Open Programs', () => open('programs')), { sub: 'Add it there and choose Other game. Choose a mood instead for a program that is no game' })])];
     const rows = [toggle('Dress up while I play', p + '.on')];
@@ -414,12 +419,12 @@ const PAGES = {
     const part = (name, get, sub) => { const bar = h('i'), out = h('output'); updates.push(() => { const n = get(); bar.style.width = (n || 0) + '%'; out.textContent = live?.vitals ? percent(n) : ''; }); const r = row(name, [h('span', { class: 'load' }, bar), out], { sub }); return r; };
     return [
       group(null, [row('On the screen', button('Show it', () => view('pc')), { sub: () => S.view === 'pc' ? 'It is there now' : `${me()} shows the numbers, and sweats along when your PC works hard` })]),
-      group('Right now', [part('Processor', () => v().cpu, () => v().cpuTemp == null ? 'Temperature unknown, see below' : `${v().cpuTemp}°C`), part('Graphics card', () => v().gpu, () => v().gpuTemp == null ? 'Temperature unknown' : `${v().gpuTemp}°C`), part('Memory', () => v().memory)]),
+      group('Right now', [part('Processor', () => v().cpu, () => v().cpuTemp == null ? sys === 'windows' ? 'Temperature unknown, see below' : 'Temperature unknown' : `${v().cpuTemp}°C`), part('Graphics card', () => v().gpu, () => v().gpuTemp == null ? 'Temperature unknown' : `${v().gpuTemp}°C`), part('Memory', () => v().memory)]),
       group('Frames per second', [row('In games', button('Allow', () => ask('Let Grodd count frames?', 'Windows only lets some accounts do that. This adds yours to the group Performance Log Users. An administrator has to agree, and it works once you have signed out of Windows and in again.', 'Allow', async () => { if (await attempt('count_frames')) toast('Allowed. Sign out of Windows and in again.'); })), { when: () => !!live?.barred, sub: () => 'Windows does not let this account count frames' }),
-        row('In games', h('output'), { when: () => !live?.barred, sub: () => v().fps != null ? `${v().fps} right now` : 'Shows while a game is open' })],
-        'Windows itself counts the pictures a game makes, so nothing is added to the game. Minecraft tells it through its own mod.'),
-      group('Processor temperature', [row('Libre Hardware Monitor', button('Get it', () => window.open('https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest')), { sub: () => v().cpuTemp == null ? 'Not found' : 'Found' })],
-        'Windows does not tell how warm the processor is. This free program can. Start it, turn on Remote Web Server under Options, and leave it running.')];
+        row('In games', h('output'), { when: () => !live?.barred, sub: () => v().fps != null ? `${v().fps} right now` : sys === 'windows' ? 'Shows while a game is open' : 'Shows while you play Minecraft' })],
+        by({ windows: 'Windows itself counts the pictures a game makes, so nothing is added to the game. Minecraft tells it through its own mod.', else: `Only in Minecraft, with the mod from its page. ${OS()} does not tell it about other games.` })),
+      sys === 'windows' && group('Processor temperature', [row('Libre Hardware Monitor', button('Get it', () => window.open('https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest')), { sub: () => v().cpuTemp == null ? 'Not found' : 'Found' })],
+        'Windows does not tell how warm the processor is. This free program can. Start it, turn on Remote Web Server under Options, and leave it running.')].filter(Boolean);
   } },
   notices: { name: 'Notifications & Discord', color: '#ff3b30', icon: '<path d="M8 2.200a4 4 0 0 0-4 4c0 3.300-1.300 4.300-1.300 4.300h10.600S12 9.500 12 6.200a4 4 0 0 0-4-4zM6.700 12.700a1.400 1.400 0 0 0 2.600 0"/>', page: () => {
     const on = () => S.notices.on, list = h('div', { class: 'group' }); let drawn;
@@ -431,13 +436,13 @@ const PAGES = {
     });
     const quiet = h('section', {}, h('h2', {}, 'Leave out'), list, h('p', { class: 'foot' }, 'Write the name the way it is on the sign.'));
     updates.push(() => { quiet.hidden = !on(); });
-    return [
-      group('Notifications', [toggle('Hold up a sign', 'notices.on', { sub: () => live?.trouble && on() ? 'Windows does not let Grodd see them' : 'With the name of the app, never what it says' }),
-        row('Permission', button('Open Settings', () => attempt('notice_settings')), { when: () => on() && !!live?.trouble, sub: 'Turn on notification access there, also for desktop apps' }),
+    const signs = sys === 'mac' ? [] : [group('Notifications', [toggle('Hold up a sign', 'notices.on', { sub: () => live?.trouble && on() ? by({ windows: 'Windows does not let Grodd see them', else: 'Your desktop does not let Grodd see them' }) : 'With the name of the app, never what it says' }),
+        row('Permission', button('Open Settings', () => attempt('notice_settings')), { when: () => sys === 'windows' && on() && !!live?.trouble, sub: 'Turn on notification access there, also for desktop apps' }),
         popup('For', 'notices.seconds', seconds([3, 5, 8, 12, 20, 30]), { when: on }), toggle('Also during games', 'notices.in_games', { when: on }), toggle('Also while I focus', 'notices.in_focus', { sub: 'While the focus timer runs', when: on }),
-        row('Try it', button('Show', () => hold(live?.pinned === 'notice' ? null : 'notice')), { when: on, sub: 'Press again to let go' })], 'Press the button on the board to put a sign away.'), quiet,
+        row('Try it', button('Show', () => hold(live?.pinned === 'notice' ? null : 'notice')), { when: on, sub: 'Press again to let go' })], 'Press the button on the board to put a sign away.'), quiet];
+    return [...signs,
       group('Discord', [toggle('Headset during calls', 'discord.on', { sub: () => !S.discord.on ? '' : live?.calling === 2 ? 'In a call now, muted' : live?.calling ? 'In a call now' : 'Not in a call' })],
-        'Works with Discord, Vesktop and others like it. Grodd sees that they have the microphone open, and never listens. A small headset shows during games. The microphone is crossed out when it is muted in Windows, on the headset itself, or by another program. The mute button in Discord is not shown, because Discord does not tell.')];
+        'Works with Discord, Vesktop and others like it. Grodd sees that they have the microphone open, and never listens. A small headset shows during games. ' + by({ windows: 'The microphone is crossed out when it is muted in Windows, on the headset itself, or by another program. The mute button in Discord is not shown, because Discord does not tell.', linux: 'The microphone is crossed out when it is muted in the sound settings. The mute button in Discord is not shown, because Discord does not tell.', mac: 'Whether you are muted is not shown, because macOS and Discord do not tell. macOS also lets no app see the notifications of others, so those are not here.' }))];
   } },
   music: { name: 'Music', color: '#fc3c44', icon: '<path d="M6 11.500V3.500l7-1.300v8M6 5.800l7-1.300"/><circle cx="4.300" cy="11.700" r="1.700"/><circle cx="11.300" cy="10.300" r="1.700"/>', page: () => {
     const speed = async faster => { await attempt('speed', { faster }); setTimeout(poll, 150); };
@@ -449,19 +454,19 @@ const PAGES = {
         h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${a.name}`, onclick: () => set('music.apps', S.music.apps.filter((_, j) => j !== i)) }, '×'))),
         h('div', { class: 'row' }, h('div', { class: 'name' }, S.music.apps.length ? '' : 'None added'), button('Add a music app', addMusic)));
     });
-    const mine = h('section', {}, h('h2', {}, 'Your music apps'), list, h('p', { class: 'foot' }, 'Spotify, Apple Music, iTunes, TIDAL, Deezer, YouTube Music, Amazon Music, Qobuz, foobar2000, MusicBee, AIMP, Winamp, Plexamp, Cider and Sonora already work. If you add a browser here, it nods to every sound the browser makes, not only to songs.'));
+    const mine = h('section', {}, h('h2', {}, 'Your music apps'), list, h('p', { class: 'foot' }, by({ windows: 'Spotify, Apple Music, iTunes, TIDAL, Deezer, YouTube Music, Amazon Music, Qobuz, foobar2000, MusicBee, AIMP, Winamp, Plexamp, Cider and Sonora already work.', mac: 'Spotify, Apple Music, TIDAL, Deezer, Plexamp and Cider already work. Only Spotify and Apple Music tell which song it is.', linux: 'Spotify, Rhythmbox, Strawberry, Elisa, Amberol, Lollypop, Plexamp and Cider already work.' }) + ' If you add a browser here, it nods to every sound the browser makes, not only to songs.'));
     updates.push(() => { mine.hidden = !on(); });
     return [
       group(null, [toggle('Nod along to music', 'music.on', { sub: () => S.follow ? 'Games and notes go first' : `Turn on Follow what I do on the ${me()} page first` }),
-        toggle('Songs in a browser', 'music.browser', { when: on, sub: 'YouTube, YouTube Music, Spotify and more. Other videos are left alone' }),
+        toggle('Songs in a browser', 'music.browser', { when: () => on() && sys !== 'mac', sub: 'YouTube, YouTube Music, Spotify and more. Other videos are left alone' }),
         row('On the screen', segment([['character', 'Nodding'], ['player', 'Player']], () => S.view, view), { when: on, sub: () => S.view === 'player' ? 'The player, with the cover and how far the song is' : S.view === 'character' ? 'Nodding to the beat' : `The ${S.view === 'focus' ? 'focus timer' : S.view}` }),
         row('Playing now', h('span', { class: 'sub' }), { when: on, sub: () => live?.playing && !m() ? 'Not listening during games' : !m() ? 'Nothing yet' : [m().title || live.song?.title ? (m().title || live.song.title) + ', ' : '', m().name] }),
         row('Nodding', [['Half speed', false], ['Double speed', true]].map(([t, f]) => Object.assign(button(t, () => speed(f)), { ariaLabel: t })), { when: () => on() && m() && !live.playing,
           sub: () => m()?.period ? `${Math.round(60000 / m().period)} times a minute${m().heard ? '' : ', from memory'}` : 'Listening for the beat. This takes at least 10 seconds in a new song' })],
-        'To find the beat, it listens to the sound your music app or browser makes, only while music plays. On Windows 10 it has to listen to everything your speakers play. It never uses the microphone, and never sends anything anywhere.'),
+        'To find the beat, it listens to the sound your music app or browser makes, only while music plays. ' + by({ windows: 'On Windows 10 it has to listen to everything your speakers play. ', mac: 'macOS asks for your permission the first time, and again after an update. You can change it in System Settings, under Privacy & Security. ', linux: '' }) + 'It never uses the microphone, and never sends anything anywhere.'),
       group('Memory', [toggle('Remember songs', 'music.remember', { when: on, sub: 'To be on the beat right away the next time, at the speed you chose' }),
         row('Songs it knows', button('Forget all', () => ask('Forget all songs?', 'It has to find their beat again, and the speeds you chose are gone.', 'Forget', async () => { await attempt('forget'); poll(); })), { when: on, sub: () => String(live?.songs || 0) })],
-        'It keeps the speed and the beats of each song, on this PC only, with a code in place of its name. This needs a music app that tells Windows what is playing, as many do.'), mine];
+        'It keeps the speed and the beats of each song, on this PC only, with a code in place of its name. ' + by({ mac: 'This works with Spotify and Apple Music.', else: `This needs a music app that tells ${OS()} what is playing, as many do.` })), mine];
   } },
   clock: { name: 'Clock & Weather', color: '#0a84ff', icon: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.6V8l2.2 1.6"/>', page: () => {
     const found = h('div'), input = h('input', { type: 'text', class: 'field', placeholder: 'Search for a town', autocomplete: 'off', 'aria-label': 'Town', style: 'width:210px' });
@@ -588,8 +593,8 @@ const PAGES = {
     const news = h('div', { class: 'row news' }); let told;
     updates.push(() => { const t = u().new ? u().notes || '' : ''; if (t === told) return; told = t; news.hidden = !t; news.replaceChildren(...notes(t)); });
     return [group('Updates', [row('Grodd', act, { sub: () => said[u().step] || u().error || (u().new ? `Version ${u().new} is ready. You have ${u().version}` : `Version ${u().version || ''}${u().asked ? ', up to date' : ''}`) }), news]),
-      group(null, [row('Start with Windows', sw, { sub: 'In the background, without this window' })],
-      `Closing this window does not stop ${me()}. You find the app next to the clock on the taskbar.`),
+      group(null, [row(by({ windows: 'Start with Windows', else: 'Start when you log in' }), sw, { sub: 'In the background, without this window' })],
+      `Closing this window does not stop ${me()}. ${TRAY()}.`),
       group('Privacy', [row('What stays on this PC', '', { sub: 'The names of open programs are only used here, to pick a scene. The sound of your music app is only used to find the beat, and songs are remembered on this PC only. Of a notification it only sees which app it is from, and of a call only that there is one. Nothing is kept or sent. Only the weather, checking for updates, and installing what a mod needs use the internet.' })]),
       group(null, [row('Guide', button('Show', welcome), { sub: 'How it works, and setting up an Arduino or Pico' }), row('Reset all settings', button('Reset', () => ask('Reset all settings?', 'Your lines, programs and town go back to how they were at the start, and the guide shows again.', 'Reset', async () => { const a = await attempt('reset'); if (a) { take(a); redraw(); welcome(); toast('Everything is back to the start'); } }), 'warn')),
         row('Quit Grodd', button('Quit', () => ask('Quit Grodd?', 'The one on your desk falls asleep until you start it again.', 'Quit', () => tell('quit'))))])];
@@ -614,17 +619,17 @@ $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) $('shee
 async function addProgram() {
   const a = await attempt('programs'); if (!a) return;
   const add = (exe, name) => { $('sheet').close(); if (S.programs.some(p => p.exe.toLowerCase() === exe.toLowerCase())) return toast('That one is already in the list'); set('programs', [...S.programs, { name, exe, scene: 'focused' }]); };
-  const own = h('input', { type: 'text', class: 'field wide', placeholder: 'Or type a file name, like app.exe', 'aria-label': 'File name' });
-  const type = h('form', { style: 'padding:12px 18px 0;display:flex;gap:8px', onsubmit: e => { e.preventDefault(); const v = own.value.trim(); if (v) add(/[.*]/.test(v) ? v : v + '.exe', cap(v.replace(/\.exe$/i, ''))); } }, own, h('button', { class: 'btn' }, 'Add'));
-  sheet('Add a program', 'These are open right now.', [h('div', { class: 'list' }, h('div', { class: 'group' }, a.programs.map(p => h('button', { type: 'button', class: 'row pick', onclick: () => add(p.exe, cap(p.exe.replace(/\.exe$/i, ''))) }, h('div', { class: 'name' }, cap(p.exe.replace(/\.exe$/i, '')), h('span', { class: 'sub' }, p.title)))))), type]);
+  const own = h('input', { type: 'text', class: 'field wide', placeholder: LIKE(), 'aria-label': 'File name' });
+  const type = h('form', { style: 'padding:12px 18px 0;display:flex;gap:8px', onsubmit: e => { e.preventDefault(); const v = own.value.trim(); if (v) add(typed(v), cap(bare(v))); } }, own, h('button', { class: 'btn' }, 'Add'));
+  sheet('Add a program', 'These are open right now.', [h('div', { class: 'list' }, h('div', { class: 'group' }, a.programs.map(p => h('button', { type: 'button', class: 'row pick', onclick: () => add(p.exe, cap(bare(p.exe))) }, h('div', { class: 'name' }, cap(bare(p.exe)), h('span', { class: 'sub' }, p.title)))))), type]);
 }
 
 async function addMusic() {
   const a = await attempt('sounds'); if (!a) return;
   const add = (exe, name) => { $('sheet').close(); if (S.music.apps.some(p => p.exe.toLowerCase() === exe.toLowerCase())) return toast('That one is already in the list'); set('music.apps', [...S.music.apps, { name, exe }]); };
-  const name = exe => cap(exe.replace(/\.exe$/i, '')), fresh = a.programs.filter(p => !p.known);
-  const own = h('input', { type: 'text', class: 'field wide', placeholder: 'Or type a file name, like app.exe', 'aria-label': 'File name' });
-  const type = h('form', { style: 'padding:12px 18px 0;display:flex;gap:8px', onsubmit: e => { e.preventDefault(); const v = own.value.trim(); if (v) add(/[.*]/.test(v) ? v : v + '.exe', name(v)); } }, own, h('button', { class: 'btn' }, 'Add'));
+  const name = exe => cap(bare(exe)), fresh = a.programs.filter(p => !p.known);
+  const own = h('input', { type: 'text', class: 'field wide', placeholder: LIKE(), 'aria-label': 'File name' });
+  const type = h('form', { style: 'padding:12px 18px 0;display:flex;gap:8px', onsubmit: e => { e.preventDefault(); const v = own.value.trim(); if (v) add(typed(v), name(v)); } }, own, h('button', { class: 'btn' }, 'Add'));
   sheet('Add a music app', fresh.length ? 'These use sound right now.' : 'Nothing else uses sound right now. Start your music and try again.', [fresh.length > 0 && h('div', { class: 'list' }, h('div', { class: 'group' }, fresh.map(p =>
     h('button', { type: 'button', class: 'row pick', onclick: () => add(p.exe, name(p.exe)) }, h('div', { class: 'name' }, name(p.exe), h('span', { class: 'sub' }, p.loud ? 'Making sound now' : 'Quiet')))))), type]);
 }
@@ -640,7 +645,7 @@ const GUIDE = [
   () => ({ title: 'Do you have an Arduino or a Pico?', text: `${me()} lives on a small display on your desk, and one of these runs it.`, choices: true }),
   () => guide.board === 'pico' ? { title: 'Set up your Pico', text: 'Wire up the display with the USB cable unplugged. Then hold the BOOTSEL button on the Pico while you plug it into the PC, and press Install now.', board: 'pico' }
     : { title: 'Set up your Arduino', text: 'Wire up the display with the USB cable unplugged. Then plug in the Arduino, pick its port and press Install now. That replaces the program on it. Only use a display that takes 5 volts.', board: 'arduino' },
-  () => ({ title: 'All set', text: `${guide.board ? '' : `You can use ${me()} in this window until you have a board. `}Closing the window does not stop ${me()}. You find the app next to the clock on the taskbar, and this guide under General.`, scenes: [['happy', 1e9]] })
+  () => ({ title: 'All set', text: `${guide.board ? '' : `You can use ${me()} in this window until you have a board. `}Closing the window does not stop ${me()}. ${TRAY()}. This guide is under General.`, scenes: [['happy', 1e9]] })
 ];
 function guideFrame(t) {
   let i = 0, at = t - guide.since;

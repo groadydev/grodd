@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Grodd
+Comment=A small companion for your desk
+Exec=grodd
+Icon=grodd
+Terminal=false
+Categories=Utility;
+StartupWMClass=com.groadydev.grodd
