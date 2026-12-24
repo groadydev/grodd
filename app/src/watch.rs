@@ -209,7 +209,7 @@ mod tests {
             ("two games, the front one wins", Some(("GTA5.exe", "")), vec![java], 0.0, "gta"),
             ("Fortnite", Some(("FortniteClient-Win64-Shipping.exe", "Fortnite  ")), vec![], 0.0, "fortnite"),
             ("only its launcher", Some(("FortniteLauncher.exe", "")), vec![], 0.0, "calm"),
-            ("coding", Some(("code.exe", "main.py")), vec![], 0.0, "focused"),
+            ("coding", Some((if cfg!(target_os = "macos") { "Visual Studio Code" } else if cfg!(unix) { "code" } else { "code.exe" }, "main.py")), vec![], 0.0, "focused"),
             ("a pattern", Some(("Godot_v4.3.exe", "")), vec![], 0.0, "focused"),
             ("away from an editor", Some(("Code.exe", "")), vec![], 300.0, "asleep"),
             ("lock screen", None, vec![], 0.0, "calm"),

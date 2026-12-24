@@ -24,9 +24,12 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -qq -y libwebkit2gtk-4.1-dev pulseaudio pulseaudio-utils dbus python3-dbus python3-gi > /dev/null
       - run: cargo test
         working-directory: app
-      - run: dbus-run-session -- sh tools/linux-test.sh pictures
-      - run: node tools/app.js --installer
+      - if: ${{ !cancelled() }}
+        run: dbus-run-session -- sh tools/linux-test.sh pictures
+      - if: ${{ !cancelled() }}
+        run: node tools/app.js --installer
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with: { name: "grodd-linux-${{ matrix.arch }}", path: "grodd_*.deb" }
   desktop:
     needs: linux
@@ -54,10 +57,13 @@ jobs:
       - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - run: cargo test
         working-directory: app
-      - run: cargo test -- --nocapture looks_at asks_ 2>&1 | grep -v '^running'
+      - if: ${{ !cancelled() }}
+        run: cargo test -- --nocapture looks_at asks_ 2>&1 | grep -v '^running'
         working-directory: app
-      - run: node tools/app.js --installer
+      - if: ${{ !cancelled() }}
+        run: node tools/app.js --installer
       - name: Try the window
+        if: ${{ !cancelled() }}
         run: |
           mkdir pictures disk
           hdiutil attach -nobrowse -mountpoint disk Grodd.dmg
