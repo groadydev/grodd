@@ -224,12 +224,6 @@ impl App {
             self.asked.ring();
             return sound::control(self, button);
         }
-        let away = { let s = self.state.lock().unwrap(); s.scene == "away" && !s.look.off };
-        if away { // calls him home
-            self.engine.lock().unwrap().touch(self.now());
-            let _ = self.change(|s| s.with(&json!({"roam": {"on": false}})));
-            return self.think();
-        }
         let next = self.engine.lock().unwrap().press(&self.settings(), self.now());
         // It changes even when it cannot be saved.
         if let Some(view) = next { let _ = self.change(|s| s.with(&json!({"view": view}))); }
@@ -267,7 +261,6 @@ impl App {
                 let song = self.state.lock().unwrap().song.clone();
                 out["song"] = song.map_or(Value::Null, |p| json!({"title": p.song.title, "artist": p.song.artist, "pos": (p.at(self.now()) * 1000.0).round(), "length": (p.song.length * 1000.0).round(), "paused": p.held.is_some(),
                     "cover": p.song.cover.map(|c| c.map(|r| format!("{r:011x}")).to_vec())}));
-                out["roam"] = self.settings().on("roam.on").into();
                 out["covered"] = os::covered(self.window.load(Ordering::Relaxed)).into();
                 out["songs"] = self.songs.lock().unwrap().count().into();
                 out["update"] = self.update.lock().unwrap().status();

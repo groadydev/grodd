@@ -6,7 +6,7 @@ use unicode_normalization::UnicodeNormalization;
 pub const MOODS: [&str; 8] = ["calm", "happy", "curious", "surprised", "love", "sad", "focused", "asleep"];
 pub const OUTFITS: [&str; 5] = ["minecraft", "cyberpunk", "gta", "batman", "fortnite"];
 /// What the button steps through. The first one is the character itself.
-pub const VIEWS: [&str; 6] = ["character", "player", "clock", "weather", "pc", "focus"];
+pub const VIEWS: [&str; 7] = ["character", "player", "clock", "weather", "pc", "focus", "walk"];
 /// The two general ways to play, for games without an outfit. In the settings both
 /// are "game", since the companion sees for itself which one it is.
 pub const PLAYS: [&str; 2] = ["controller", "keyboard"];
@@ -149,7 +149,6 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("music.browser", json!(true), Switch),
         ("music.apps", json!([]), Apps),
         ("games.other.on", json!(true), Switch),
-        ("roam.on", json!(false), Switch), // out on the desktop
         ("roam.size", json!("medium"), OneOf(&["small", "medium", "large"])),
         ("roam.climb", json!(true), Switch),
         ("screen.brightness", json!(60), Number(1, 100)),

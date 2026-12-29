@@ -46,10 +46,10 @@ between displays, so go by the names printed on yours.
    wakes up. Later updates need no button.
 
 Press BOOTSEL while the companion is running to step through the character, the clock, the
-weather, how your PC is doing, the focus timer, and back to the character. While there is music, one press swaps
+weather, how your PC is doing, the focus timer, a walk on your desktop, and back to the character. While there is music, one press swaps
 the character and the music player instead, and pressing again quickly goes on to the clock.
 It stays on the one you choose, and only the button or the app changes it.
-The button needs the app to be running. It skips the weather until you pick a town.
+The button needs the app to be running. It skips the weather until you pick a town, and the walk during a game or without Windows.
 
 ### With an Arduino
 
@@ -191,11 +191,11 @@ In the app you can change:
 
 ### Out on the desktop
 
-On Windows, Grodd can leave the screen through a portal and walk around on your desktop. Turn
-it on under Desktop in the app, or in the menu of the icon next to the clock. Grodd climbs on your windows,
+On Windows, Grodd can leave the screen through a portal and walk around on your desktop. It is
+the last screen that the button steps to: one press lets Grodd out, and the next calls Grodd home. You can also do it under
+Desktop in the app, or in the menu of the icon next to the clock. Grodd climbs on your windows,
 rides along when you move them, sits down, dances to your music and sleeps when you are away. Click to
-pet, drag to pick up, and right-click to send home. The button on the board
-does that too. During games and anything else in full screen, Grodd stays home.
+pet, drag to pick up, and right-click to send home. During games and anything else in full screen, Grodd stays home.
 
 ### Linux and macOS
 
@@ -210,6 +210,8 @@ does that too. During games and anything else in full screen, Grodd stays home.
 | Discord | Calls, and if you are muted | Calls, and if you are muted | Calls |
 | Frames per second | Every game | Minecraft, with its mod | Minecraft, with its mod |
 | Game mods | All three | Minecraft and Cyberpunk 2077 | Minecraft |
+
+The files for Linux and macOS are in [Grodd 1.13.0](https://github.com/groadydev/grodd/releases/tag/v1.13.0). What came after it is only for Windows.
 
 **Linux:** install the package with `sudo apt install ./grodd_arm64.deb`. GNOME and KDE on Wayland only tell about
 programs made for X11, which most games are, so an editor may go unnoticed there. Raspberry Pi's own

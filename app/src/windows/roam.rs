@@ -12,11 +12,15 @@ const LOOK: f64 = 0.25;
 
 pub fn run(app: Arc<App>) {
     loop {
-        // After a game or a film he waits a moment, in case it goes on.
-        let mut free = 0;
-        while free < 4 {
-            sleep(Duration::from_millis(500));
-            free = if wanted(&app) && !busy(&app) { free + if app.state.lock().unwrap().doing.is_empty() { 0 } else { 2 } } else { 0 };
+        // He goes at once when you ask, but waits a moment after a game or a film, in case it goes on.
+        let mut wait = 0;
+        loop {
+            sleep(Duration::from_millis(150));
+            if !wanted(&app) { wait = 0; continue }
+            if busy(&app) { wait = 20; continue }
+            if app.state.lock().unwrap().doing.is_empty() { continue } // just started
+            if wait == 0 { break }
+            wait -= 1;
         }
         app.set_out(true);
         sleep(Duration::from_millis(1100)); // the portal on his own screen takes him first
@@ -25,7 +29,7 @@ pub fn run(app: Arc<App>) {
     }
 }
 
-fn wanted(app: &App) -> bool { app.settings.lock().unwrap().on("roam.on") }
+fn wanted(app: &App) -> bool { app.settings.lock().unwrap().text("view") == "walk" }
 
 /// Something fills the screen, such as a game. Then he is not in the way.
 fn busy(app: &App) -> bool { app.state.lock().unwrap().playing || full_screen() }
@@ -191,7 +195,7 @@ fn walk(app: &App, most: Option<f64>) {
     let Some(mut pane) = (unsafe { Pane::new() }) else { return };
     let cursor = || unsafe { let mut p = POINT { x: 0, y: 0 }; GetCursorPos(&mut p); (p.x as f64, p.y as f64) };
     let read = |mind: &mut Mind| { let s = app.state.lock().unwrap(); if mind.scene != s.doing || mind.theme != s.theme || mind.beat != s.beat { *mind = Mind { scene: s.doing.clone(), theme: s.theme.clone(), beat: s.beat } } };
-    let settings = || { let s = app.settings.lock().unwrap(); (match s.text("roam.size") { "small" => 2.0, "large" => 4.0, _ => 3.0 }, s.on("roam.climb"), s.on("roam.on")) };
+    let settings = || { let s = app.settings.lock().unwrap(); (match s.text("roam.size") { "small" => 2.0, "large" => 4.0, _ => 3.0 }, s.on("roam.climb"), s.text("view") == "walk") };
     let Some((_, first)) = screens().first().copied() else { return };
     let begin = app.now();
     let x = first.left as f64 + (first.right - first.left) as f64 * 0.8;
@@ -254,7 +258,7 @@ fn walk(app: &App, most: Option<f64>) {
                         him.drop((b.1 - a.1) / time, (b.2 - a.2) / time, now);
                     } else if matches!(what, Mouse::Up) { him.pet(now) }
                 },
-                Mouse::Menu => if menu(pane.window) { let _ = app.change(|s| s.with(&json!({"roam": {"on": false}}))); looked = f64::MIN; },
+                Mouse::Menu => if menu(pane.window) { let _ = app.change(|s| s.with(&json!({"view": "character"}))); looked = f64::MIN; },
             }
         }
         him.tick(now, now - last, &land, &mind);
@@ -302,14 +306,14 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("grodd-roam-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let app = Arc::new(App::new(folder.clone()));
-        app.change(|s| s.with(&json!({"roam": {"on": true}}))).unwrap();
+        app.change(|s| s.with(&json!({"view": "walk"}))).unwrap();
         app.state.lock().unwrap().doing = std::env::var("ROAM_SCENE").unwrap_or("calm".into());
         let time = || unsafe { let mut t: [FILETIME; 4] = zeroed(); let [a, b, c, d] = &mut t; windows_sys::Win32::System::Threading::GetThreadTimes(windows_sys::Win32::System::Threading::GetCurrentThread(), a, b, c, d); (t[2].dwLowDateTime as u64 + t[3].dwLowDateTime as u64) as f64 / 1e7 };
         let look = std::time::Instant::now();
         let all = ledges(null_mut(), 3.0, true);
         println!("{} places to stand, found in {:?}; full screen: {}", all.len(), look.elapsed(), full_screen());
         let (a, began) = (app.clone(), time());
-        std::thread::spawn(move || { sleep(Duration::from_secs(20)); let _ = a.change(|s| s.with(&json!({"roam": {"on": false}}))); });
+        std::thread::spawn(move || { sleep(Duration::from_secs(20)); let _ = a.change(|s| s.with(&json!({"view": "character"}))); });
         // A window to climb on, which moves once and then closes.
         std::thread::spawn(|| unsafe {
             let w = CreateWindowExW(0, wide("Static").as_ptr(), wide("Something to climb").as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 1300, 850, 560, 200, null_mut(), null_mut(), null_mut(), null());

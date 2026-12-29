@@ -81,6 +81,8 @@ const AGAIN: f64 = 0.7;
 pub struct Engine {
     /// He is out on the desktop, so his own screen is empty.
     pub out: bool,
+    /// A game is open, so he does not go out.
+    playing: bool,
     /// A board may be wiped, or is about to be.
     grief: Option<Grief>,
     /// A scene chosen by hand, with example values for a game.
@@ -171,6 +173,7 @@ impl Engine {
         (1..=VIEWS.len()).map(|n| VIEWS[(shown + n) % VIEWS.len()]).find(|v| match *v {
             "player" => self.song.is_some(),
             "weather" => self.forecast,
+            "walk" => cfg!(any(windows, test)) && !self.playing, // only Windows has a way out so far
             _ => true,
         })
     }
@@ -257,7 +260,7 @@ impl Engine {
         if self.note.as_ref().is_some_and(|n| now >= n.1) { self.note = None }
         if self.notice.as_ref().is_some_and(|n| now >= n.1) { self.notice = None }
 
-        self.forecast = weather.is_some();
+        (self.forecast, self.playing) = (weather.is_some(), playing);
         self.listen(s, seen, now);
         let view = s.text("view");
         if self.view != view { // picked another one, so an example has to go
@@ -563,6 +566,8 @@ mod tests {
     #[test]
     fn leaves_an_empty_screen() {
         let mut w = World::new("away");
+        w.set(json!({"view": "walk"}));
+        assert_eq!(w.see().scene, "calm", "until the portal opens");
         w.e.out = true;
         let s = w.see();
         assert_eq!((&*s.scene, &*s.doing), ("away", "calm"));
@@ -577,6 +582,8 @@ mod tests {
         w.now += 4.0;
         w.play();
         assert_eq!(w.see().scene, "gta");
+        w.set(json!({"view": "focus"})).see();
+        assert_eq!(w.press().see().view, "character", "no walks during a game");
         w.e.out = false;
         w.seen.front = None;
         assert_eq!(w.see().scene, "calm");
@@ -620,8 +627,10 @@ mod tests {
         let mut w = World::new("button");
         let press = |w: &mut World| { w.press().now += 1.0; w.see().scene };
         assert_eq!([press(&mut w), press(&mut w), press(&mut w), press(&mut w)], ["clock", "pc", "focus", "calm"], "no music or weather, so they are skipped");
+        assert_eq!((&*w.see().view, w.press().see().view.as_str()), ("walk", "character"), "out for a walk, and home again");
         w.weather = Some((3.0, "sun"));
         assert_eq!([press(&mut w), press(&mut w), press(&mut w), press(&mut w), press(&mut w)], ["clock", "weather", "pc", "focus", "calm"]);
+        w.press().now += 1.0; // home from the walk
         // Music adds the player, and it stays when the music stops.
         let song = Song { title: "A song".into(), began: w.now - 30.0, length: 200.0, ..Song::default() };
         w.seen.music = Some(crate::sound::Music { name: "Spotify".into(), song: Some(song), ..Default::default() });
@@ -629,9 +638,9 @@ mod tests {
         assert_eq!([press(&mut w), press(&mut w), press(&mut w)], ["player", "music", "player"], "one press swaps them");
         let quick = |w: &mut World| { w.press().now += 0.3; w.see().scene };
         w.now += 1.0;
-        assert_eq!([quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w)], ["music", "clock", "weather", "pc", "focus", "music", "clock"]);
+        assert_eq!([quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w), quick(&mut w)], ["music", "clock", "weather", "pc", "focus", "music", "music", "clock"]);
         w.now += 1.0;
-        assert_eq!([press(&mut w), press(&mut w), press(&mut w), press(&mut w)], ["weather", "pc", "focus", "music"], "the others go on with slow presses too");
+        assert_eq!([press(&mut w), press(&mut w), press(&mut w), press(&mut w), press(&mut w)], ["weather", "pc", "focus", "music", "music"], "the others go on with slow presses too");
         assert_eq!([quick(&mut w), quick(&mut w)], ["player", "clock"], "from either of them");
         w.set(json!({"view": "player"})).now += 1.0;
         w.seen.music = None;
@@ -645,7 +654,7 @@ mod tests {
         let s = w.press().see();
         assert_eq!((&*s.scene, &*s.info.left, &*s.info.round), ("focus", "25:00", "1/4"));
         // Games, notes and scenes held from the window.
-        w.play();
+        w.play(); w.see();
         assert_eq!([press(&mut w), press(&mut w)], ["gta", "player"]);
         w.seen.front = None;
         w.e.say(&w.s, "Hi", w.now);

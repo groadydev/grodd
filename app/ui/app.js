@@ -229,7 +229,7 @@ function gallery(path, all, data) {
 }
 const demo = { wanted: 3, profile: 0, mission: false, dead: false, health: 13, night: false, creeper: false };
 // The same as the button on the desk, only straight to the one you want.
-const VIEWS = [['character', () => me()], ['player', () => 'Player'], ['clock', () => 'Clock'], ['weather', () => 'Weather'], ['pc', () => 'PC'], ['focus', () => 'Focus']];
+const VIEWS = [['character', () => me()], ['player', () => 'Player'], ['clock', () => 'Clock'], ['weather', () => 'Weather'], ['pc', () => 'PC'], ['focus', () => 'Focus'], ['walk', () => 'Walk']];
 async function view(v) { if (live?.pinned) await hold(null); set('view', v); setTimeout(poll, 250); }
 const press = async button => { await attempt('press', { button }); setTimeout(poll, button ? 600 : 0); };
 // Previous, pause and next, while there is a song.
@@ -246,7 +246,7 @@ function player() {
   return el;
 }
 function views() {
-  const el = segment(VIEWS.map(([v, name]) => [v, name()]), () => live?.pinned ? '' : S.view, view, true);
+  const el = segment(VIEWS.filter(([v]) => v !== 'walk' || there('roam')).map(([v, name]) => [v, name()]), () => live?.pinned ? '' : S.view, view, true);
   el.setAttribute('aria-label', 'What it shows');
   updates.push(() => { const w = el.children[3]; w.disabled = !live?.weather.ready; w.title = w.disabled ? 'Pick a town under Clock & Weather first' : ''; });
   return el;
@@ -558,11 +558,12 @@ const PAGES = {
         h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen works like on the Pico. The Arduino is too small to draw Grodd itself, so this PC draws. When there is no PC, Grodd sleeps, and any button opens two games: Breakout and Grodd Run.'))];
   } },
   roam: { name: 'Desktop', color: '#30b0c7', icon: '<rect x="2" y="3" width="12" height="8.500" rx="1.500"/><path d="M5.500 14h5M8 11.500V14"/><ellipse cx="8" cy="7.200" rx="1.500" ry="2.500"/>', page: () => {
-    const on = () => S.roam.on, now = () => live?.scene === 'away';
-    return [group(null, [toggle('Let him out', 'roam.on', { sub: () => !on() ? `${me()} climbs out of his screen and walks around on your desktop` : now() ? 'He is out right now' : live?.playing ? 'He waits until you are done playing' : 'He is out, unless something fills the screen' }),
-        choose('Size', 'roam.size', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], { when: on }),
-        toggle('Climb on windows', 'roam.climb', { when: on, sub: 'Otherwise he stays at the bottom of the screen' })],
-        'Click him to pet him, drag him to pick him up, and right-click to send him home. The first button on the board calls him home too. During games and films in full screen he goes home by himself, and he keeps still while you work.'),
+    const on = () => S.view === 'walk', now = () => live?.scene === 'away', go = button('Let him out', () => view(on() ? 'character' : 'walk'));
+    updates.push(() => { go.textContent = on() ? 'Call him home' : 'Let him out'; });
+    return [group(null, [row('Out for a walk', go, { sub: () => !on() ? `${me()} climbs out of his screen and walks around on your desktop` : now() ? 'He is out right now' : live?.playing ? 'He waits until you are done playing' : 'He goes out when nothing fills the screen' }),
+        choose('Size', 'roam.size', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']]),
+        toggle('Climb on windows', 'roam.climb', { sub: 'Otherwise he stays at the bottom of the screen' })],
+        'It is the last screen that the first button on the board steps to, and one more press calls him home. Click him to pet him, drag him to pick him up, and right-click to send him home. During games and films in full screen he goes home by himself, and he keeps still while you work.'),
       group('Good to know', [row('What he sees', '', { sub: 'Only where your windows are, so he can stand on them. He never looks at what is in them.' })])];
   } },
   wear: { name: 'Themes', color: '#ff375f', icon: '<path d="M2 12.500h12M3.500 12.500C4 7 6.500 3.500 11 3.500c1.800 0 2.500 1.200 2.500 3M12.500 12.500C12.300 9 11.500 6.500 10 5"/><circle cx="13.500" cy="7.500" r="1"/>', page: () => {
@@ -648,7 +649,7 @@ const LAST = 6;
 const GUIDE = [
   () => ({ title: `Meet ${me()}`, text: 'A small companion for your desk that reacts to what you do on your PC. Here is how it works, in less than a minute.', scenes: [['boot', 3400], ['happy', 3000], ['calm', 1e9]] }),
   () => ({ title: 'It follows along', text: `${me()} dresses up for your games, nods to your music, concentrates while you work and falls asleep when you are away. All of that happens by itself.`, scenes: ['minecraft', 'music', 'focused', 'cyberpunk', 'asleep'] }),
-  () => ({ title: 'Six screens', text: `The character, a music player, a clock, the weather, how your PC is doing and a focus timer. Switch on the ${me()} page, or with a button on the board. The weather needs a town first, under Clock & Weather.`, scenes: ['calm', 'player', 'clock', 'weather', 'pc', 'focus'] }),
+  () => ({ title: there('roam') ? 'Seven screens' : 'Six screens', text: `The character, a music player, a clock, the weather, how your PC is doing${there('roam') ? ', a focus timer and a walk on your desktop' : ' and a focus timer'}. Switch on the ${me()} page, or with a button on the board. The weather needs a town first, under Clock & Weather.`, scenes: ['calm', 'player', 'clock', 'weather', 'pc', 'focus'] }),
   () => ({ title: 'Make it yours', text: `Under Themes there are ${C.THEMES.length} costumes and weather for the screen. The other pages have the rest: what it says, your music apps, reminders, and the look of this app.`, scenes: ['winter', 'pirate', 'halloween', 'space'].filter(n => C.THEMES.some(t => t.name === n)).map(theme => ['calm', 2800, { theme }]) }),
   () => ({ title: 'Do you have an Arduino or a Pico?', text: `${me()} lives on a small display on your desk, and one of these runs it.`, choices: true }),
   () => guide.board === 'pico' ? { title: 'Set up your Pico', text: 'Wire up the display with the USB cable unplugged. Then hold the BOOTSEL button on the Pico while you plug it into the PC, and press Install now.', board: 'pico' }
@@ -760,11 +761,11 @@ async function poll() {
     const now = JSON.stringify([live.jobs, live.crafting]);
     if (S && now !== working && !waiting) { if (working) take(await api('everything')); working = now; }
     if (covered && !live.covered) loop();
-    if (S && live.view && !waiting) { S.view = live.view; S.roam.on = live.roam; } // a button or the menu can change these
+    if (S && live.view && !waiting) S.view = live.view; // a button can change it
     if (away) { away = false; take(await api('everything')); }
   } catch { away = true; }
   // What moves all the time is only for the picture, which draws itself.
-  const state = JSON.stringify([away, S?.view, S?.roam.on, live], (k, v) => k === 'pos' || k === 'next' ? undefined : v);
+  const state = JSON.stringify([away, S?.view, live], (k, v) => k === 'pos' || k === 'next' ? undefined : v);
   if (state === shownState) return;
   shownState = state;
   theme();

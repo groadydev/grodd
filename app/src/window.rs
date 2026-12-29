@@ -149,8 +149,8 @@ pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
                 wanted = show;
             }
             Event::UserEvent(Ask::Show) => wanted = true,
-            Event::UserEvent(Ask::Roam) => { let _ = app.change(|s| s.with(&serde_json::json!({"roam": {"on": !s.on("roam.on")}}))); }
-            Event::UserEvent(Ask::Tick) => roam_item.set_checked(app.settings().on("roam.on")),
+            Event::UserEvent(Ask::Roam) => { let _ = app.change(|s| s.with(&serde_json::json!({"view": if s.text("view") == "walk" { "character" } else { "walk" }}))); }
+            Event::UserEvent(Ask::Tick) => roam_item.set_checked(app.settings().text("view") == "walk"),
             Event::UserEvent(Ask::Quit) => { crate::os::health::stop(); tray = None; *flow = ControlFlow::Exit }
             Event::UserEvent(Ask::Page(what)) => match &*what {
                 "close" => { current = None; os::window::shown(on, false) } // the companion itself carries on
