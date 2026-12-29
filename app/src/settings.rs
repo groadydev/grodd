@@ -151,6 +151,8 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("games.other.on", json!(true), Switch),
         ("roam.size", json!("medium"), OneOf(&["small", "medium", "large"])),
         ("roam.climb", json!(true), Switch),
+        ("roam.parkour", json!(true), Switch),
+        ("roam.parts", json!(false), Switch), // looks at the picture around him
         ("screen.brightness", json!(60), Number(1, 100)),
         ("arduino.port", json!(""), Text(60)),
         ("screen.flip", json!(false), Switch),

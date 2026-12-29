@@ -4,12 +4,14 @@ use scene::{frame::in_round, themes::Theme};
 
 /// The picture he is drawn on, in his own large pixels. His feet stand at FEET.
 pub const W: i32 = 96;
-pub const H: i32 = 64;
-pub const FEET: (i32, i32) = (48, 60);
+pub const H: i32 = 80;
+pub const FEET: (i32, i32) = (48, 68);
 /// How much room he needs above what he stands on, sprout included.
 pub const TALL: i32 = 46;
 /// How far he is from his middle to his side.
 const HALF: i32 = 17;
+/// What he turns around in a somersault: this far above his feet.
+const MIDDLE: i32 = 22;
 
 type Color = u32; // 0xRRGGBB
 const WHITE: Color = 0xf4f4f2;
@@ -42,6 +44,14 @@ impl Picture {
     }
     /// 0xAARRGGBB, where the dots that nothing is drawn on are 0.
     pub fn at(&self, x: i32, y: i32) -> u32 { self.px[(y * W + x) as usize] }
+    /// Every dot from somewhere else.
+    fn moved(&mut self, from: impl Fn(i32, i32) -> (i32, i32)) {
+        let old = std::mem::take(&mut self.px);
+        self.px = (0..W * H).map(|n| {
+            let (x, y) = from(n % W, n / W);
+            if (0..W).contains(&x) && (0..H).contains(&y) { old[(y * W + x) as usize] } else { 0 }
+        }).collect();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -49,7 +59,7 @@ enum Eyes { #[default] Open, Shut, Glad, Wide, Heart }
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 enum Mouth { #[default] Smile, Grin, Oh, Frown, Flat }
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-enum Arms { #[default] Down, Wave, Up, Swing }
+enum Arms { #[default] Down, Wave, Up, Swing, Climb }
 
 /// Everything that decides how he looks. Two that are the same draw the same picture.
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -74,9 +84,13 @@ pub struct Pose {
     portal: Option<(i32, i32, i32)>,
     /// On which side of him the portal is.
     side: i32,
+    /// How far he is through a somersault, in sixteenths.
+    spin: i32,
+    /// He leans forward when he runs.
+    lean: i32,
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Air { Hearts, Sleep, Notes, Surprise }
+enum Air { Hearts, Sleep, Notes, Surprise, Dust }
 
 const HEART: &[&str] = &["##.##", "#####", "#####", ".###.", "..#.."];
 const NOTE: &[&str] = &["..####", "..#..#", "..#..#", "###.##", "###.##"];
@@ -133,6 +147,7 @@ pub fn draw(pose: &Pose) -> Picture {
         match pose.arms {
             Arms::Up => p.lined(edge, shoulder - 9, 6, 11, 3, WHITE),
             Arms::Wave if side > 0 => p.lined(edge + 2 + pose.wag.signum(), shoulder - 10, 6, 11, 3, WHITE),
+            Arms::Climb => p.lined(edge + if side == pose.turn { side * 3 } else { 0 }, shoulder - if swing > 0 { 11 } else { 4 }, 6, 11, 3, WHITE),
             Arms::Swing => p.lined(edge, shoulder - 1 + pose.wag.signum() * side, 6, 9, 3, WHITE),
             _ => p.lined(edge, shoulder + swing, 6, 9, 3, WHITE),
         }
@@ -189,7 +204,21 @@ pub fn draw(pose: &Pose) -> Picture {
                 if q < 0.85 { p.art(ZED, x + 17 + (q * 10.0) as i32, top + 1 - (q * 13.0) as i32, 0x7a5cff) }
             },
             Air::Surprise => for dx in [-23, 21] { p.rect(x + dx, top - 2, 2, 6, RED); p.rect(x + dx, top + 6, 2, 2, RED) },
+            Air::Dust => for (o, y) in [(0.0, 2), (0.35, 5), (0.7, 3)] {
+                let q = (k + o) % 1.0;
+                let size = if q < 0.5 { 3 } else { 2 };
+                if q < 0.8 { p.lined(x - pose.turn.signum() * (15 + (q * 14.0) as i32), FEET.1 - y - (q * 5.0) as i32, size, size, 1, SHADE) }
+            },
         }
+    }
+    if pose.lean != 0 { p.moved(|x, y| (x - pose.lean * (FEET.1 - y).max(0) / 7, y)) }
+    if pose.spin % 16 != 0 {
+        let (sin, cos) = (pose.spin as f64 / 16.0 * std::f64::consts::TAU).sin_cos();
+        let (cx, cy) = (FEET.0 as f64, (FEET.1 - MIDDLE) as f64);
+        p.moved(|x, y| {
+            let (u, v) = (x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
+            ((cx + u * cos + v * sin).floor() as i32, (cy - u * sin + v * cos).floor() as i32)
+        });
     }
     p
 }
@@ -234,11 +263,28 @@ fn hat(p: &mut Picture, theme: &Theme, x: i32, top: i32) {
 }
 
 // ------------------------------------------------------------------ the life
-/// Something to stand on: the top of a window, or the taskbar with 0 as its number.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Ledge { pub id: isize, pub x0: f64, pub x1: f64, pub y: f64 }
+/// Something to stand on: the top of a window or of something in it, or the taskbar with 0
+/// as its number.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Ledge {
+    pub id: isize, pub x0: f64, pub x1: f64, pub y: f64,
+    /// It is in a window, where he should not stay in the way.
+    pub part: bool,
+    /// The left and right side of the window, where he can climb, and how far down they go.
+    pub walls: [Option<f64>; 2],
+    pub low: f64,
+}
 impl Ledge {
     fn holds(&self, x: f64) -> bool { self.x0 <= x && x <= self.x1 }
+}
+
+/// One stretch of a route.
+#[derive(Clone, Copy, Debug)]
+enum Move {
+    /// Through the air, and down on this one at x.
+    Leap { x: f64, y: f64 },
+    /// Onto a side of a window: which one, and where he gets hold of it.
+    Scale { id: isize, side: usize, x: f64, y: f64 },
 }
 
 /// What the rest of the app knows, which decides his mood.
@@ -246,7 +292,9 @@ impl Ledge {
 pub struct Mind { pub scene: String, pub theme: String, pub beat: Option<(f64, f64)> }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Act { Arrive, Stand, Walk(f64), Air, Land, Sit, Sleep, Wave, Dance, Petted, Held, Leave, Gone }
+enum Act { Arrive, Stand, Walk(f64), Air, Land, Sit, Sleep, Wave, Dance, Petted, Held, Leave, Gone,
+    // Parkour.
+    Run(f64), Climb, Hang, Vault, Roll, Cheer }
 
 pub struct Roamer {
     /// Where his feet are, on the screen.
@@ -267,6 +315,20 @@ pub struct Roamer {
     /// How large his pixels are.
     k: f64,
     dice: u64,
+    /// Does he do more than walk and hop?
+    pub parkour: bool,
+    /// Where he is going, and how many more moves that may take.
+    goal: Option<Ledge>,
+    moves: i32,
+    next: Option<Move>,
+    /// In the air: how high what he wants to land on is, how long it takes, and which way he spins.
+    aim: Option<f64>,
+    flight: f64,
+    spin: i32,
+    /// The side of a window he is on, or in the air towards.
+    wall: Option<(isize, usize, f64)>,
+    /// Where he began to pull himself up.
+    from: (f64, f64),
 }
 
 const G: f64 = 620.0; // his pixels per second, per second
@@ -274,7 +336,8 @@ const PORTAL: f64 = 1.6; // seconds to come out of one
 
 impl Roamer {
     pub fn new(x: f64, y: f64, k: f64, now: f64, dice: u64) -> Roamer {
-        Roamer { x, y, vx: 0.0, vy: 0.0, act: Act::Arrive, since: now, until: now + PORTAL, turn: -1, on: 0, trip: false, going_home: false, walked: 0.0, k, dice: dice | 1 }
+        Roamer { x, y, vx: 0.0, vy: 0.0, act: Act::Arrive, since: now, until: now + PORTAL, turn: -1, on: 0, trip: false, going_home: false, walked: 0.0, k, dice: dice | 1,
+            parkour: true, goal: None, moves: 0, next: None, aim: None, flight: 0.0, spin: 0, wall: None, from: (x, y) }
     }
     fn roll(&mut self) -> f64 {
         self.dice ^= self.dice << 13;
@@ -285,9 +348,18 @@ impl Roamer {
     fn between(&mut self, a: f64, b: f64) -> f64 { a + (b - a) * self.roll() }
     fn start(&mut self, act: Act, now: f64, seconds: f64) { (self.act, self.since, self.until) = (act, now, now + seconds) }
 
+    /// Into the air, with nothing planned.
+    fn fall(&mut self, vx: f64, vy: f64, now: f64) {
+        (self.vx, self.vy, self.aim, self.flight, self.spin, self.wall) = (vx, vy, None, 0.0, 0, None);
+        self.start(Act::Air, now, 1e9);
+    }
+
     pub fn gone(&self) -> bool { self.act == Act::Gone }
     /// How many milliseconds can pass until he has to be looked at again.
-    pub fn pause(&self) -> u32 { match self.act { Act::Air | Act::Held => 15, Act::Stand | Act::Sit => 60, Act::Sleep => 200, _ => 30 } }
+    pub fn pause(&self) -> u32 { match self.act { Act::Air | Act::Held | Act::Run(_) | Act::Climb | Act::Vault | Act::Roll => 15, Act::Stand | Act::Sit => 60, Act::Sleep => 200, _ => 30 } }
+    /// He is on the move, so what is around him matters.
+    pub fn busy(&self) -> bool { self.goal.is_some() || self.flying() }
+    pub fn flying(&self) -> bool { matches!(self.act, Act::Air | Act::Held | Act::Climb | Act::Hang | Act::Vault) }
     pub fn size(&mut self, k: f64) { self.k = k }
 
     /// Goes home through a portal, once he is on his feet.
@@ -296,26 +368,28 @@ impl Roamer {
     pub fn stay(&mut self) { self.going_home = false }
 
     pub fn pet(&mut self, now: f64) {
-        if !matches!(self.act, Act::Arrive | Act::Leave | Act::Gone | Act::Air | Act::Held) { self.start(Act::Petted, now, 1.8) }
+        if !matches!(self.act, Act::Arrive | Act::Leave | Act::Gone | Act::Air | Act::Held | Act::Climb | Act::Hang | Act::Vault) { self.goal = None; self.start(Act::Petted, now, 1.8) }
     }
     /// Can he be picked up? Not halfway through a portal.
     pub fn hold(&mut self, now: f64) -> bool {
         if matches!(self.act, Act::Arrive | Act::Leave | Act::Gone) { return false }
+        self.goal = None;
         self.start(Act::Held, now, 1e9);
         true
     }
     pub fn held_at(&mut self, x: f64, y: f64) { if self.act == Act::Held { (self.x, self.y) = (x, y) } }
     pub fn drop(&mut self, vx: f64, vy: f64, now: f64) {
         if self.act != Act::Held { return }
-        (self.vx, self.vy) = (vx.clamp(-1200.0, 1200.0), vy.clamp(-1200.0, 1200.0));
-        self.start(Act::Air, now, 1e9);
+        self.fall(vx.clamp(-1200.0, 1200.0), vy.clamp(-1200.0, 1200.0), now);
     }
     /// The window under him moved, and he goes along.
     pub fn ride(&mut self, dx: f64, dy: f64) {
         if matches!(self.act, Act::Air | Act::Held) { return }
         self.x += dx;
         self.y += dy;
-        if let Act::Walk(to) = &mut self.act { *to += dx }
+        self.from = (self.from.0 + dx, self.from.1 + dy);
+        if let Act::Walk(to) | Act::Run(to) = &mut self.act { *to += dx }
+        if let Some(g) = self.goal.as_mut().filter(|g| g.id == self.on) { g.x0 += dx; g.x1 += dx; g.y += dy }
     }
 
     pub fn tick(&mut self, now: f64, dt: f64, ledges: &[Ledge], mind: &Mind) {
@@ -324,13 +398,12 @@ impl Roamer {
         match self.act {
             Act::Gone | Act::Held => return,
             Act::Air => return self.fly(now, dt, ledges),
+            Act::Climb | Act::Hang | Act::Vault => return self.climb(now, dt, ledges),
             _ => {}
         }
         // Comes and goes in peace. Otherwise he falls when nothing is under him.
         if here.is_none() && !matches!(self.act, Act::Arrive | Act::Leave) {
-            (self.vx, self.vy) = (0.0, 0.0);
-            self.start(Act::Air, now, 1e9);
-            return;
+            return self.fall(0.0, 0.0, now);
         }
         let asleep = mind.scene == "asleep";
         match self.act {
@@ -351,7 +424,8 @@ impl Roamer {
             _ => {}
         }
         let Some(here) = here else { return };
-        if self.going_home { self.start(Act::Leave, now, PORTAL); return }
+        if self.going_home { self.goal = None; self.start(Act::Leave, now, PORTAL); return }
+        if asleep { self.goal = None }
         if asleep && !matches!(self.act, Act::Sleep | Act::Petted) { self.start(Act::Sleep, now, 1e9) }
         if let Act::Walk(to) = self.act {
             let step = 17.0 * self.k * dt;
@@ -363,21 +437,39 @@ impl Roamer {
             if !here.holds(self.x + self.turn as f64) { // at the edge: over it, or a seat with a view
                 if here.id != 0 && self.roll() < 0.5 {
                     self.x += self.turn as f64 * 2.0;
-                    (self.vx, self.vy) = (self.turn as f64 * 30.0 * self.k, -60.0 * self.k);
-                    self.start(Act::Air, now, 1e9);
+                    self.fall(self.turn as f64 * 30.0 * self.k, -60.0 * self.k, now);
                 } else { let s = self.between(6.0, 16.0); self.start(Act::Sit, now, s) }
                 return;
             }
             let s = self.between(1.5, 5.0);
             self.start(Act::Stand, now, s);
         }
+        if let Act::Run(to) = self.act {
+            let (step, left) = (62.0 * self.k * dt * ((now - self.since) / 0.25).clamp(0.3, 1.0), to - self.x);
+            self.walked += step;
+            self.turn = if left < 0.0 { -1 } else { 1 };
+            if left.abs() > step { self.x += step * self.turn as f64; return }
+            self.x = to.clamp(here.x0, here.x1);
+            match self.next.take() { Some(m) => self.launch(now, m), None => self.start(Act::Stand, now, 0.4) }
+            return;
+        }
+        if self.act == Act::Roll {
+            let to = self.x + self.turn as f64 * 80.0 * self.k * dt;
+            self.x = to.clamp(here.x0, here.x1);
+        }
         if self.act == Act::Sleep && !asleep { self.start(Act::Wave, now, 1.5) }
-        if now >= self.until { self.decide(now, here, ledges, mind) }
+        if now < self.until { return }
+        if self.goal.is_some() { self.go_on(now, here, ledges) } else { self.decide(now, here, ledges, mind) }
     }
 
     fn decide(&mut self, now: f64, here: Ledge, ledges: &[Ledge], mind: &Mind) {
         let n = self.roll();
         let music = mind.scene == "music";
+        // In a window he is in the way of what you do there, so he does not stay.
+        if here.part && (mind.scene == "focused" || n < 0.6) {
+            let left = if self.parkour { self.set_off(now, here, ledges, mind.scene == "focused") } else { self.jump(now, here, ledges) };
+            if left { return }
+        }
         // While you work he mostly keeps still, so he is not in the way.
         if mind.scene == "focused" && self.act != Act::Sit && n < 0.8 { let s = self.between(40.0, 120.0); return self.start(Act::Sit, now, s) }
         if music && self.act != Act::Dance && n < 0.75 { let s = self.between(12.0, 30.0); return self.start(Act::Dance, now, s) }
@@ -386,9 +478,13 @@ impl Roamer {
             self.trip = true;
             return self.start(Act::Leave, now, PORTAL);
         }
-        if n < 0.36 && self.jump(now, here, ledges) { return }
-        if n < 0.46 { let s = self.between(5.0, 14.0); return self.start(Act::Sit, now, s) }
-        if n < 0.52 { return self.start(Act::Wave, now, 1.8) }
+        if n < 0.40 {
+            if !self.parkour { if self.jump(now, here, ledges) { return } }
+            else if self.set_off(now, here, ledges, mind.scene == "focused") { return }
+            else if n > 0.32 && !here.part { return self.somersault(now) }
+        }
+        if n < 0.48 && !here.part { let s = self.between(5.0, 14.0); return self.start(Act::Sit, now, s) }
+        if n < 0.54 { return self.start(Act::Wave, now, 1.8) }
         let far = self.between(25.0, 140.0) * self.k * if self.roll() < 0.5 { -1.0 } else { 1.0 };
         let to = (self.x + far).clamp(here.x0, here.x1);
         if (to - self.x).abs() < 4.0 * self.k { let s = self.between(1.5, 4.0); return self.start(Act::Stand, now, s) }
@@ -397,21 +493,157 @@ impl Roamer {
 
     /// A leap onto something near, if there is anything.
     fn jump(&mut self, now: f64, here: Ledge, ledges: &[Ledge]) -> bool {
-        let near: Vec<(f64, Ledge)> = ledges.iter().filter(|l| l.id != here.id).filter_map(|l| {
+        let near: Vec<(f64, Ledge)> = ledges.iter().filter(|l| **l != here).filter_map(|l| {
             let x = self.x.clamp(l.x0 + 8.0 * self.k, (l.x1 - 8.0 * self.k).max(l.x0 + 8.0 * self.k));
             ((x - self.x).abs() < 110.0 * self.k && (l.y - self.y).abs() > 1.0 && self.y - l.y < 120.0 * self.k).then_some((x, *l))
         }).collect();
         if near.is_empty() { return false }
         let (x, l) = near[(self.roll() * near.len() as f64) as usize % near.len()];
-        // Just over the higher of the two, and then down onto it.
-        let g = G * self.k;
-        let rise = (self.y - l.y).max(0.0) + 10.0 * self.k;
-        let vy = (2.0 * g * rise).sqrt();
-        let time = vy / g + (2.0 * (rise + l.y - self.y).max(0.0) / g).sqrt();
-        (self.vx, self.vy) = ((x - self.x) / time, -vy);
-        self.turn = if x < self.x { -1 } else { 1 };
-        self.start(Act::Air, now, 1e9);
+        self.leap(now, x, l.y);
         true
+    }
+
+    /// Just over the higher of the two, and then down onto it. Tells how long that takes.
+    fn leap(&mut self, now: f64, x: f64, y: f64) -> f64 {
+        let g = G * self.k;
+        let rise = (self.y - y).max(0.0) + 10.0 * self.k;
+        let vy = (2.0 * g * rise).sqrt();
+        let time = vy / g + (2.0 * (rise + y - self.y).max(0.0) / g).sqrt();
+        if (x - self.x).abs() > 1.0 { self.turn = if x < self.x { -1 } else { 1 } }
+        self.fall((x - self.x) / time, -vy, now);
+        (self.aim, self.flight) = (Some(y), time);
+        time
+    }
+
+    /// A backflip on the spot, for no reason.
+    fn somersault(&mut self, now: f64) {
+        let vy = 215.0 * self.k;
+        self.fall(0.0, -vy, now);
+        (self.flight, self.spin) = (2.0 * vy / (G * self.k), -self.turn);
+    }
+
+    // --------------------------------------------------------------- parkour
+    /// How to get from one to another: where to jump, and how. None when it is too far.
+    fn reach(&self, a: &Ledge, b: &Ledge, x: f64, ledges: &[Ledge]) -> Option<(f64, Move, f64)> {
+        let (k, rise) = (self.k, a.y - b.y);
+        if a == b { return None }
+        let leap = || {
+            let from = if x < b.x0 { x.max(b.x0 - 40.0 * k).min(a.x1) } else if x > b.x1 { x.min(b.x1 + 40.0 * k).max(a.x0) } else { x };
+            let on = (8.0 * k).min((b.x1 - b.x0) / 2.0);
+            let ahead = if x < (b.x0 + b.x1) / 2.0 { 25.0 } else { -25.0 } * k;
+            let to = (from + ahead).clamp(b.x0 + on, b.x1 - on);
+            ((to - from).abs() < 110.0 * k && rise < 100.0 * k).then_some((from, Move::Leap { x: to, y: b.y }, to))
+        };
+        let scale = || (0..2).filter_map(|side| {
+            let toward = if side == 0 { 1.0 } else { -1.0 };
+            let at = b.walls[side]? - toward * (HALF + 3) as f64 * k;
+            let from = (at - toward * 30.0 * k).clamp(a.x0, a.x1);
+            // Close enough, on the right side of it, on a screen, and hanging low enough.
+            let good = (at - from) * toward > 5.0 * k && (at - from).abs() < 100.0 * k && b.low > a.y - 60.0 * k && ledges.iter().any(|l| l.id == 0 && l.holds(at));
+            let y = (a.y - 32.0 * k).min(b.low - 4.0 * k).max(b.y + 45.0 * k);
+            (good && rise > 50.0 * k).then_some((from, Move::Scale { id: b.id, side, x: at, y }, if side == 0 { b.x0 } else { b.x1 }))
+        }).min_by(|p, q| (p.0 - x).abs().total_cmp(&(q.0 - x).abs()));
+        scale().or_else(leap)
+    }
+
+    /// The first move of the shortest way to a place.
+    fn route(&self, here: Ledge, goal: &Ledge, ledges: &[Ledge]) -> Option<(f64, Move)> {
+        let there = |l: &Ledge| l.id == goal.id && (l.y - goal.y).abs() < 6.0 && l.x0 < goal.x1 && goal.x0 < l.x1;
+        let mut seen: Vec<bool> = ledges.iter().map(|l| *l == here).collect();
+        let mut line = std::collections::VecDeque::from([(here, self.x, None)]);
+        while let Some((at, x, first)) = line.pop_front() {
+            for (l, seen) in ledges.iter().zip(&mut seen) {
+                if *seen { continue }
+                let Some((from, m, to)) = self.reach(&at, l, x, ledges) else { continue };
+                *seen = true;
+                let first = first.or(Some((from, m)));
+                if there(l) { return first }
+                line.push_back((*l, to, first));
+            }
+        }
+        None
+    }
+
+    /// Picks somewhere to go and begins. Not onto what is in a window when he should keep out of the way.
+    fn set_off(&mut self, now: f64, here: Ledge, ledges: &[Ledge], polite: bool) -> bool {
+        let places: Vec<Ledge> = ledges.iter().filter(|l| **l != here && !(polite && l.part)).copied().collect();
+        for _ in 0..4 {
+            if places.is_empty() { return false }
+            let goal = places[(self.roll() * places.len() as f64) as usize % places.len()];
+            if self.route(here, &goal, ledges).is_some() {
+                (self.goal, self.moves) = (Some(goal), 9);
+                self.go_on(now, here, ledges);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The next move, or a cheer because he made it. What is open may have changed since the last one.
+    fn go_on(&mut self, now: f64, here: Ledge, ledges: &[Ledge]) {
+        let Some(goal) = self.goal else { return };
+        if here.id == goal.id && (here.y - goal.y).abs() < 6.0 { self.goal = None; return self.start(Act::Cheer, now, 1.1) }
+        self.moves -= 1;
+        let way = if self.moves < 0 { None } else { self.route(here, &goal, ledges) };
+        let Some((from, m)) = way else { self.goal = None; return self.start(Act::Stand, now, 0.8) };
+        self.next = Some(m);
+        self.start(Act::Run(from), now, 1e9);
+    }
+
+    fn launch(&mut self, now: f64, m: Move) {
+        match m {
+            Move::Leap { x, y } => {
+                let time = self.leap(now, x, y);
+                if time > 0.45 && self.roll() < 0.55 { self.spin = self.turn }
+            }
+            Move::Scale { id, side, x, y } => {
+                let time = ((x - self.x).abs() / (170.0 * self.k)).max(0.22);
+                self.turn = if x < self.x { -1 } else { 1 };
+                self.fall((x - self.x) / time, (y - self.y) / time - G * self.k * time / 2.0, now);
+                self.wall = Some((id, side, x));
+            }
+        }
+    }
+
+    /// Up the side of a window, and over the edge.
+    fn climb(&mut self, now: f64, dt: f64, ledges: &[Ledge]) {
+        let k = self.k;
+        let found = self.wall.and_then(|(id, side, _)| ledges.iter().find_map(|l| (l.id == id).then_some(l.walls[side]?).map(|w| (*l, side, w))));
+        let Some((l, side, wall)) = found.filter(|f| self.y < f.0.low + 40.0 * k) else { return self.fall(0.0, 0.0, now) }; // it closed, or moved away
+        let toward = if side == 0 { 1.0 } else { -1.0 };
+        let (beside, hanging) = (wall - toward * (HALF + 3) as f64 * k, l.y + 34.0 * k);
+        self.turn = toward as i32;
+        match self.act {
+            Act::Climb => {
+                (self.x, self.y) = (beside, self.y - 46.0 * k * dt);
+                self.walked += 46.0 * k * dt;
+                if self.y <= hanging { self.y = hanging; return self.start(Act::Hang, now, 0.4) }
+                if now < self.until { return }
+                self.until = now + 0.35;
+                // Is there another window behind him? Then he kicks off, onto that one.
+                let other = 1 - side;
+                let kick = ledges.iter().find_map(|o| {
+                    let x = o.walls[other]? + toward * (HALF + 3) as f64 * k;
+                    let gap = (beside - x) * toward;
+                    (o.id != l.id && gap > 12.0 * k && gap < 100.0 * k && o.y + 60.0 * k < self.y && o.low > self.y - 20.0 * k).then_some((o.id, x))
+                });
+                if let Some((id, x)) = kick.filter(|_| self.moves > 0) {
+                    if self.roll() < 0.7 { self.moves -= 1; self.launch(now, Move::Scale { id, side: other, x, y: self.y - 26.0 * k }) }
+                }
+            }
+            Act::Hang => {
+                (self.x, self.y) = (beside, hanging);
+                if now >= self.until { self.from = (self.x, self.y); self.start(Act::Vault, now, 0.32) }
+            }
+            _ => {
+                let t = ((now - self.since) / 0.32).min(1.0);
+                let to = if side == 0 { l.x0 } else { l.x1 };
+                // Up first, and then in.
+                self.y = self.from.1 + (l.y - self.from.1) * (t * 1.5).min(1.0);
+                self.x = self.from.0 + (to - self.from.0) * ((t - 0.4) / 0.6).max(0.0);
+                if t >= 1.0 { (self.x, self.y, self.wall) = (to, l.y, None); self.start(Act::Land, now, 0.2) }
+            }
+        }
     }
 
     fn fly(&mut self, now: f64, dt: f64, ledges: &[Ledge]) {
@@ -421,18 +653,32 @@ impl Roamer {
         self.y += self.vy * dt;
         // The taskbars are the floor. Off the side of the screens there is a wall.
         let floors = || ledges.iter().filter(|l| l.id == 0);
-        if !floors().any(|l| l.holds(self.x)) {
+        // A leap can take him over the gap to the next screen.
+        let (first, last) = (floors().map(|l| l.x0).fold(f64::MAX, f64::min), floors().map(|l| l.x1).fold(f64::MIN, f64::max));
+        let over = self.aim.is_some() && now - self.since < self.flight + 0.2 && first < self.x && self.x < last;
+        if !over && !floors().any(|l| l.holds(self.x)) {
             let edge = floors().flat_map(|l| [l.x0, l.x1]).min_by(|a, b| (a - self.x).abs().total_cmp(&(b - self.x).abs()));
             let Some(edge) = edge else { return };
             (self.x, self.vx) = (edge, 0.0);
         }
+        if let Some((id, _, x)) = self.wall {
+            if (self.x - x) * self.vx.signum() >= 0.0 || now - self.since > 1.0 {
+                (self.x, self.on, self.vx, self.vy) = (x, id, 0.0, 0.0);
+                self.start(Act::Climb, now, 1e9);
+                self.until = now + 0.3;
+            }
+            return;
+        }
         let floor = floors().find(|l| l.holds(self.x)).copied();
         let landed = if self.vy <= 0.0 { None } else {
-            ledges.iter().filter(|l| l.holds(self.x) && before <= l.y + 0.5 && self.y >= l.y).min_by(|a, b| a.y.total_cmp(&b.y)).copied()
+            ledges.iter().filter(|l| l.holds(self.x) && before <= l.y + 0.5 && self.y >= l.y && self.aim.map_or(true, |y| l.y >= y - 6.0)).min_by(|a, b| a.y.total_cmp(&b.y)).copied()
         }.or(floor.filter(|l| self.y > l.y)); // dropped below it
         if let Some(l) = landed {
+            // Fast and forward: he rolls on, if there is room.
+            let ahead = if self.vx < 0.0 { self.x - l.x0 } else { l.x1 - self.x };
+            let roll = self.parkour && self.aim.is_some() && self.vy > 270.0 * self.k && self.vx.abs() > 12.0 * self.k && ahead > 40.0 * self.k;
             (self.y, self.on, self.vx, self.vy) = (l.y, l.id, 0.0, 0.0);
-            self.start(Act::Land, now, 0.5);
+            if roll { self.start(Act::Roll, now, 0.5) } else { self.start(Act::Land, now, if self.goal.is_some() { 0.16 } else { 0.5 }) }
         }
     }
 
@@ -467,6 +713,18 @@ impl Roamer {
                     turn: if walking { if self.act == Act::Arrive { self.turn } else { -self.turn } } else { 0 }, eyes: if walking { Eyes::Open } else { feel.eyes }, ..feel }
             }
             Act::Walk(_) => Pose { turn: self.turn, step: Some((self.walked / (3.0 * self.k)) as i32 % 4), look: (self.turn, 0), ..feel },
+            Act::Run(_) => Pose { turn: self.turn, step: Some((self.walked / (5.0 * self.k)) as i32 % 4), look: (self.turn, 0), arms: Arms::Swing, wag: -self.turn * 2, lean: self.turn, air: Some((Air::Dust, tenth(0.4))), mouth: Mouth::Grin, ..feel },
+            Act::Climb => Pose { turn: self.turn, step: Some((self.walked / (6.0 * self.k)) as i32 % 4), look: (self.turn, -1), arms: Arms::Climb, wag: -self.turn, mouth: Mouth::Flat, eyes: Eyes::Open, ..feel },
+            Act::Hang => Pose { turn: self.turn, look: (self.turn, -1), step: Some(1), arms: Arms::Climb, wag: sway, mouth: Mouth::Oh, eyes: Eyes::Open, ..feel },
+            Act::Vault => Pose { turn: self.turn, look: (self.turn, 0), arms: if t < 0.16 { Arms::Up } else { Arms::Down }, lean: self.turn, seated: true, eyes: Eyes::Shut, mouth: Mouth::Flat, ..feel },
+            Act::Roll => Pose { spin: self.turn * ((t / 0.5).min(1.0) * 16.0) as i32, seated: true, squash: 1, eyes: Eyes::Glad, ..feel },
+            Act::Cheer => { let hop = (t / 0.36).fract(); Pose { arms: Arms::Up, up: if t < 0.72 { (hop * (1.0 - hop) * 20.0) as i32 } else { 0 }, eyes: Eyes::Glad, mouth: Mouth::Grin, ..feel } }
+            Act::Air if self.spin != 0 => {
+                // Out of the crouch, once around, and ready to land.
+                let q = ((t / self.flight - 0.12) / 0.72).clamp(0.0, 1.0);
+                Pose { spin: self.spin * (q * 16.0) as i32, seated: q > 0.0 && q < 1.0, arms: if q > 0.0 && q < 1.0 { Arms::Down } else { Arms::Up }, eyes: Eyes::Glad, mouth: Mouth::Grin, turn: self.turn, ..feel }
+            }
+            Act::Air if self.wall.is_some() || self.aim.is_some() => Pose { arms: Arms::Up, look: (self.turn, if self.vy > 0.0 { 1 } else { -1 }), mouth: Mouth::Grin, turn: self.turn, wag: 0, lean: self.turn, ..feel },
             Act::Air => Pose { arms: Arms::Up, eyes: Eyes::Wide, mouth: Mouth::Oh, look: (0, if self.vy > 0.0 { 1 } else { -1 }), turn: self.turn * (self.vx != 0.0) as i32, wag: 0, ..feel },
             Act::Land => Pose { squash: if t < 0.09 { 2 } else if t < 0.2 { 1 } else { 0 }, eyes: if t < 0.3 { Eyes::Shut } else { feel.eyes }, ..feel },
             Act::Sit => Pose { seated: true, look: (glance, 0), ..feel },
@@ -493,8 +751,8 @@ impl Roamer {
 mod tests {
     use super::*;
 
-    const FLOOR: Ledge = Ledge { id: 0, x0: 40.0, x1: 1880.0, y: 1032.0 };
-    const WINDOW: Ledge = Ledge { id: 7, x0: 300.0, x1: 900.0, y: 700.0 };
+    const FLOOR: Ledge = Ledge { id: 0, x0: 40.0, x1: 1880.0, y: 1032.0, part: false, walls: [None; 2], low: 0.0 };
+    const WINDOW: Ledge = Ledge { id: 7, x0: 300.0, x1: 900.0, y: 700.0, part: false, walls: [Some(280.0), Some(920.0)], low: 1000.0 };
     fn mind(scene: &str) -> Mind { Mind { scene: scene.into(), ..Mind::default() } }
     fn run(r: &mut Roamer, now: &mut f64, seconds: f64, ledges: &[Ledge], m: &Mind, mut each: impl FnMut(&Roamer)) {
         for _ in 0..(seconds * 30.0) as usize { *now += 1.0 / 30.0; r.tick(*now, 1.0 / 30.0, ledges, m); each(r) }
@@ -512,9 +770,83 @@ mod tests {
                 acts.insert(format!("{:?}", r.act).chars().take_while(|c| *c != '(').collect::<String>());
             });
             assert!(on_window > 300, "{scene}: he never climbed up");
-            for a in ["Arrive", "Leave", "Walk", "Air", "Land", "Sit"] { assert!(acts.contains(a), "{scene}: no {a}") }
+            for a in ["Arrive", "Leave", "Walk", "Air", "Land", "Sit", "Climb"] { assert!(acts.contains(a), "{scene}: no {a}") }
             assert_eq!(acts.contains("Dance"), scene == "music");
         }
+    }
+
+    /// Two windows close together, one that floats, and things in the first.
+    fn course() -> Vec<Ledge> {
+        let window = |id, a: f64, b: f64, y, low| Ledge { id, x0: a + 24.0, x1: b - 24.0, y, low, walls: [Some(a), Some(b)], part: false };
+        let part = |x0, x1, y| Ledge { id: 7, x0, x1, y, part: true, ..Ledge::default() };
+        vec![window(7, 300.0, 800.0, 420.0, 1000.0), window(8, 1000.0, 1400.0, 380.0, 1010.0), window(9, 1500.0, 1800.0, 600.0, 760.0),
+            part(340.0, 460.0, 560.0), part(500.0, 760.0, 640.0), part(420.0, 700.0, 820.0), FLOOR]
+    }
+
+    #[test]
+    fn does_parkour() {
+        let (mut acts, mut spins, mut kicks, mut stood) = (std::collections::HashMap::<String, usize>::new(), 0, 0, std::collections::HashSet::new());
+        for seed in 1..9 {
+            let (mut now, course) = (0.0, course());
+            let mut r = Roamer::new(1450.0, FLOOR.y, 3.0, now, seed * 7919);
+            let (mut before, mut wall) = (Act::Gone, None);
+            run(&mut r, &mut now, 900.0, &course, &mind("calm"), |r| {
+                assert!((FLOOR.x0..=FLOOR.x1).contains(&r.x) && r.y <= FLOOR.y + 0.5 && r.y > 100.0, "{} {} {:?}", r.x, r.y, r.act);
+                if std::mem::discriminant(&r.act) != std::mem::discriminant(&before) {
+                    *acts.entry(format!("{:?}", r.act).chars().take_while(|c| *c != '(').collect()).or_default() += 1;
+                    if r.act == Act::Air && r.spin != 0 { spins += 1 }
+                    if before == Act::Climb && r.act == Act::Air && r.wall.is_some() && r.wall != wall { kicks += 1 }
+                    if matches!(r.act, Act::Cheer) { stood.insert((r.on, r.y as i32)); }
+                }
+                (before, wall) = (r.act, r.wall);
+            });
+        }
+        println!("{acts:?}, {spins} somersaults, {kicks} kicks");
+        for a in ["Run", "Climb", "Hang", "Vault", "Roll", "Cheer", "Land"] { assert!(acts.get(a).is_some_and(|n| *n > 5), "{a}: {acts:?}") }
+        assert!(spins > 20 && kicks > 5, "{spins} {kicks}");
+        assert_eq!(stood.len(), course().len(), "he made it to every place: {stood:?}");
+    }
+
+    #[test]
+    fn keeps_out_of_your_way() {
+        let (mut now, course) = (0.0, course());
+        let mut r = Roamer::new(1450.0, FLOOR.y, 3.0, now, 42);
+        let mut inside = 0;
+        run(&mut r, &mut now, 3000.0, &course, &mind("focused"), |r| inside += (matches!(r.act, Act::Stand | Act::Sit | Act::Walk(_)) && course.iter().any(|l| l.part && l.y == r.y)) as i32);
+        assert!(inside < 3000 * 30 / 20, "{inside}");
+        r.parkour = false;
+        run(&mut r, &mut now, 30.0, &course, &mind("calm"), |_| {});
+        run(&mut r, &mut now, 900.0, &course, &mind("calm"), |r| assert!(!matches!(r.act, Act::Run(_) | Act::Climb | Act::Roll) && r.spin == 0));
+    }
+
+    #[test]
+    fn leaps_to_the_other_screen() {
+        let floors = [FLOOR, Ledge { x0: -1180.0, x1: -54.0, y: 1024.0, ..FLOOR }];
+        let (mut now, mut there) = (0.0, 0);
+        for seed in 1..6 {
+            let mut r = Roamer::new(200.0, FLOOR.y, 3.0, now, seed * 31);
+            run(&mut r, &mut now, 600.0, &floors, &mind("calm"), |r| {
+                there += (r.act == Act::Cheer && r.x < 0.0) as i32;
+                assert!((-1180.0..=1880.0).contains(&r.x) && r.y < 1033.0);
+            });
+        }
+        assert!(there > 30, "{there}");
+    }
+
+    #[test]
+    fn the_wall_goes_away() {
+        let (mut now, m) = (0.0, mind("calm"));
+        let mut r = Roamer::new(200.0, FLOOR.y, 3.0, now, 5);
+        r.launch(now, Move::Scale { id: 7, side: 0, x: 220.0, y: 940.0 });
+        run(&mut r, &mut now, 0.6, &[WINDOW, FLOOR], &m, |_| {});
+        assert_eq!((r.act, r.x, r.on), (Act::Climb, 220.0, 7));
+        let y = r.y;
+        r.ride(30.0, 10.0); // you drag it
+        assert_eq!((r.x, r.y), (250.0, y + 10.0));
+        r.tick(now, 0.03, &[FLOOR], &m); // and close it
+        assert_eq!((r.act, r.wall), (Act::Air, None));
+        run(&mut r, &mut now, 2.0, &[FLOOR], &m, |_| {});
+        assert_eq!(r.y, FLOOR.y);
     }
 
     #[test]
@@ -590,6 +922,12 @@ mod tests {
         add(Act::Land, "calm", "", [0.0, 0.1, 0.15, 0.25, 0.35, 0.45]);
         add(Act::Petted, "calm", "", [0.1, 0.2, 0.4, 0.6, 1.0, 1.6]);
         add(Act::Wave, "calm", "", few);
+        add(Act::Run(0.0), "calm", "", [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]);
+        add(Act::Climb, "calm", "", [0.0, 0.12, 0.24, 0.36, 0.48, 0.6]);
+        add(Act::Vault, "calm", "", [0.0, 0.05, 0.1, 0.2, 0.25, 0.3]);
+        add(Act::Hang, "calm", "", few);
+        add(Act::Cheer, "calm", "", [0.1, 0.18, 0.3, 0.5, 0.8, 1.0]);
+        add(Act::Roll, "calm", "", [0.05, 0.12, 0.2, 0.28, 0.36, 0.44]);
         for theme in Theme::names().collect::<Vec<_>>() { add(Act::Stand, "calm", theme, few) }
         let pictures: Vec<Picture> = all.iter().map(draw).collect();
         for (p, i) in pictures.iter().zip(0..) {

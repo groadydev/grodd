@@ -3,6 +3,7 @@ pub mod cable;
 pub mod health;
 pub mod notices;
 pub mod roam;
+mod edges;
 pub mod sound;
 pub mod update;
 pub mod window;

@@ -562,9 +562,11 @@ const PAGES = {
     updates.push(() => { go.textContent = on() ? 'Call him home' : 'Let him out'; });
     return [group(null, [row('Out for a walk', go, { sub: () => !on() ? `${me()} climbs out of his screen and walks around on your desktop` : now() ? 'He is out right now' : live?.playing ? 'He waits until you are done playing' : 'He goes out when nothing fills the screen' }),
         choose('Size', 'roam.size', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']]),
-        toggle('Climb on windows', 'roam.climb', { sub: 'Otherwise he stays at the bottom of the screen' })],
+        toggle('Climb on windows', 'roam.climb', { sub: 'Otherwise he stays at the bottom of the screen' }),
+        toggle('Parkour', 'roam.parkour', { sub: 'Running jumps, somersaults, rolls, and up the sides of your windows' }),
+        toggle('Climb on things in apps', 'roam.parts', { when: () => S.roam.climb, sub: 'Buttons, cards and pictures too. For this he looks at the screen around him' })],
         'It is the last screen that the first button on the board steps to, and one more press calls him home. Click him to pet him, drag him to pick him up, and right-click to send him home. During games and films in full screen he goes home by himself, and he keeps still while you work.'),
-      group('Good to know', [row('What he sees', '', { sub: 'Only where your windows are, so he can stand on them. He never looks at what is in them.' })])];
+      group('Good to know', [row('What he sees', '', { sub: () => S.roam.climb && S.roam.parts ? 'Where your windows are, and the picture right around him, to find straight edges. It is forgotten at once: nothing is saved, read or sent.' : 'Only where your windows are, so he can stand on them. He does not look at what is in them.' })])];
   } },
   wear: { name: 'Themes', color: '#ff375f', icon: '<path d="M2 12.500h12M3.500 12.500C4 7 6.500 3.500 11 3.500c1.800 0 2.500 1.200 2.500 3M12.500 12.500C12.300 9 11.500 6.500 10 5"/><circle cx="13.500" cy="7.500" r="1"/>', page: () => {
     const now = h('div', { class: 'row' }, h('div', { class: 'name' }, h('span', {}, 'On right now'), h('span', { class: 'sub' })));

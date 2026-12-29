@@ -1,9 +1,9 @@
 //! The see-through window he walks around in, and what there is to stand on.
-use super::wide;
+use super::{edges::{self, Line}, wide};
 use crate::roam::{self, Ledge, Mind, Pose, Roamer, FEET, H, TALL, W};
 use crate::App;
 use serde_json::json;
-use std::{cell::RefCell, mem::{size_of, zeroed}, ptr::{null, null_mut}, sync::Arc, thread::sleep, time::Duration};
+use std::{cell::RefCell, mem::{size_of, zeroed}, ptr::{null, null_mut}, sync::{mpsc::{channel, TryRecvError}, Arc}, thread::sleep, time::Duration};
 use windows_sys::core::BOOL;
 use windows_sys::Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::LibraryLoader::GetModuleHandleW, UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}};
 
@@ -157,14 +157,22 @@ fn bare(x0: i32, x1: i32, y: i32, front: &[RECT]) -> Vec<(i32, i32)> {
     left
 }
 
+/// How far down a side of a window shows, from its upper corner.
+fn shows(x: i32, r: &RECT, front: &[RECT]) -> i32 {
+    front.iter().filter(|f| f.left <= x && x < f.right && f.bottom > r.top).map(|f| f.top.max(r.top)).min().unwrap_or(r.bottom).min(r.bottom)
+}
+
+/// The windows that hide what is behind them, from the front to the back.
+type Tops = Vec<(isize, RECT)>;
+
 /// Everything he can stand on, with pixels of size k. The taskbars go last.
-fn ledges(own: HWND, k: f64, climb: bool) -> Vec<Ledge> {
+fn ledges(own: HWND, k: f64, climb: bool) -> (Vec<Ledge>, Tops) {
     unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> BOOL {
         if IsWindowVisible(window) != 0 { (*(list as *mut Vec<HWND>)).push(window) } // from the front to the back
         1
     }
     let (screens, side) = (screens(), 18.0 * k);
-    let mut out = Vec::new();
+    let (mut out, mut tops) = (Vec::new(), Vec::new());
     if climb {
         let (mut all, mut front): (Vec<HWND>, Vec<RECT>) = (Vec::new(), Vec::new());
         unsafe { EnumWindows(Some(collect), &mut all as *mut _ as LPARAM); }
@@ -178,15 +186,54 @@ fn ledges(own: HWND, k: f64, climb: bool) -> Vec<Ledge> {
                     if r.top >= work.bottom - 8 || (r.top as f64) < work.top as f64 + TALL as f64 * k { continue }
                     for (a, b) in bare(r.left.max(work.left), r.right.min(work.right), r.top, &front) {
                         let (x0, x1) = (a as f64 + 8.0 * k, b as f64 - 8.0 * k); // his feet, not his arms
-                        if x1 - x0 > 24.0 * k { out.push(Ledge { id: window as isize, x0, x1, y: r.top as f64 }) }
+                        if x1 - x0 <= 24.0 * k { continue }
+                        // The sides he can climb: those that show, with a place for him next to them.
+                        let beside = (40.0 * k) as i32;
+                        let (left, right) = (shows(r.left, &r, &front), shows(r.right - 1, &r, &front));
+                        let walls = [(a == r.left && r.left - beside > work.left).then_some(r.left as f64), (b == r.right && r.right + beside < work.right).then_some(r.right as f64)];
+                        let low = [(walls[0], left), (walls[1], right)].iter().filter(|w| w.0.is_some()).map(|w| w.1).min().unwrap_or(r.top);
+                        out.push(Ledge { id: window as isize, x0, x1, y: r.top as f64, walls, low: low as f64, part: false })
                     }
                 }
             }
-            if more & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP) == 0 && !["Progman", "WorkerW"].contains(&&*unsafe { class_of(window) }) { front.push(r) }
+            if more & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP) == 0 && !["Progman", "WorkerW"].contains(&&*unsafe { class_of(window) }) { front.push(r) } else if !real { continue }
+            tops.push((window as isize, r));
         }
     }
-    out.extend(screens.iter().map(|(_, w)| Ledge { id: 0, x0: w.left as f64 + side, x1: w.right as f64 - side, y: w.bottom as f64 }));
-    out
+    out.extend(screens.iter().map(|(_, w)| Ledge { id: 0, x0: w.left as f64 + side, x1: w.right as f64 - side, y: w.bottom as f64, ..Ledge::default() }));
+    (out, tops)
+}
+
+/// What was found in a window, where that window was then, and when.
+#[derive(Clone, Copy)]
+struct Part { id: isize, corner: (i32, i32), line: Line, at: f64 }
+
+/// Those found before that were out of sight this time, because he hides them or because they
+/// are too far away. He counts on them for a few seconds more.
+fn still_there(old: &[Part], new: &[Part], area: RECT, him: RECT, now: f64) -> Vec<Part> {
+    old.iter().filter(|p| {
+        let l = p.line;
+        let hidden = (l.x1.min(him.right) - l.x0.max(him.left)) * 3 > l.x1 - l.x0 && him.top <= l.y && l.y <= him.bottom;
+        let outside = l.y <= area.top || l.y >= area.bottom || l.x0 < area.left || l.x1 > area.right;
+        now - p.at < 4.0 && (hidden || outside) && !new.iter().any(|n| n.id == p.id && (n.line.y - l.y).abs() < 20 && n.line.x0 < l.x1 && l.x0 < n.line.x1)
+    }).copied().collect()
+}
+
+/// Which window each line is in. The upper edge of a window itself, and what is too high up
+/// for him, does not count.
+fn parts(lines: Vec<Line>, tops: &Tops, k: f64, at: f64) -> Vec<Part> {
+    lines.into_iter().filter_map(|line| {
+        let x = (line.x0 + line.x1) / 2;
+        let (id, r) = tops.iter().find(|(_, r)| r.left <= x && x < r.right && r.top <= line.y && line.y < r.bottom)?;
+        ((line.y - r.top) as f64 > 12.0 * k && (r.bottom - line.y) as f64 > 6.0 * k).then_some(Part { id: *id, corner: (r.left, r.top), line, at })
+    }).collect()
+}
+
+/// The part of the screen around him to look at.
+fn around(x: f64, y: f64, k: f64) -> RECT {
+    let near = screens().iter().map(|s| s.1).find(|w| w.left as f64 <= x && x <= w.right as f64 && w.top as f64 <= y && y <= w.bottom as f64 + 1.0);
+    let Some(w) = near else { return RECT { left: 0, top: 0, right: 0, bottom: 0 } };
+    RECT { left: w.left.max((x - 170.0 * k) as i32), right: w.right.min((x + 170.0 * k) as i32), top: (w.top + (TALL as f64 * k) as i32).max((y - 130.0 * k) as i32), bottom: w.bottom.min((y + 110.0 * k) as i32) }
 }
 
 // ------------------------------------------------------------------ out and about
@@ -195,7 +242,7 @@ fn walk(app: &App, most: Option<f64>) {
     let Some(mut pane) = (unsafe { Pane::new() }) else { return };
     let cursor = || unsafe { let mut p = POINT { x: 0, y: 0 }; GetCursorPos(&mut p); (p.x as f64, p.y as f64) };
     let read = |mind: &mut Mind| { let s = app.state.lock().unwrap(); if mind.scene != s.doing || mind.theme != s.theme || mind.beat != s.beat { *mind = Mind { scene: s.doing.clone(), theme: s.theme.clone(), beat: s.beat } } };
-    let settings = || { let s = app.settings.lock().unwrap(); (match s.text("roam.size") { "small" => 2.0, "large" => 4.0, _ => 3.0 }, s.on("roam.climb"), s.text("view") == "walk") };
+    let settings = || { let s = app.settings.lock().unwrap(); (match s.text("roam.size") { "small" => 2.0, "large" => 4.0, _ => 3.0 }, s.on("roam.climb"), s.text("view") == "walk", s.on("roam.parkour"), s.on("roam.parts")) };
     let Some((_, first)) = screens().first().copied() else { return };
     let begin = app.now();
     let x = first.left as f64 + (first.right - first.left) as f64 * 0.8;
@@ -203,6 +250,12 @@ fn walk(app: &App, most: Option<f64>) {
     let mut him = Roamer::new(x, first.bottom as f64, 3.0, begin, begin.to_bits() ^ unsafe { GetMessageTime() } as u64);
     let (mut mind, mut land, mut last): (Mind, Vec<Ledge>, f64) = (Mind::default(), Vec::new(), begin);
     let (mut looked, mut shown, mut stood) = (f64::MIN, None::<(Pose, i32, i32)>, None::<(isize, RECT)>);
+    // Someone else looks for edges, one picture at a time, for as long as this goes on.
+    let (ask, asks) = channel::<(RECT, RECT, i32)>();
+    let (tell, found) = channel();
+    std::thread::spawn(move || for (area, him, k) in asks { if tell.send(edges::look(area, him, k)).is_err() { return } });
+    let (mut inner, mut asked): (Vec<Part>, Option<(f64, RECT, RECT)>) = (Vec::new(), None);
+    let mut glanced = f64::MIN;
     // Where the mouse went down, how far off his feet that was, and where it was lately.
     let (mut grip, mut trail): (Option<(f64, f64, bool)>, Vec<(f64, f64, f64)>) = (None, Vec::new());
     loop {
@@ -214,12 +267,36 @@ fn walk(app: &App, most: Option<f64>) {
         let now = app.now();
         if now - looked >= LOOK {
             looked = now;
-            let (size, climb, on) = settings();
+            let (size, climb, on, parkour, inside) = settings();
+            him.parkour = parkour;
             let k = (size * unsafe { GetDpiForWindow(pane.window) }.max(96) as f64 / 96.0).round().max(1.0);
             if pane.k != k as i32 { unsafe { pane.size(k as i32) } him.size(k); shown = None; }
             if busy(app) || most.is_some_and(|m| now - begin > m) { return } // at once
             if on { him.stay() } else { him.go_home() }
-            land = ledges(pane.window, k, climb);
+            let tops;
+            (land, tops) = ledges(pane.window, k, climb);
+            // What is in the windows is looked up on the side, because it can take a moment.
+            match found.try_recv() {
+                Ok(lines) => {
+                    let mut new = parts(lines, &tops, k, now);
+                    if let Some((_, area, body)) = asked.take() { new.extend(still_there(&inner, &new, area, body, now)) }
+                    inner = new;
+                }
+                Err(TryRecvError::Disconnected) => inner.clear(),
+                Err(TryRecvError::Empty) => {}
+            }
+            if !(inside && climb) { inner.clear() } else if asked.is_none_or(|a| now - a.0 > 5.0) && now - glanced > if him.busy() || inner.iter().any(|p| p.id == him.on) { 0.45 } else { 2.0 } {
+                glanced = now;
+                let body = 24.0 * k;
+                let him_at = RECT { left: (him.x - body) as i32, right: (him.x + body) as i32, top: (him.y - 60.0 * k) as i32, bottom: (him.y + if him.on == 0 || him.flying() { 12.0 * k } else { 0.0 }) as i32 };
+                let area = around(him.x, him.y, k);
+                if ask.send((area, him_at, k as i32)).is_ok() { asked = Some((now, area, him_at)) }
+            }
+            for p in &inner {
+                let Some((_, r)) = tops.iter().find(|t| t.0 == p.id) else { continue };
+                let (dx, dy, on) = (r.left - p.corner.0, r.top - p.corner.1, 6.0 * k);
+                land.push(Ledge { id: p.id, x0: (p.line.x0 + dx) as f64 + on, x1: (p.line.x1 + dx) as f64 - on, y: (p.line.y + dy) as f64, part: true, ..Ledge::default() });
+            }
             read(&mut mind);
         }
         // Along with the window he stands on, while you drag it.
@@ -298,6 +375,21 @@ mod tests {
         assert_eq!(bare(0, 100, 50, &[r(-5, 0, 105, 60)]), []);
     }
 
+    #[test]
+    fn remembers_what_he_hides() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let part = |x0, x1, y, at| Part { id: 7, corner: (0, 0), line: Line { x0, x1, y }, at };
+        let (area, him) = (r(0, 0, 1000, 800), r(400, 300, 540, 480));
+        let old = [part(420, 500, 480, 9.0), part(700, 900, 480, 9.0), part(1100, 1200, 480, 9.0), part(420, 500, 480, 2.0)];
+        let kept: Vec<i32> = still_there(&old, &[], area, him, 10.0).iter().map(|p| p.line.x0).collect();
+        assert_eq!(kept, [420, 1100], "not the one that is gone, nor the old one");
+        assert_eq!(still_there(&old, &[part(410, 600, 481, 10.0)], area, him, 10.0).len(), 1);
+        let tops = vec![(3, r(500, 200, 800, 600)), (7, r(0, 100, 1000, 700))];
+        let found: Vec<isize> = parts(vec![Line { x0: 550, x1: 700, y: 400 }, Line { x0: 100, x1: 300, y: 400 }, Line { x0: 100, x1: 300, y: 101 }, Line { x0: 100, x1: 300, y: 750 }], &tops, 3.0, 0.0).iter().map(|p| p.id).collect();
+        assert_eq!(found, [3, 7]);
+        assert_eq!((shows(0, &tops[1].1, &[tops[0].1]), shows(600, &tops[1].1, &[tops[0].1])), (700, 200));
+    }
+
     /// Lets him out on the real desktop for a while: cargo test roams_for_real -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -306,23 +398,26 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("grodd-roam-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let app = Arc::new(App::new(folder.clone()));
-        app.change(|s| s.with(&json!({"view": "walk"}))).unwrap();
+        app.change(|s| s.with(&json!({"view": "walk", "roam": {"parts": true}}))).unwrap();
         app.state.lock().unwrap().doing = std::env::var("ROAM_SCENE").unwrap_or("calm".into());
         let time = || unsafe { let mut t: [FILETIME; 4] = zeroed(); let [a, b, c, d] = &mut t; windows_sys::Win32::System::Threading::GetThreadTimes(windows_sys::Win32::System::Threading::GetCurrentThread(), a, b, c, d); (t[2].dwLowDateTime as u64 + t[3].dwLowDateTime as u64) as f64 / 1e7 };
         let look = std::time::Instant::now();
-        let all = ledges(null_mut(), 3.0, true);
+        let all = ledges(null_mut(), 3.0, true).0;
         println!("{} places to stand, found in {:?}; full screen: {}", all.len(), look.elapsed(), full_screen());
         let (a, began) = (app.clone(), time());
-        std::thread::spawn(move || { sleep(Duration::from_secs(20)); let _ = a.change(|s| s.with(&json!({"view": "character"}))); });
+        std::thread::spawn(move || { sleep(Duration::from_secs(40)); let _ = a.change(|s| s.with(&json!({"view": "character"}))); });
         // A window to climb on, which moves once and then closes.
         std::thread::spawn(|| unsafe {
-            let w = CreateWindowExW(0, wide("Static").as_ptr(), wide("Something to climb").as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 1300, 850, 560, 200, null_mut(), null_mut(), null_mut(), null());
-            for i in 0..1800 {
+            let w = CreateWindowExW(0, wide("Static").as_ptr(), wide("Climb").as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 1100, 420, 600, 560, null_mut(), null_mut(), null_mut(), null());
+            for (x, y, w2) in [(40, 120, 200), (300, 200, 220), (60, 300, 160), (280, 380, 260)] { CreateWindowExW(0, wide("Button").as_ptr(), wide("").as_ptr(), WS_CHILD | WS_VISIBLE, x, y, w2, 40, w, null_mut(), null_mut(), null()); }
+            let other = CreateWindowExW(0, wide("Static").as_ptr(), wide("").as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 500, 480, 400, 500, null_mut(), null_mut(), null_mut(), null());
+            for i in 0..3600 {
                 let mut m: MSG = zeroed();
                 while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 { DispatchMessageW(&m); }
-                if i > 900 && i < 930 { SetWindowPos(w, null_mut(), 1300 - (i - 900) * 5, 850, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+                if i > 900 && i < 930 { SetWindowPos(w, null_mut(), 1100 - (i - 900) * 2, 420, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
                 sleep(Duration::from_millis(10));
             }
+            DestroyWindow(other);
             DestroyWindow(w);
         });
         // Where his feet are, twice a second.
@@ -334,12 +429,34 @@ mod tests {
             }
         });
         sleep(Duration::from_millis(300));
-        println!("{:?}", ledges(null_mut(), 3.0, true));
+        println!("{:?}", ledges(null_mut(), 3.0, true).0);
+        if std::env::var_os("ROAM_HIDDEN").is_some() {
+            // Gray windows with white buttons, where those are.
+            *edges::tests::STAND_IN.lock().unwrap() = Some(|area| {
+                let mut px = vec![0x204060; ((area.right - area.left) * (area.bottom - area.top)) as usize];
+                let mut paint = |r: RECT, c: u32| for y in r.top.max(area.top)..r.bottom.min(area.bottom) { for x in r.left.max(area.left)..r.right.min(area.right) { px[((y - area.top) * (area.right - area.left) + x - area.left) as usize] = c } };
+                unsafe {
+                    let w = FindWindowW(wide("Static").as_ptr(), wide("Climb").as_ptr());
+                    if let Some(r) = place(w) { paint(r, 0xe0e0e0) }
+                    let mut b = null_mut();
+                    loop {
+                        b = FindWindowExW(w, b, wide("Button").as_ptr(), null());
+                        if w.is_null() || b.is_null() { return px }
+                        let mut r = zeroed();
+                        GetWindowRect(b, &mut r);
+                        paint(r, 0xffffff);
+                    }
+                }
+            });
+        }
+        let (look, area) = (std::time::Instant::now(), around(1400.0, 800.0, 3.0));
+        let lines = edges::look(area, RECT { left: 0, top: 0, right: 0, bottom: 0 }, 3);
+        println!("{} edges, found in {:?}: {:?}", lines.len(), look.elapsed(), lines.iter().take(12).collect::<Vec<_>>());
         let clock = std::time::Instant::now();
-        walk(&app, Some(40.0));
+        walk(&app, Some(55.0));
         println!();
         println!("home after {:?}, using {:.2} % of a core", clock.elapsed(), (time() - began) / clock.elapsed().as_secs_f64() * 100.0);
-        assert!(full_screen() || clock.elapsed().as_secs_f64() > 20.0 && clock.elapsed().as_secs_f64() < 39.0);
+        assert!(full_screen() || clock.elapsed().as_secs_f64() > 40.0 && clock.elapsed().as_secs_f64() < 54.0);
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

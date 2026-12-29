@@ -197,6 +197,11 @@ Desktop in the app, or in the menu of the icon next to the clock. Grodd climbs o
 rides along when you move them, sits down, dances to your music and sleeps when you are away. Click to
 pet, drag to pick up, and right-click to send home. During games and anything else in full screen, Grodd stays home.
 
+Grodd does parkour too: running jumps from window to window, somersaults, rolls, up the side of a window,
+and back and forth between two that are close together. With "Climb on things in apps", buttons, cards and pictures
+are part of the course. That is off until you turn it on, because Grodd then looks at the screen close by to find straight
+edges. The picture is forgotten at once: nothing is saved, read or sent.
+
 ### Linux and macOS
 
 | | Windows | Linux | macOS |
