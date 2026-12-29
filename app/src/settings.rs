@@ -149,6 +149,9 @@ fn all() -> Vec<(String, Value, Rule)> {
         ("music.browser", json!(true), Switch),
         ("music.apps", json!([]), Apps),
         ("games.other.on", json!(true), Switch),
+        ("roam.on", json!(false), Switch), // out on the desktop
+        ("roam.size", json!("medium"), OneOf(&["small", "medium", "large"])),
+        ("roam.climb", json!(true), Switch),
         ("screen.brightness", json!(60), Number(1, 100)),
         ("arduino.port", json!(""), Text(60)),
         ("screen.flip", json!(false), Switch),

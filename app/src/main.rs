@@ -16,6 +16,8 @@ mod minecraft;
 mod mods;
 mod notices;
 mod pico;
+#[cfg_attr(not(windows), allow(dead_code))] // only Windows has a way out so far
+mod roam;
 mod settings;
 mod songs;
 mod sound;
@@ -208,12 +210,25 @@ impl App {
         json!({"system": os::SYSTEM, "settings": self.settings().0, "login": os::at_login(), "mods": mods::status()})
     }
 
+    /// He left for the desktop, or came back.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn set_out(&self, out: bool) {
+        self.engine.lock().unwrap().out = out;
+        self.think();
+    }
+
     /// A button on the Pico or Arduino, or in the window.
     pub fn press(&self, button: Button) {
         if button != Button::View {
             self.engine.lock().unwrap().touch(self.now());
             self.asked.ring();
             return sound::control(self, button);
+        }
+        let away = { let s = self.state.lock().unwrap(); s.scene == "away" && !s.look.off };
+        if away { // calls him home
+            self.engine.lock().unwrap().touch(self.now());
+            let _ = self.change(|s| s.with(&json!({"roam": {"on": false}})));
+            return self.think();
         }
         let next = self.engine.lock().unwrap().press(&self.settings(), self.now());
         // It changes even when it cannot be saved.
@@ -252,6 +267,7 @@ impl App {
                 let song = self.state.lock().unwrap().song.clone();
                 out["song"] = song.map_or(Value::Null, |p| json!({"title": p.song.title, "artist": p.song.artist, "pos": (p.at(self.now()) * 1000.0).round(), "length": (p.song.length * 1000.0).round(), "paused": p.held.is_some(),
                     "cover": p.song.cover.map(|c| c.map(|r| format!("{r:011x}")).to_vec())}));
+                out["roam"] = self.settings().on("roam.on").into();
                 out["covered"] = os::covered(self.window.load(Ordering::Relaxed)).into();
                 out["songs"] = self.songs.lock().unwrap().count().into();
                 out["update"] = self.update.lock().unwrap().status();
@@ -429,6 +445,11 @@ fn main() {
     thread::spawn(move || arduino::run(a));
     let a = app.clone();
     thread::spawn(move || update::run(&a));
+    #[cfg(windows)]
+    {
+        let a = app.clone();
+        thread::spawn(move || os::roam::run(a));
+    }
 
     let hidden = env::args().any(|a| a == "--background");
     window::run(app, bell, stop, folder.join("window"), !hidden);

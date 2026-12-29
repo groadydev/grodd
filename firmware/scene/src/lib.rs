@@ -5,7 +5,7 @@
 #![no_std]
 #![allow(clippy::too_many_arguments)]
 
-mod art;
+pub mod art;
 pub mod companion;
 pub mod display;
 pub mod frame;
@@ -25,7 +25,7 @@ use words::{mission_lines, wrap};
 pub const LONG_AGO: i64 = 1 << 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Batman, Fortnite, Music, Player, Controller, Keyboard, Clock, Weather, Focus, Message, Alone, Goodbye, Pc, Notice, Call }
+pub enum Scene { Boot, Calm, Happy, Curious, Surprised, Love, Sad, Focused, Asleep, Minecraft, Cyberpunk, Gta, Batman, Fortnite, Music, Player, Controller, Keyboard, Clock, Weather, Focus, Message, Alone, Goodbye, Away, Pc, Notice, Call }
 
 impl Scene {
     pub fn from_name(name: &str) -> Option<Scene> {
@@ -35,7 +35,7 @@ impl Scene {
             "love" => Love, "sad" => Sad, "focused" => Focused, "asleep" => Asleep,
             "minecraft" => Minecraft, "cyberpunk" => Cyberpunk, "gta" => Gta, "batman" => Batman, "fortnite" => Fortnite,
             "music" => Music, "player" => Player, "controller" => Controller, "keyboard" => Keyboard,
-            "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message, "alone" => Alone, "goodbye" => Goodbye,
+            "clock" => Clock, "weather" => Weather, "focus" => Focus, "message" => Message, "alone" => Alone, "goodbye" => Goodbye, "away" => Away,
             "pc" => Pc, "notice" => Notice, "call" => Call,
             _ => return None,
         })
@@ -654,6 +654,33 @@ fn goodbye(f: &mut Frame, t: i64, open: f64) {
     }
 }
 
+/// Out on the desktop of the PC. A portal opens, he is pulled in, and it stays open for him.
+fn away(f: &mut Frame, t: i64) {
+    const SAY: &[u8] = b"Out for a walk";
+    let (k, left, turn) = (ease(t as f64 / 400.0), 1.0 - ease((t - 450) as f64 / 650.0), t as f64 / 1800.0);
+    if t > 1300 { f.text(SAY, 64 - text_width(SAY) / 2, 3, 1) }
+    if k > 0.0 {
+        for y in 18..63 {
+            for x in 40..88 {
+                let (u, v) = ((x as f64 + 0.5 - 64.0) / (20.0 * k), (y as f64 + 0.5 - 40.5) / (22.0 * k));
+                let r = libm::sqrt(u * u + v * v);
+                if r > 1.0 { continue }
+                let arm = libm::atan2(v, u) / (2.0 * PI) * 3.0 + r * 1.7 - turn;
+                if r > 0.9 || r > 0.2 && r < 0.8 && arm - libm::floor(arm) < 0.4 { f.set(x, y, true) }
+            }
+        }
+    }
+    if left > 0.0 {
+        for side in [-1, 1] {
+            let (w, h) = (2 * round(12.0 * left), 2 * round(13.0 * left));
+            let (x, y) = (64 + side * round(24.0 * left), 40 - round(7.0 * left));
+            f.round(x - w / 2 - 2, y - h / 2 - 2, w + 4, h + 4, 10, false);
+            f.round(x - w / 2, y - h / 2, w, h, 10, true);
+            if w > 12 { f.round(x - 6, y - 7, 12, 14, 6, false) }
+        }
+    }
+}
+
 /// In a call: the headset with its microphone. Crossed out when that is muted.
 fn call(f: &mut Frame, t: i64, open: f64, muted: bool) {
     let talk = !muted && t % 5200 < 2600;
@@ -1146,6 +1173,7 @@ fn draw(f: &mut Frame, scene: Scene, t: i64, open: f64, seed: i64, d: &Data) {
         Scene::Controller => controller(f, t, lids(open, t)),
         Scene::Keyboard => keyboard(f, t, lids(open, t)),
         Scene::Goodbye => goodbye(f, t, lids(open, t)),
+        Scene::Away => away(f, t),
         Scene::Call => call(f, t, lids(open, t), d.muted),
         Scene::Pc => screens::pc(f, t, &d.pc, d.dress),
         Scene::Notice => screens::notice(f, t, d.notice),

@@ -7,7 +7,7 @@ use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{ResizeDirection, Window, WindowBuilder};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 use wry::{WebContext, WebView, WebViewBuilder};
@@ -22,7 +22,7 @@ const FILES: [(&str, &str, &[u8]); 5] = [
 ];
 const PAGE: &str = if cfg!(windows) { "http://companion.localhost/" } else { "companion://localhost/" };
 
-enum Ask { Show, Quit, Page(String) }
+enum Ask { Show, Quit, Roam, Tick, Page(String) }
 
 fn respond(app: &Arc<App>, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let reply = |status: u16, kind: &str, body: Cow<'static, [u8]>| Response::builder().status(status).header(CONTENT_TYPE, kind)
@@ -116,15 +116,20 @@ pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
     });
 
     let (menu, show_item, quit_item) = (Menu::new(), MenuItem::new(format!("Open {NAME}"), true, None), MenuItem::new("Quit", true, None));
-    let _ = menu.append_items(&[&show_item, &PredefinedMenuItem::separator(), &quit_item]);
+    let roam_item = CheckMenuItem::new("Out on the desktop", true, false, None);
+    let _ = menu.append(&show_item);
+    if cfg!(windows) { let _ = menu.append(&roam_item); }
+    let _ = menu.append_items(&[&PredefinedMenuItem::separator(), &quit_item]);
     let t = tell.clone();
-    let quit = quit_item.id().clone();
+    let (quit, roam) = (quit_item.id().clone(), roam_item.id().clone());
     MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
-        let _ = t.send_event(if e.id == quit { Ask::Quit } else { Ask::Show });
+        let _ = t.send_event(if e.id == quit { Ask::Quit } else if e.id == roam { Ask::Roam } else { Ask::Show });
     })));
     let t = tell.clone();
     TrayIconEvent::set_event_handler(Some(move |e| {
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e { let _ = t.send_event(Ask::Show); }
+        // The menu is about to open, so the tick in it has to be right.
+        if let TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Down, .. } = e { let _ = t.send_event(Ask::Tick); }
     }));
 
     let mut web = None::<WebContext>;
@@ -144,6 +149,8 @@ pub fn run(app: Arc<App>, bell: Bell, stop: Bell, folder: PathBuf, show: bool) {
                 wanted = show;
             }
             Event::UserEvent(Ask::Show) => wanted = true,
+            Event::UserEvent(Ask::Roam) => { let _ = app.change(|s| s.with(&serde_json::json!({"roam": {"on": !s.on("roam.on")}}))); }
+            Event::UserEvent(Ask::Tick) => roam_item.set_checked(app.settings().on("roam.on")),
             Event::UserEvent(Ask::Quit) => { crate::os::health::stop(); tray = None; *flow = ControlFlow::Exit }
             Event::UserEvent(Ask::Page(what)) => match &*what {
                 "close" => { current = None; os::window::shown(on, false) } // the companion itself carries on

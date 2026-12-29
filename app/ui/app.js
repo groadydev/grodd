@@ -557,6 +557,14 @@ const PAGES = {
       h('section', {}, h('h2', {}, 'Buttons, if you like'), h('div', { class: 'group' }, wire('Next screen', 'D2'), wire('Previous song', 'D3'), wire('Pause', 'D4'), wire('Next song', 'D5'), wire('Other side of each', 'GND')),
         h('p', { class: 'foot' }, PRESSING), h('p', { class: 'foot' }, 'Next screen works like on the Pico. The Arduino is too small to draw Grodd itself, so this PC draws. When there is no PC, Grodd sleeps, and any button opens two games: Breakout and Grodd Run.'))];
   } },
+  roam: { name: 'Desktop', color: '#30b0c7', icon: '<rect x="2" y="3" width="12" height="8.500" rx="1.500"/><path d="M5.500 14h5M8 11.500V14"/><ellipse cx="8" cy="7.200" rx="1.500" ry="2.500"/>', page: () => {
+    const on = () => S.roam.on, now = () => live?.scene === 'away';
+    return [group(null, [toggle('Let him out', 'roam.on', { sub: () => !on() ? `${me()} climbs out of his screen and walks around on your desktop` : now() ? 'He is out right now' : live?.playing ? 'He waits until you are done playing' : 'He is out, unless something fills the screen' }),
+        choose('Size', 'roam.size', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], { when: on }),
+        toggle('Climb on windows', 'roam.climb', { when: on, sub: 'Otherwise he stays at the bottom of the screen' })],
+        'Click him to pet him, drag him to pick him up, and right-click to send him home. The first button on the board calls him home too. During games and films in full screen he goes home by himself, and he keeps still while you work.'),
+      group('Good to know', [row('What he sees', '', { sub: 'Only where your windows are, so he can stand on them. He never looks at what is in them.' })])];
+  } },
   wear: { name: 'Themes', color: '#ff375f', icon: '<path d="M2 12.500h12M3.500 12.500C4 7 6.500 3.500 11 3.500c1.800 0 2.500 1.200 2.500 3M12.500 12.500C12.300 9 11.500 6.500 10 5"/><circle cx="13.500" cy="7.500" r="1"/>', page: () => {
     const now = h('div', { class: 'row' }, h('div', { class: 'name' }, h('span', {}, 'On right now'), h('span', { class: 'sub' })));
     updates.push(() => { const today = live?.theme || '', own = S.wear.theme === 'none' ? '' : S.wear.theme; now.hidden = !S.wear.calendar || today === own; now.querySelector('.sub').textContent = `${C.THEMES.find(x => x.name === today)?.label || ''}, because of the date`; });
@@ -694,7 +702,9 @@ function step(n) {
 
 // -------------------------------------------------------------- navigation
 let current = 'companion', index = [];
-const ORDER = [['wear', 'games', 'music', 'programs'], ['pc', 'notices', 'clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'arduino', 'general']];
+/** Only Windows has a way out onto the desktop so far. */
+const there = id => id !== 'roam' || sys === 'windows';
+const ORDER = [['wear', 'roam', 'games', 'music', 'programs'], ['pc', 'notices', 'clock', 'focus', 'notes'], ['themes', 'screen', 'pico', 'arduino', 'general']];
 function show(id, keep) {
   const top = keep ? $('main').scrollTop : 0;
   current = id; updates = [];
@@ -710,7 +720,7 @@ function iconOf(p) { const i = h('span', { class: 'icon', style: `--c:${p.color}
 function list() {
   const q = $('search').value.trim().toLowerCase(), item = (id, sub) => h('button', { type: 'button', 'data-id': sub ? '' : id, 'aria-current': id === current && !sub ? 'page' : 'false', onclick: () => open(id, sub) }, iconOf(PAGES[id].icon ? PAGES[id] : { ...PAGES.general, color: '#5e5ce6' }), h('span', {}, sub || PAGES[id].name, sub && h('small', {}, PAGES[id].name)));
   $('card').setAttribute('aria-current', current === 'companion' && !q ? 'page' : 'false');
-  if (!q) { $('menu').replaceChildren(...ORDER.flatMap((g, i) => [...(i ? [h('hr')] : []), ...g.map(id => item(id))])); return fresh(); }
+  if (!q) { $('menu').replaceChildren(...ORDER.flatMap((g, i) => [...(i ? [h('hr')] : []), ...g.filter(there).map(id => item(id))])); return fresh(); }
   const hits = index.filter(([, name, words]) => words.includes(q)).slice(0, 12);
   $('menu').replaceChildren(...hits.length ? hits.map(([id, name]) => item(id, name)) : [h('div', { class: 'none' }, 'No settings found')]);
 }
@@ -722,7 +732,7 @@ function open(id, name) {
 }
 function learn() {                                         // what the search knows, read off the pages themselves
   const seen = new Set(), was = gameTab;
-  for (const [id, p] of Object.entries(PAGES)) for (const g of id === 'games' ? [...OUTFITS, 'other'] : [null]) {
+  for (const [id, p] of Object.entries(PAGES).filter(([id]) => there(id))) for (const g of id === 'games' ? [...OUTFITS, 'other'] : [null]) {
     if (g) gameTab = g;
     updates = []; const el = h('div', {}, p.page()); updates.forEach(u => u());
     for (const r of el.querySelectorAll('.row[data-name]')) {
@@ -750,11 +760,11 @@ async function poll() {
     const now = JSON.stringify([live.jobs, live.crafting]);
     if (S && now !== working && !waiting) { if (working) take(await api('everything')); working = now; }
     if (covered && !live.covered) loop();
-    if (S && live.view && !waiting) S.view = live.view;
+    if (S && live.view && !waiting) { S.view = live.view; S.roam.on = live.roam; } // a button or the menu can change these
     if (away) { away = false; take(await api('everything')); }
   } catch { away = true; }
   // What moves all the time is only for the picture, which draws itself.
-  const state = JSON.stringify([away, S?.view, live], (k, v) => k === 'pos' || k === 'next' ? undefined : v);
+  const state = JSON.stringify([away, S?.view, S?.roam.on, live], (k, v) => k === 'pos' || k === 'next' ? undefined : v);
   if (state === shownState) return;
   shownState = state;
   theme();

@@ -189,6 +189,14 @@ In the app you can change:
 - the look of the app: Windows, macOS or Material You style, light or dark, and
   colours, including one for each game
 
+### Out on the desktop
+
+On Windows, Grodd can leave the screen through a portal and walk around on your desktop. Turn
+it on under Desktop in the app, or in the menu of the icon next to the clock. Grodd climbs on your windows,
+rides along when you move them, sits down, dances to your music and sleeps when you are away. Click to
+pet, drag to pick up, and right-click to send home. The button on the board
+does that too. During games and anything else in full screen, Grodd stays home.
+
 ### Linux and macOS
 
 | | Windows | Linux | macOS |
@@ -309,8 +317,8 @@ fog, rain, thunder, snow, hail, wind or falling leaves, with any theme or none. 
 makes it match the weather outside, once you have picked a town.
 
 A Pico needs firmware 2.34 for all this, 2.35 to wave goodbye, 2.39 for PC health,
-notifications, calls and Minecraft's hearts, and 2.40 for Batman
-and Fortnite. An Arduino needs program 4 for its
+notifications, calls and Minecraft's hearts, 2.40 for Batman
+and Fortnite, and 2.41 for the portal. An Arduino needs program 4 for its
 games, and nothing new for the rest.
 
 ## Design rules

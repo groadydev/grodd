@@ -35,7 +35,11 @@ impl Playing {
 
 #[derive(Clone, Serialize, Default)]
 pub struct State {
-    pub scene: String, pub reason: String, pub wanted: Option<u8>, pub dead: bool, pub mission: Option<String>, pub profile: Option<u8>,
+    pub scene: String,
+    /// What he does out on the desktop, while the scene says that he is away.
+    #[serde(skip)]
+    pub doing: String,
+    pub reason: String, pub wanted: Option<u8>, pub dead: bool, pub mission: Option<String>, pub profile: Option<u8>,
     pub announce: bool, pub info: Info, pub talk: Talk, pub look: Look, pub pinned: Option<String>, pub playing: bool, pub timer: Option<Timer>,
     /// When there was a beat, and the seconds between beats.
     #[serde(skip)]
@@ -75,6 +79,8 @@ const AGAIN: f64 = 0.7;
 
 #[derive(Default)]
 pub struct Engine {
+    /// He is out on the desktop, so his own screen is empty.
+    pub out: bool,
     /// A board may be wiped, or is about to be.
     grief: Option<Grief>,
     /// A scene chosen by hand, with example values for a game.
@@ -336,6 +342,11 @@ impl Engine {
                 out.talk = Talk { every, who: s.text(&format!("games.{scene}.who")).into(), say: self.line(&scene, &lines, every, now) };
             }
         }
+        out.doing = scene.clone();
+        // There is only one of him. The clock and the other screens still show.
+        if self.out && self.pin.is_none() && self.grief.is_none() && (scene == "music" || MOODS.contains(&&*scene)) {
+            (scene, out.reason) = ("away".into(), "Out on your desktop".into());
+        }
         out.scene = scene;
         out
     }
@@ -547,6 +558,28 @@ mod tests {
         assert!(pico::lines(&s, w.now, 0x0235).contains("\ncompanion\tgoodbye\t") && pico::lines(&s, w.now, 0x0234).contains("\ncompanion\tsad\t"));
         w.now += 1.1;
         assert_eq!(w.see().scene, "clock");
+    }
+
+    #[test]
+    fn leaves_an_empty_screen() {
+        let mut w = World::new("away");
+        w.e.out = true;
+        let s = w.see();
+        assert_eq!((&*s.scene, &*s.doing), ("away", "calm"));
+        assert!(pico::lines(&s, w.now, 0x0241).contains("\ncompanion\taway\t") && pico::lines(&s, w.now, 0x0240).contains("\ncompanion\tcalm\t"));
+        w.e.hold(Some("love"), Found::default());
+        assert_eq!(w.see().scene, "love", "an example goes first");
+        w.e.hold(None, Found::default());
+        assert_eq!(w.set(json!({"view": "clock"})).see().scene, "clock");
+        w.set(json!({"view": "character"}));
+        w.e.mourn(true, w.now);
+        assert_eq!(w.see().scene, "sad", "back to say goodbye");
+        w.now += 4.0;
+        w.play();
+        assert_eq!(w.see().scene, "gta");
+        w.e.out = false;
+        w.seen.front = None;
+        assert_eq!(w.see().scene, "calm");
     }
 
     #[test]
